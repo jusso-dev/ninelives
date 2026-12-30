@@ -581,8 +581,8 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         return $"{check} failed. The log has the details.";
     }
 
-    public Task<InvestigationCase?> UpdateCaseAsync(string caseId, UpdateCaseRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default) =>
-        ChangeCaseAsync(caseId, request, principal, sourceIp, listed: null, ct);
+    public Task<InvestigationCase?> UpdateCaseAsync(string caseId, UpdateCaseRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default, int? bulkBatchSize = null) =>
+        ChangeCaseAsync(caseId, request, principal, sourceIp, listed: null, ct, bulkBatchSize);
 
     public async Task<AssignedCases> AssignCasesAsync(AssignCasesRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default)
     {
@@ -621,7 +621,8 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         AuthenticatedPrincipal principal,
         string sourceIp,
         CaseOwner? listed,
-        CancellationToken ct)
+        CancellationToken ct,
+        int? bulkBatchSize = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(principal);
@@ -651,6 +652,12 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     changes["comment"] = comment;
                 }
 
+                if (bulkBatchSize is > 1)
+                {
+                    changes["bulkClose"] = "true";
+                    changes["bulkBatchSize"] = bulkBatchSize.Value.ToString(CultureInfo.InvariantCulture);
+                }
+
                 return new LedgerEntry(AuditActor.From(principal, sourceIp), "case.update", "InvestigationCase", caseId, "Success", changes);
             },
             ct).ConfigureAwait(false);
@@ -672,7 +679,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 request.MaliciousIndicators is not null;
             if (principal.AuthMethod == "ApiKey" && changesClosedCase && current.Resolution is { IsByAPerson: true })
             {
-                throw new InvalidOperationException($"{current.Resolution.ClosedBy} has closed this case, and a script cannot change the decision of a person or alter a closed case's assignee, severity, or reporter-answered state. Add a note instead.");
+                throw new CaseClosedByAnalystException($"{current.Resolution.ClosedBy} has closed this case, and a script cannot change the decision of a person or alter a closed case's assignee, severity, or reporter-answered state. Add a note instead.");
             }
 
             if (listed is not null && (current.Status == CaseStatus.Closed || !string.Equals(listed.AssignedTo ?? string.Empty, current.AssignedTo ?? string.Empty, StringComparison.OrdinalIgnoreCase)))
@@ -1457,6 +1464,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                                         ReplyTo = null,
                                         Subject = "[Redacted]",
                                         Text = null,
+                                        HiddenText = null,
                                         Fingerprint = null,
                                         MessageId = null,
                                         SenderAddress = null,

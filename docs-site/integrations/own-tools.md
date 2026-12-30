@@ -84,7 +84,21 @@ curl -fsS -X PATCH "$NINELIVES/api/v1/cases/$CASE_ID" \
         '{comment: $text, assignedTo: "ana@contoso.com", expectedActivityCount: $seen}')" | jq '{caseId, assignedTo}'
 ```
 
-A case that a person has closed stays as they have closed it: a script gets `409` when it tries to close it again or to reopen it, and can add a note.
+A case that a person has closed stays as they have closed it: an API key receives `409` with `error: "CaseClosedByAnalyst"` (distinct from optimistic-concurrency `error: "CaseChanged"`) if it tries to alter `status`, `assignedTo`, `severity`, `classification`, `isReporterAnswered`, or `maliciousIndicators` on a human-closed case. **Do not retry `CaseClosedByAnalyst` in a loop** — instead, either skip the update or send a note-only `PATCH` (`{ "comment": "..." }`) so your script's enrichment or reply confirmation is not lost:
+
+```bash
+resp=$(curl -sS -w '\n%{http_code}' -X PATCH "$NINELIVES/api/v1/cases/$CASE_ID" \
+  -H "X-Api-Key: $NINELIVES_API_KEY" -H "Content-Type: application/json" \
+  -d "$(jq -n --argjson seen "$(jq '.activity | length' <<<"$case")" --arg text "Enrichment finished." \
+        '{severity: "Low", comment: $text, expectedActivityCount: $seen}')")
+code=$(tail -n1 <<<"$resp"); body=$(sed '$d' <<<"$resp")
+if [ "$code" = "409" ] && [ "$(jq -r '.error // empty' <<<"$body")" = "CaseClosedByAnalyst" ]; then
+  # Human analyst already closed the case — record the note only instead of retrying the field change.
+  curl -fsS -X PATCH "$NINELIVES/api/v1/cases/$CASE_ID" \
+    -H "X-Api-Key: $NINELIVES_API_KEY" -H "Content-Type: application/json" \
+    -d '{"comment":"Enrichment finished (case already closed by analyst)."}' >/dev/null
+fi
+```
 
 Your own change comes back in the next round as well. Compare before you write, or the two systems answer each other for ever.
 
@@ -128,6 +142,7 @@ See [Read the ledger into another SIEM](/actions/audit-and-compliance#read-the-l
 | Answer | What the tool should do |
 | :--- | :--- |
 | No answer, `502`, `503` with `Retry-After`, `429` | Wait and repeat, for `429` and `503` after the seconds in `Retry-After`. With an `externalId`, that makes no second case. |
-| `409` | Read the case again and decide anew. |
+| `409` (`CaseChanged`) | Read the case again and decide anew (with the updated `expectedActivityCount`). |
+| `409` (`CaseClosedByAnalyst`) | Do not repeat the field change. A human analyst has closed the case; send a `comment`-only `PATCH` if you need to record a note. |
 | `400`, `404`, `413`, `415` | Do not repeat. `message` says what is wrong, for a person. |
 | `401`, `403`, `503` without `Retry-After` | Do not repeat. Tell whoever runs NineLives. |

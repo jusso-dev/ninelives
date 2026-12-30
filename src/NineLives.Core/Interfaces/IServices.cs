@@ -401,7 +401,8 @@ public interface IDetonationWorkflowService
         UpdateCaseRequest request,
         AuthenticatedPrincipal principal,
         string sourceIp,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        int? bulkBatchSize = null);
 
     /// <summary>Gives the active ones of these cases to somebody, each with its own entry in the ledger.</summary>
     Task<AssignedCases> AssignCasesAsync(AssignCasesRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default);

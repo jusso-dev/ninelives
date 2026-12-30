@@ -2510,18 +2510,32 @@
     return `${email.authentication || "None recorded"}${email.hasUnprovenChecks ? " (whoever attached the email can have written them)" : ""}`;
   }
 
-  /** What the reader of the email saw. It is plain text, and nothing in it can be clicked. */
+  /** What the reader of the email saw, plus any hidden text stripped by CSS/HTML hiding rules. */
   function buildEmailText(email) {
-    if (!email?.text) return [];
-    const details = document.createElement("details");
-    details.className = "email-text";
-    const summary = document.createElement("summary");
-    summary.textContent = "Text of the email";
-    const text = document.createElement("pre");
-    text.className = "email-text-body";
-    text.textContent = defangText(email.text);
-    details.append(summary, text);
-    return [details];
+    const blocks = [];
+    if (email?.text) {
+      const details = document.createElement("details");
+      details.className = "email-text";
+      const summary = document.createElement("summary");
+      summary.textContent = "Text of the email";
+      const text = document.createElement("pre");
+      text.className = "email-text-body";
+      text.textContent = defangText(email.text);
+      details.append(summary, text);
+      blocks.push(details);
+    }
+    if (email?.hiddenText) {
+      const hiddenDetails = document.createElement("details");
+      hiddenDetails.className = "email-text email-hidden-text";
+      const hiddenSummary = document.createElement("summary");
+      hiddenSummary.textContent = `Hidden text removed from preview (${email.hiddenText.length} chars)`;
+      const hiddenText = document.createElement("pre");
+      hiddenText.className = "email-text-body";
+      hiddenText.textContent = defangText(email.hiddenText);
+      hiddenDetails.append(hiddenSummary, hiddenText);
+      blocks.push(hiddenDetails);
+    }
+    return blocks;
   }
 
   function buildLinkEvidence(inspection) {

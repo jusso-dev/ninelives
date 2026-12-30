@@ -464,7 +464,7 @@ internal static partial class HtmlReader
     /// <summary>Whether each of the screens in a list is another one. With "not", a rule can count on this one as well.</summary>
     private static bool IsForOtherScreen(string selector) => selector.Split(',').All(screen => ForOtherScreens().IsMatch(screen) && !screen.Contains("not ", StringComparison.OrdinalIgnoreCase));
 
-    [GeneratedRegex(@"\bmax-(?:device-)?width\s{0,5}:\s{0,5}\d{1,3}(?!\d)|\bmin-(?:device-)?width\s{0,5}:\s{0,5}(?:[2-9]\d{3}|\d{5})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bmax-(?:device-)?width\s{0,5}:\s{0,5}\d{1,3}(?!\d)|\bmin-(?:device-)?width\s{0,5}:\s{0,5}(?:[2-9]\d{3}|\d{5})|\bprefers-color-scheme\s{0,5}:\s{0,5}dark\b|\bprefers-contrast\s{0,5}:\s{0,5}(?:more|less|custom|high|forced)\b|\bforced-colors\s{0,5}:\s{0,5}active\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ForOtherScreens();
 
     /// <summary>Without comments, and without texts, in which the signs of a comment and brackets mean nothing.</summary>

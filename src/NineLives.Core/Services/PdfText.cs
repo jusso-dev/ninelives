@@ -79,6 +79,7 @@ internal static partial class PdfText
         private int _pictureWorkLeft = MaxPictureWork;
         private readonly StringBuilder _parts = new();
         private bool _hasText;
+        private bool _hasVectorDrawing;
         private bool _isUnreadable;
 
         public void Run()
@@ -167,9 +168,11 @@ internal static partial class PdfText
             var text = _text.Append(_comments).ToString();
             var shown = _shown.Read(objects.ToString(), all);
             budget.Take(text.Length + _scripts.Length + shown.Length);
+            var hasReadableText = _hasFont && _hasText && shown.Any(char.IsLetterOrDigit);
             return new PdfContents(text, $"{_scripts}{_pages}",
                 IsLocked(text) ? $"The PDF is encrypted, so links and scripts in it {AnalysisGap.Marker}."
                 : _media.Any(m => m.Dictionary.Contains("/Image", StringComparison.Ordinal)) && !(_hasFont && (_hasText || _isUnreadable)) ? $"The PDF consists of pictures. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text in pictures is not")} read, so something in them {AnalysisGap.Marker}."
+                : (_drawings > 0 || _parts.Length > 0 || _hasVectorDrawing) && !(hasReadableText || _isUnreadable) ? $"The PDF consists of vector drawings with no text. {(_codes.Count > 0 ? "Only the QR code in them was" : "No QR code was found in them, and text drawn as shapes is not")} read, so something in them {AnalysisGap.Marker}."
                 : _isUnreadable || _unfinishedStrings >= MaxUnfinishedStrings || _outputLeft <= 0 || budget.IsOutOfTime ? $"Parts of the PDF could not be read, so links and scripts in it {AnalysisGap.Marker}."
                 : _shown.IsMostlyUnknown && _codes.Count == 0 ? $"The PDF does not say which letters its text consists of, so what somebody reads in it {AnalysisGap.Marker}."
                 : !_shown.IsComplete ? $"The PDF has more text than is searched, so a request in it {AnalysisGap.Marker}."
@@ -298,10 +301,19 @@ internal static partial class PdfText
         private void ReadDrawing(byte[] page)
         {
             const int maxParts = 1024 * 1024;
+            var pageText = Encoding.Latin1.GetString(page);
             var shapes = page.AsSpan().Count(" re"u8) + page.AsSpan().Count(" l"u8);
+            var vectorOps = shapes + page.AsSpan().Count("\nre"u8) + page.AsSpan().Count("\nl"u8) +
+                page.AsSpan().Count(" c"u8) + page.AsSpan().Count("\nc"u8) +
+                page.AsSpan().Count(" v"u8) + page.AsSpan().Count(" y"u8);
+            if (vectorOps >= 10)
+            {
+                _hasVectorDrawing = true;
+            }
+
             if (shapes >= PdfDrawing.MinShapes && ++_drawings <= MaxDrawings)
             {
-                AddCodes(PdfDrawing.Draw(Encoding.Latin1.GetString(page), budget));
+                AddCodes(PdfDrawing.Draw(pageText, budget));
             }
             else if (shapes >= PdfDrawing.MinShapes)
             {
@@ -310,11 +322,11 @@ internal static partial class PdfText
 
             if (shapes > 0 && _parts.Length + page.Length < maxParts)
             {
-                _parts.Append(Encoding.Latin1.GetString(page)).Append('\n');
+                _parts.Append(pageText).Append('\n');
             }
 
             // A program can name a font and never write anything with it
-            _hasText |= ShownText().IsMatch(Encoding.Latin1.GetString(page));
+            _hasText |= ShownText().IsMatch(pageText);
             if (page.AsSpan().IndexOf("BI"u8) >= 0 && page.AsSpan().IndexOf("ID"u8) >= 0)
             {
                 AddCodes(ReadInlinePictures(page));

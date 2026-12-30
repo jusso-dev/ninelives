@@ -158,7 +158,12 @@ internal static class DatabaseMaintenance
 
             if (await FindProblemAsync(candidate) is { Problem: { } problem })
             {
-                return Fail($"The backup is not usable, so nothing was changed: {problem}");
+                return Fail(
+                    $"The backup is not usable, so nothing was changed: {problem} " +
+                    "What to do: (1) try an earlier verified backup created with '--backup'; " +
+                    "(2) compare the backup's audit_ledger tip against Microsoft Sentinel or your off-box audit export with 'python3 scripts/verify-ledger.py'; " +
+                    "(3) inspect the copy read-only with 'sqlite3 -readonly' and treat an unexplained case/ledger mismatch as suspected tampering before restoring. " +
+                    "See docs-site/getting-started/operations.md#when-restore-refuses-a-backup.");
             }
 
             string? previous = null;

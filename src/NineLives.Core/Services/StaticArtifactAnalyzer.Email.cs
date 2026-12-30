@@ -118,7 +118,10 @@ public sealed partial class StaticArtifactAnalyzer
         var pictureProblems = DescribeProblems(budget.PictureProblems, "in the email").ToList();
         var hasPicture = codesInPage.Count > 0 || email.Html.Contains("<img", StringComparison.OrdinalIgnoreCase) || email.Attachments.Any(a => a.Message is null && DetectFileType(a.Name, a.Content) == ImageType);
         var shown = email.Html.Length > 0 ? $"{html.Text} {string.Join(' ', html.Links.Select(l => l.Text))}" : email.PlainText;
-        var asSeen = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadShown(email.Html, MaxSeen), string.Empty) : email.PlainText[..Math.Min(email.PlainText.Length, MaxSeen)];
+        string? hiddenHtmlText = null;
+        var asSeen = email.Html.Length > 0
+            ? steps.Run(() => HtmlReader.ReadShown(email.Html, MaxSeen, out hiddenHtmlText), string.Empty)
+            : email.PlainText[..Math.Min(email.PlainText.Length, MaxSeen)];
         var mayShowCode = hasPicture || email.Attachments.Count > 0 || email.Html.Contains("<svg", StringComparison.OrdinalIgnoreCase);
         var asksToScan = mayShowCode ? ScanRequest().Match(ReadableText.Of($"{email.Subject}\n{shown}")) : Match.Empty;
         if (asksToScan.Success)
@@ -287,7 +290,16 @@ public sealed partial class StaticArtifactAnalyzer
         var riskOfAttachments = 0;
         var analysed = 0;
         var isTooSlow = false;
-        var isReport = depth == 0 && email.Attachments.Count == 1 && IsShapedLikeReport(email, sender.Address, asSeen);
+        // Compute transport-trusted inferred colleague status before checking IsShapedLikeReport so non-empty-body
+        // FW:/boilerplate report heuristics apply only to confirmed colleagues (never letting an external or forged sender
+        // suppress the forged-sender warning or hide a malicious outer body from CaseReport).
+        var transportDomain = isTrusted && budget.OwnDomains.Count == 0
+            ? TransportReportingDomain(email, checksOfServer)
+            : null;
+        var inferredColleague = !isFromUs && isConfirmed && transportDomain is not null &&
+            WellKnownDomains.IsWithin(DomainOf(sender.Address), [transportDomain]);
+        var isReport = depth == 0 && email.Attachments.Count == 1 &&
+            IsShapedLikeReport(email, sender.Address, asSeen, PeekAttachedSubject(email.Attachments[0]), isConfirmedColleague: isFromUs || inferredColleague);
 
         // Without DMARC, everybody can write the address of a colleague. What never left the organisation has no result, and a failed one was named above.
         if (isTrusted && !isConfirmed && !isReport && shownSenders.Count == 1 && isAboutSender && WellKnownDomains.IsWithin(DomainOf(sender.Address), ours) &&
@@ -302,13 +314,8 @@ public sealed partial class StaticArtifactAnalyzer
         budget.Reporter = isReport ? sender.Address : null;
         // Trust full prose display-name scrubbing only for a verified colleague on a configured OwnDomain (or internal Exchange).
         // When Defender:ProtectedDomains is unset, allow greeting-only normalization only when an authenticated outer-report sender
-        // matches a transport-trusted receiving server domain (topmost Authentication-Results authserv-id or Received: by host) —
+        // matches a transport-trusted receiving server domain (topmost Authentication-Results authserv-id or Received: by/for) —
         // never sender-controlled To/Cc headers.
-        var transportDomain = isTrusted && budget.OwnDomains.Count == 0
-            ? TransportReportingDomain(email, checksOfServer)
-            : null;
-        var inferredColleague = !isFromUs && isConfirmed && transportDomain is not null &&
-            WellKnownDomains.IsWithin(DomainOf(sender.Address), [transportDomain]);
         budget.ReporterName = isReport && (isFromUs || inferredColleague) ? sender.Name : null;
         budget.ReporterNameGreetingOnly = isReport && !isFromUs && inferredColleague;
         budget.TrustsHeaders = isTrusted && (isFromUs || (isReport && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !CheckedFromOutside().IsMatch(authentication)));
@@ -473,6 +480,7 @@ public sealed partial class StaticArtifactAnalyzer
             new EmailSummary(email.All("From"), replies.Count > 0 ? string.Join(", ", replies) : null, email.Subject, authentication)
             {
                 Text = BeginningOf(asSeen),
+                HiddenText = hiddenHtmlText is null ? null : BeginningOf(hiddenHtmlText, maxLength: 2_000),
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
                 Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter, reporterName, reporterNameGreetingOnly), null),
                 IsFromColleague = isFromUs ? true : null,
@@ -505,9 +513,8 @@ public sealed partial class StaticArtifactAnalyzer
         return text.Length > maxText ? $"{text[..maxText]}…" : text.Length > 0 ? text : null;
     }
 
-    private static string? BeginningOf(string text)
+    private static string? BeginningOf(string text, int maxLength = 4000)
     {
-        const int maxLength = 4000;
         var trimmed = EmptyLines().Replace(string.Concat(text.AsSpan(0, Math.Min(text.Length, maxLength * 2)).ToString().Where(ch => ch == '\n' || !char.IsControl(ch))), "\n\n").Trim();
         return trimmed.Length == 0 ? null : trimmed.Length > maxLength ? $"{trimmed[..maxLength]}…" : trimmed;
     }
@@ -616,13 +623,16 @@ public sealed partial class StaticArtifactAnalyzer
         return $"Reported by {reporter.Name}{(reporter.IsConfirmed ? string.Empty : NotConfirmed)}{(reporter.Message is null ? string.Empty : $": \u201C{reporter.Message}\u201D")}";
     }
 
-    /// <summary>What somebody has written with a report, in its subject or below it. Null when a program has made all of it.</summary>
+    /// <summary>What somebody has written with a report, in its subject or below it. Null when a program or standard reporting subject made all of it.</summary>
     public static string? WordsOfReporter(EmailSummary report, EmailSummary original)
     {
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(original);
         var subject = PrefixOfReport().Replace(report.Subject, string.Empty).Trim();
-        var isMadeByProgram = subject.Length == 0 || NumbersOfReport().IsMatch(report.Subject) || subject.Equals(PrefixOfReport().Replace(original.Subject, string.Empty).Trim(), StringComparison.OrdinalIgnoreCase);
+        var isMadeByProgram = subject.Length == 0 ||
+            NumbersOfReport().IsMatch(report.Subject) ||
+            BoilerplateReportSubject().IsMatch(subject) ||
+            subject.Equals(PrefixOfReport().Replace(original.Subject, string.Empty).Trim(), StringComparison.OrdinalIgnoreCase);
         var words = string.Join('\n', ((string?[])[isMadeByProgram ? null : report.Subject.Trim(), report.Text?.Trim()]).Where(t => t is { Length: > 0 }));
         return words.Length > 0 ? words : null;
     }
@@ -633,13 +643,84 @@ public sealed partial class StaticArtifactAnalyzer
     [GeneratedRegex(@"^(?:\s*(?:FW|FWD|WG|TR|RV|(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?|Reported?(?:\s+(?:Junk|Phish(?:ing)?|Spam))?)\s?:)+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PrefixOfReport();
 
+    /// <summary>Generic subjects people or mail clients write when forwarding a suspicious message without adding a personal note.</summary>
+    [GeneratedRegex(@"^(?:(?:possible|potential|suspected|suspicious|reported|report)\s+)?(?:phish(?:ing)?|spam|junk|scam|suspicious)(?:\s+(?:e-?mail|message|report|alert))?[.!?]*$|^reported\s+(?:e-?mail|message)[.!?]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BoilerplateReportSubject();
+
     /// <summary>What Outlook and other tools write in front: 1 for junk, 2 for something harmless and 3 for phishing, with numbers behind it.</summary>
     [GeneratedRegex(@"^\s*(?:[123]\s?\||(?:Not )?(?:Junk|Phish(?:ing)?|Spam)(?: report)?\s?:|Reported(?:\s+(?:Junk|Phish(?:ing)?|Spam))?\s?:)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SubjectOfReport();
 
-    /// <summary>True for the message with which Outlook and other tools send an email to the security team, apart from the email itself.</summary>
-    private static bool IsShapedLikeReport(ParsedEmail email, string sender, string text) =>
-        !SystemMailbox().IsMatch(sender) && !email.Header("Content-Type").Contains("multipart/report", StringComparison.OrdinalIgnoreCase) && (string.IsNullOrWhiteSpace(text) || SubjectOfReport().IsMatch(email.Subject));
+    [GeneratedRegex(@"^\s*(?:FW|FWD|WG|TR|RV)\s?:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ForwardPrefix();
+
+    /// <summary>True for the message with which Outlook, reporting buttons, or a confirmed colleague forwarding as attachment sends an email to the security team.</summary>
+    private static bool IsShapedLikeReport(ParsedEmail email, string sender, string text, string? attachedSubject = null, bool isConfirmedColleague = false)
+    {
+        if (SystemMailbox().IsMatch(sender) || email.Header("Content-Type").Contains("multipart/report", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(text) || SubjectOfReport().IsMatch(email.Subject))
+        {
+            return true;
+        }
+
+        // Only confirmed colleagues forwarding a suspicious email as an attachment with a short note (e.g. "I clicked this link!")
+        // qualify via the FW:/boilerplate subject heuristic, so external/forged senders cannot suppress forged-sender checks or
+        // hide an outer body from CaseReport.
+        if (isConfirmedColleague && text.Length <= 1500)
+        {
+            var strippedOuter = PrefixOfReport().Replace(email.Subject, string.Empty).Trim();
+            if (BoilerplateReportSubject().IsMatch(strippedOuter))
+            {
+                return true;
+            }
+
+            if (attachedSubject is { Length: > 0 } && ForwardPrefix().IsMatch(email.Subject))
+            {
+                var strippedInner = PrefixOfReport().Replace(attachedSubject, string.Empty).Trim();
+                if (strippedOuter.Length > 0 && strippedOuter.Equals(strippedInner, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Reads the Subject header of a single attached .msg or .eml without re-parsing the whole body (up to 64 KiB of headers for real Exchange/gateway chains).</summary>
+    private static string? PeekAttachedSubject(EmailAttachment attachment)
+    {
+        if (attachment.Message is { } msg)
+        {
+            return msg.Subject;
+        }
+
+        if (attachment.Content.Length == 0)
+        {
+            return null;
+        }
+
+        var headLen = Math.Min(attachment.Content.Length, 65_536);
+        var head = Encoding.Latin1.GetString(attachment.Content, 0, headLen);
+        if (!EmailParser.LooksLikeEmail(head))
+        {
+            return null;
+        }
+
+        var blank = head.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        if (blank < 0)
+        {
+            blank = head.IndexOf("\n\n", StringComparison.Ordinal);
+        }
+
+        var headerBlock = blank > 0 ? head[..blank] : head;
+        var parsed = EmailParser.Parse(Encoding.Latin1.GetBytes($"{headerBlock}\r\n\r\n"));
+        return parsed?.Subject;
+    }
 
     /// <summary>Many domains sign their emails and have no rule for those that are not signed. DMARC would accept the same.</summary>
     private static bool IsSignedBy(string results, string domain) =>
@@ -764,6 +845,10 @@ public sealed partial class StaticArtifactAnalyzer
     [GeneratedRegex(@"(?:^|\s)by\s+(?<host>[^\s;]+)(?:\s+with\s+[^;]{1,40})?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReceivingServer();
 
+    /// <summary>Envelope recipient recorded by the receiving mail server in the topmost Received header ("for &lt;mailbox@domain&gt;").</summary>
+    [GeneratedRegex(@"(?:^|\s)for\s+<?(?<addr>[^\s<>""(),:;\[\]\\@]{1,128}@(?<domain>[\w.\-]{1,253}))>?(?=[\s;]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ReceivedForRecipient();
+
     private static readonly HashSet<string> SharedMailRelayDomains = new(StringComparer.OrdinalIgnoreCase)
     {
         "outlook.com", "office365.com", "microsoft.com", "google.com", "gmail.com", "mimecast.com",
@@ -772,37 +857,90 @@ public sealed partial class StaticArtifactAnalyzer
     };
 
     /// <summary>
-    /// Extracts the receiving mail server's own registrable domain from transport-written headers
-    /// (topmost <c>Authentication-Results</c> authserv-id or topmost <c>Received: by &lt;host&gt;</c>),
-    /// rejecting shared multi-tenant relay domains. Never reads sender-controlled To/Cc headers.
+    /// Extracts the receiving organisation's registrable domain strictly from headers prepended by the receiving mail server
+    /// (topmost <c>Authentication-Results</c> authserv-id, topmost <c>Received: ... for &lt;mailbox@domain&gt;</c>, or
+    /// topmost <c>Received: by &lt;host&gt;</c>), rejecting shared multi-tenant relay domains. Never reads sender-controlled
+    /// To/Cc or optional pass-through headers such as Delivered-To.
     /// </summary>
     private static string? TransportReportingDomain(ParsedEmail email, string checksOfServer)
     {
+        static string? AcceptableDomain(string hostOrDomain)
+        {
+            var domain = PhishingInspector.GetRegistrableDomain(hostOrDomain.TrimEnd('.'));
+            return domain.Length > 0 && !SharedMailRelayDomains.Contains(domain) && !WellKnownDomains.IsMailbox(domain) ? domain : null;
+        }
+
         var semi = checksOfServer.IndexOf(';');
         if (semi > 0)
         {
             var authServId = checksOfServer[..semi].Trim();
-            if (!authServId.Contains(' ') && !authServId.Contains('='))
+            if (!authServId.Contains(' ') && !authServId.Contains('=') && AcceptableDomain(authServId) is { } authDomain)
             {
-                var domain = PhishingInspector.GetRegistrableDomain(authServId);
-                if (domain.Length > 0 && !SharedMailRelayDomains.Contains(domain))
+                return authDomain;
+            }
+        }
+
+        var rawReceived = email.Header("Received");
+        if (rawReceived.Length > 0)
+        {
+            // Keep angle brackets intact when matching "for <mailbox@domain>" strictly AFTER the "by <host>" clause,
+            // while stripping parenthesized comments and quoted strings.
+            var cleanedReceived = WithoutParenCommentsAndQuotes(rawReceived);
+            if (ReceivingServer().Match(cleanedReceived) is { Success: true } byMatch)
+            {
+                var hostGroup = byMatch.Groups["host"];
+                var afterHost = cleanedReceived[(hostGroup.Index + hostGroup.Length)..];
+                var dateSep = afterHost.IndexOf(';');
+                var afterBy = dateSep >= 0 ? afterHost[..dateSep] : afterHost;
+                if (ReceivedForRecipient().Match(afterBy) is { Success: true } forMatch &&
+                    AcceptableDomain(forMatch.Groups["domain"].Value) is { } forDomain)
                 {
-                    return domain;
+                    return forDomain;
+                }
+
+                if (AcceptableDomain(hostGroup.Value) is { } receivedDomain)
+                {
+                    return receivedDomain;
                 }
             }
         }
 
-        var receivedMatch = ReceivingServer().Match(WithoutRemarks(email.Header("Received")));
-        if (receivedMatch.Success)
+        return null;
+    }
+
+    private static string WithoutParenCommentsAndQuotes(string header)
+    {
+        var kept = new StringBuilder(header.Length);
+        var parenDepth = 0;
+        var inQuote = false;
+        for (var i = 0; i < header.Length; i++)
         {
-            var domain = PhishingInspector.GetRegistrableDomain(receivedMatch.Groups["host"].Value.TrimEnd('.'));
-            if (domain.Length > 0 && !SharedMailRelayDomains.Contains(domain))
+            var ch = header[i];
+            if (ch == '\\' && (parenDepth > 0 || inQuote) && i + 1 < header.Length)
             {
-                return domain;
+                i++;
+            }
+            else if (parenDepth == 0 && ch == '"')
+            {
+                inQuote = !inQuote;
+                kept.Append(' ');
+            }
+            else if (!inQuote && ch == '(')
+            {
+                parenDepth++;
+                kept.Append(' ');
+            }
+            else if (!inQuote && ch == ')' && parenDepth > 0)
+            {
+                parenDepth--;
+            }
+            else if (parenDepth == 0 && !inQuote)
+            {
+                kept.Append(ch);
             }
         }
 
-        return null;
+        return kept.ToString();
     }
 
     [GeneratedRegex(@"\.(?:prod\.outlook\.com|protection\.outlook\.com|outlook\.office365\.com|prod\.(?:partner\.)?outlook\.cn|office365\.us)\b|\bwith\s+(?:Microsoft\s+SMTP\s+Server|mapi)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

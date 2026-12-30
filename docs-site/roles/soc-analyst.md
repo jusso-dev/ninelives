@@ -26,6 +26,26 @@ For everybody who works through cases: reported emails, alerts from Microsoft Se
 5. **Close it** with a classification and what you have found. The form offers to close other reports of the same email along with it.
 6. **Answer the person who reported it.** Every reported email keeps its own draft (and in a campaign, **Other reporters of this campaign** lists up to 200 waiting drafts at a time, ordered with unanswered reporters first; on campaigns with more than 200 other reports, marking the first 200 answered automatically loads the remaining waiting reporters). To pick up any closed reported emails that still need a reply (for example during a shift handover), choose **Status → Needs follow-up → Reply needed to reporter** in [Cases](/actions/investigation-cases). For an alert from Sentinel, **Write Back to Sentinel** adds a summary to the incident.
 
+## Handling a holiday or overnight backlog
+
+When returning to a large queue (for example 100+ emails reported over a holiday break):
+
+1. Open **Cases** with **Status → Active**, **Sort → Most urgent**, and **Group identical reports** turned on. Unanswered reporters who wrote that they clicked a link, opened an attachment, or entered a password surface at the **very top** — even when holiday phishing links have already expired (`Unknown`, risk `0/100`) and sit below noisier `Suspicious` newsletters.
+2. Open those clicker cases first. Read **Not Checked** honestly (a dead domain shows *"1 link did not answer, so the page itself was not seen"* — never treat an unreached link as proof that it was harmless at the time the user clicked), trigger password reset/session revocation and **Defender → Who had contact**, and send their individualized reply first.
+3. Work through the grouped campaign rows next, then answer remaining reporters via **Other reporters of this campaign** (and **Needs follow-up → Reply needed to reporter**).
+
+## Service desk & reporter follow-up
+
+For staff whose job is answering reporters or checking on a reporter who says *"nobody answered me"*:
+
+- **Permissions:** `SocViewer` can search every case by reporter email (`q=alice@example.com`, **Status → All**), read the safe reply draft (**Reply to the reporter** and **Other reporters of this campaign**), filter **Needs follow-up → Reply needed to reporter**, and download **Export Without Notes** (`notes=false`). Marking a reporter as answered (**Mark as Answered**, `PATCH /api/v1/cases/{id}`) requires `cases:update` (`SocAnalyst`+); read-only `SocViewer` staff must ask an analyst to mark it answered (or log it in the service desk ticket).
+- **What you may tell a reporter:** Only the text in **Reply to the reporter** (or **Export Without Notes** `notes=false` if a manager asks for a summary): the case number, whether the email is dangerous/safe/undetermined, whether it was removed from their mailbox, and what action they should take.
+- **What you must NOT tell a reporter:** Internal analyst notes, other colleagues' names or mailboxes from **Who got the email**, raw Defender device sightings, or unverified third-party claims.
+- **When a reporter says "nobody answered me":**
+  1. Search **Cases → Status → All** for the reporter's email address (`q=reporter@example.com`).
+  2. Open the case and check **Reply to the reporter** and **Activity**: see whether `"Answered the reporter"` was recorded, or whether the case was later reopened / changed classification (which clears the answered state and generates an **Update on your report** draft).
+  3. Check whether the reporter shows **`(unverified sender)`** (for example forwarded from a personal address or before `Defender:ProtectedDomains` was set): NineLives deliberately omits the `To` address on unverified reports so attackers cannot harvest verdicts (while still showing closed unanswered reports in **Reply needed to reporter** so you can spot them) — verify the colleague out of band before replying.
+
 ## Explaining a missed phishing email to a manager
 
 If an email that was initially closed as `FalsePositive` or `BenignPositive` later leads to a stolen password or incident:

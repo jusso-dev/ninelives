@@ -526,6 +526,10 @@ public static partial class NineLivesEndpoints
             {
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
             }
+            catch (CaseClosedByAnalystException ex)
+            {
+                return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("CaseClosedByAnalyst", ex.Message));
+            }
             catch (InvalidOperationException ex)
             {
                 return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("CaseChanged", ex.Message));
@@ -788,8 +792,10 @@ public static partial class NineLivesEndpoints
             return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Closing needs a classification, a comment and 1 to {maxCases} cases with their activityCount."));
         }
 
+        var distinctCases = cases.OfType<SeenCase>().DistinctBy(c => c.CaseId).ToList();
+        var batchSize = distinctCases.Count > 1 ? distinctCases.Count : (int?)null;
         var (closed, left, already) = (new List<string>(), new List<string>(), new List<string>());
-        foreach (var seen in cases.OfType<SeenCase>().DistinctBy(c => c.CaseId))
+        foreach (var seen in distinctCases)
         {
             // A finding that somebody has written is not replaced by one for many cases, and a colleague decides about their own
             var current = await store.GetCaseAsync(seen.CaseId, ct);
@@ -808,7 +814,7 @@ public static partial class NineLivesEndpoints
             try
             {
                 var change = new UpdateCaseRequest(CaseStatus.Closed, Classification: classification, Comment: request.Comment, ExpectedActivityCount: seen.ActivityCount);
-                var isClosed = mayClose(seen.CaseId) && await workflow.UpdateCaseAsync(seen.CaseId, change, principal, http.GetClientIp(), ct) is not null;
+                var isClosed = mayClose(seen.CaseId) && await workflow.UpdateCaseAsync(seen.CaseId, change, principal, http.GetClientIp(), ct, bulkBatchSize: batchSize) is not null;
                 (isClosed ? closed : left).Add(seen.CaseId);
             }
             catch (InvalidOperationException)

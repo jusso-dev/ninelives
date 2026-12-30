@@ -183,6 +183,11 @@ public static class CaseReport
             {
                 page.Append("<p class=\"label\">What its reader saw, without pictures:</p>\n<p class=\"text quoted\">").Append(Text(email.Text)).Append("</p>\n");
             }
+
+            if (!string.IsNullOrWhiteSpace(email.HiddenText))
+            {
+                page.Append("<p class=\"label\">Hidden text removed from the preview (CSS, off-screen, or invisible):</p>\n<p class=\"text quoted\">").Append(Text(email.HiddenText)).Append("</p>\n");
+            }
         }
 
         WriteRest(page, shown.Count, "emails", maxEmails);

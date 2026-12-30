@@ -361,6 +361,9 @@ public sealed record EmailSummary(string From, string? ReplyTo, string Subject, 
     /// <summary>The beginning of what its reader sees, without pictures and links.</summary>
     public string? Text { get; init; }
 
+    /// <summary>Text that CSS or HTML hiding rules removed from the preview (for example preheader text, screen-reader text, or hidden filler), capped for analyst review.</summary>
+    public string? HiddenText { get; init; }
+
     /// <summary>The same for two people who got the same email. Null when that cannot be told.</summary>
     public string? Fingerprint { get; init; }
 
@@ -388,6 +391,9 @@ public sealed record EmailSummary(string From, string? ReplyTo, string Subject, 
 
 /// <param name="Sender">Null when the text only has a name.</param>
 public sealed record ForwardedEmail(string? Sender, string Subject);
+
+/// <summary>Raised when an API key tries to alter a field on a case closed by a human analyst (non-retryable 409).</summary>
+public sealed class CaseClosedByAnalystException(string message) : InvalidOperationException(message);
 
 public sealed record CyberbroEngineResult(
     string EngineName,

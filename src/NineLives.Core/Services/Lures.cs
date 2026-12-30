@@ -43,9 +43,25 @@ internal static partial class Lures
         }
 
         // Shops write about gift cards and codes as well, but not from a private mailbox
-        Match? FindMoney(string reading) => WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(reading) is { Success: true } cards && CodesOfCards().IsMatch(reading) ? cards
-            : NamesBankAccount(reading) && NewBankDetails().Match(reading) is { Success: true } details ? details
-            : NewPayroll().Match(reading) is { Success: true } payroll ? payroll : null;
+        Match? FindMoney(string reading)
+        {
+            if (WellKnownDomains.IsMailbox(senderDomain) && GiftCards().Match(reading) is { Success: true } cards && CodesOfCards().IsMatch(reading))
+            {
+                return cards;
+            }
+
+            if (NamesBankAccount(reading) && NewBankDetails().Match(reading) is { Success: true } details)
+            {
+                return details;
+            }
+
+            if (FindStageOneBankChange(reading) is { } stageOne)
+            {
+                return stageOne;
+            }
+
+            return NewPayroll().Match(reading) is { Success: true } payroll ? payroll : null;
+        }
         if (!isFromUs && email.InPairs.Select(FindMoney).FirstOrDefault(found => found is not null) is { } money)
         {
             yield return new YaraRuleMatch(
@@ -356,10 +372,35 @@ internal static partial class Lures
     private static partial Regex CodesOfCards();
 
     /// <summary>The sender's own account. Banks and shops write about the one of the reader.</summary>
-    [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|wenn|falls)\b[^.!?\n]{0,60}|\b(?:never|not|won['\u2019]t) (?:\w{1,15} ){0,2}?(?:send|e-?mail|tell|inform|notify|give|text|call|write|announce|share)(?: (?:you|any(?:one|body)?|customers|clients|suppliers|to|of|about|with|in|over|on|an?|our|the|such|these|via|by|phone|e-?mails?|text|messages?|letters?|containing|saying|that)){0,9} )(?:\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance) (?:accounts?|details?|information|instructions?)\b|\b(?:note|use|find) the (?:new|changed|updated|revised) bank(?:ing)? (?:accounts?|details?)\b|" +
+    [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|asking (?:you )?to|wenn|falls)\b[^.!?\n]{0,60}|\b(?:never|not|won['\u2019]t) (?:\w{1,15} ){0,2}?(?:send|e-?mail|tell|inform|notify|give|text|call|write|announce|share)(?: (?:you|any(?:one|body)?|customers|clients|suppliers|to|of|about|with|in|over|on|an?|our|the|such|these|via|by|phone|e-?mails?|text|messages?|letters?|containing|saying|that)){0,9} )(?:\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|payment|wire|remittance) (?:accounts?|details?|information|instructions?)\b|\b(?:note|use|find) (?:the|our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|remittance|wire) (?:accounts?|details?|instructions?)\b|" +
         @"\b(?:(?:our|my) (?:bank(?:ing)?|payment|wire|remittance) (?:accounts?|details?|information|instructions?)|the bank(?:ing)? (?:accounts?|details?))\b[^.!?\n]{0,20}\b(?:(?:is|are) (?:not the same|no longer (?:valid|active|correct|in use))|(?:has|have|is|are)\b(?!\s{1,3}(?:not|never|(?:always |still )?(?:the same|unchanged)|on|in|at|below|above|attached|available)\b)[^.!?\n]{0,20}\b(?:changed|updated|new|different))\b|\bwe have a new bank(?:ing)? account\b|" +
-        @"\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:(?:changed|updated|switched) (?:our |my |the |to (?:a (?:new|different)|another) )?bank(?:s|ing)?\b(?! holiday| opening)|moved (?:our (?:bank )?account|to (?:a (?:new|different)|another) bank)\b)|\b(?:use|pay (?:in)?to|transfer to) (?:the|our|this|my) (?:new|updated|following new) (?:bank )?(?:account|details)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        @"\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:(?:changed|updated|switched) (?:our |my |the |to (?:a (?:new|different)|another) )?bank(?:s|ing)?\b(?! holiday| opening)|moved (?:our (?:bank )?account|to (?:a (?:new|different)|another) bank(?:ing)?)\b)|\b(?:use|pay (?:in)?to|transfer to) (?:the|our|this|my) (?:new|updated|following new) (?:bank )?(?:account|details)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NewBankDetails();
+
+    /// <summary>
+    /// Stage-1 BEC bank-change request before the attacker sends account numbers: requires an explicit bank/banking/wire/remittance
+    /// change (never generic "updated payment information" on a billing portal) within 1,500 chars of a payment/invoice reference.
+    /// </summary>
+    private static Match? FindStageOneBankChange(string reading)
+    {
+        const int near = 1_500;
+        var match = StageOneBankChange().Match(reading);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var start = Math.Max(0, match.Index - near);
+        var length = Math.Min(reading.Length - start, match.Length + (near * 2));
+        return PaymentContext().IsMatch(reading.AsSpan(start, length)) ? match : null;
+    }
+
+    [GeneratedRegex(@"(?<!\b(?:if|should|when|whenever|tells?|claims?|says?|asking (?:you )?to|warn(?:ing)? (?:about|of)|beware of|wenn|falls)\b[^.!?\n]{0,80}|\b(?:never|not|won['\u2019]t) (?:\w{1,15} ){0,2}?(?:send|e-?mail|tell|inform|notify|give|text|call|write|announce|share)(?: (?:you|any(?:one|body)?|customers|clients|suppliers|to|of|about|with|in|over|on|an?|our|the|such|these|via|by|phone|e-?mails?|text|messages?|letters?|containing|saying|that)){0,9} )(?:\bhold off on (?:our|my) old bank(?:ing)? account\b|\b(?:our|my) (?:new|changed|updated|revised) (?:bank(?:ing)?|wire|remittance) (?:accounts?|details?|instructions?)\b|\b(?:our|my) bank(?:ing)? (?:accounts?|details?)\b[^.!?\n]{0,20}\b(?:(?:is|are) (?:not the same|no longer (?:valid|active|correct|in use))|(?:has|have|is|are)\b(?!\s{1,3}(?:not|never|(?:always |still )?(?:the same|unchanged)|on|in|at|below|above|attached|available)\b)[^.!?\n]{0,20}\b(?:changed|updated|new|different))\b|\bwe have a new bank(?:ing)? account\b|\b(?:we|I)(?: have|['\u2019]ve)? (?:recently )?(?:(?:changed|updated|switched) (?:our |my |the |to (?:a (?:new|different)|another) )?bank(?:s|ing)?\b(?! holiday| opening)|moved (?:our (?:bank )?account|to (?:a (?:new|different)|another) bank(?:ing)?)\b))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StageOneBankChange();
+
+    /// <summary>Payment or invoice context that pairs with a bank-change claim even before the attacker sends the new account number.</summary>
+    [GeneratedRegex(@"\b(?:invoice|payment|remittance|wire|bank transfer|retainer|settlement|payable|disbursement|remit|release (?:the )?(?:payment|funds))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PaymentContext();
 
     /// <summary>Written in the name of an employee, to get the next salary.</summary>
     [GeneratedRegex(@"\b(?:change|update|switch) my (?:direct deposit|payroll|salary|bank(?:ing)?)\b[^.!?\n]{0,60}\b(?:pay(?:roll|day|check|slip| period)?|salary|deposit|details|information|account)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

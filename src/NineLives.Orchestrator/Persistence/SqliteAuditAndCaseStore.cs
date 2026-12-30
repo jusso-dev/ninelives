@@ -2308,13 +2308,33 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         var cases = new List<CaseSummary>();
         await using (var select = connection.CreateCommand())
         {
+            // Confirmed colleagues who report clicking, opening, or entering credentials need attention first even when a
+            // holiday link is already dead (risk_score = 0). Unverified external senders never get this boost.
+            const string reporterInteractionSql = """
+                (json_extract(payload_json, '$.reporter.isConfirmed') = 1
+                 AND json_extract(payload_json, '$.reporter.message') IS NOT NULL
+                 AND json_extract(payload_json, '$.reporterAnswer') IS NULL
+                 AND NOT (lower(json_extract(payload_json, '$.reporter.message')) LIKE '%did not click%'
+                       OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%didn''t click%'
+                       OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%never clicked%'
+                       OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%not clicked%')
+                 AND (lower(json_extract(payload_json, '$.reporter.message')) LIKE '%click%'
+                   OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%password%'
+                   OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%entered%'
+                   OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%signed in%'
+                   OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%logged in%'
+                   OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%opened%'
+                   OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%downloaded%'
+                   OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '% paid%'
+                   OR lower(json_extract(payload_json, '$.reporter.message')) LIKE '%wired%'))
+                """;
             // The case ID settles ties, so a page boundary never repeats or skips a case.
             var order = query.OldestFirst ? "created_at_utc, case_id" : query.OldestChangeFirst ? "updated_at_utc, case_id" : query.MostUrgentFirst
                 ? $"""
                   json_extract(payload_json, '$.assignedTo') IS NOT NULL,
                   iif(json_extract(payload_json, '$.isSeverityChosen'), CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END,
                       iif(json_extract(payload_json, '$.source') = 'MicrosoftSentinel' AND json_extract(payload_json, '$.severity') = 'High', 0, 1)),
-                  max(risk_score, iif({wordsOfColleague} AND json_extract(payload_json, '$.reporterAnswer') IS NULL, 60, 0)) DESC,
+                  max(risk_score, iif({reporterInteractionSql}, 75, iif({wordsOfColleague} AND json_extract(payload_json, '$.reporterAnswer') IS NULL, 60, 0))) DESC,
                   json_extract(payload_json, '$.reporter.message') IS NULL OR json_extract(payload_json, '$.reporterAnswer') IS NOT NULL,
                   CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
                   created_at_utc, case_id

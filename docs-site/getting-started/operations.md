@@ -223,6 +223,15 @@ Sessions that were ended since the backup stay ended. When NineLives cannot know
 
 Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. The new entry `platform.restore` says which entries were replaced.
 
+### When `--restore` refuses a backup {#when-restore-refuses-a-backup}
+
+Honest backups from `v1.1.0` and `v1.2.x` — including backups taken after closed-case retention (`STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS`) has run or on hosts whose clock once stepped backwards — pass verification and restore cleanly. If `--restore` refuses a backup, nothing on disk was changed. Follow these steps in order:
+
+1. **Try an earlier verified backup** produced by `--backup` (and check the SHA-256 checksum you recorded when it was created).
+2. **Verify the ledger out of band:** Export or inspect `audit_ledger` and run `python3 scripts/verify-ledger.py` against your off-box `audit.jsonl` / CEF copy, and compare the highest `sequence_id` and `entry_hash` against `NineLivesAudit_CL` in Microsoft Sentinel.
+3. **Inspect the refused file read-only** (`sqlite3 -readonly backup.db "PRAGMA integrity_check;"`) — never run `sqlite3` write repairs on a backup whose case verdicts or ledger were contradicted without understanding why.
+4. **Escalate suspected tampering:** If `PRAGMA integrity_check` is `ok` but `--restore` reports a case/ledger contradiction (for example a case verdict or closing classification that disagrees with `audit_ledger`, or case activity newer than the ledger), treat the backup file as potentially tampered with and preserve a forensic copy before restoring from an earlier verified backup.
+
 ### On another host (new server, hostname, TLS certificate, or identity provider) {#on-another-host}
 
 When moving NineLives to a new server — especially if you are also changing the hostname, TLS certificate, or SAML 2.0 identity provider at the same time — follow this order so you can roll back cleanly if a setting is wrong halfway through:

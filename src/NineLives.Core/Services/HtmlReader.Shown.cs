@@ -12,7 +12,14 @@ internal static partial class HtmlReader
     /// The beginning of a page as its reader sees it: in its order, with the texts of links, and without what a style hides.
     /// The analysis reads everything, but this is for people.
     /// </summary>
-    public static string ReadShown(string html, int maxLength) => ReadShown(html, maxLength, withNumbers: false, withStyles: html.Contains("<style", StringComparison.OrdinalIgnoreCase), out _);
+    public static string ReadShown(string html, int maxLength) => ReadShown(html, maxLength, out _);
+
+    /// <summary>
+    /// Same as <see cref="ReadShown(string, int)"/>, also returning a bounded sample of text stripped by CSS/HTML hiding rules
+    /// so analysts can see that text was hidden and inspect what was removed.
+    /// </summary>
+    public static string ReadShown(string html, int maxLength, out string? hiddenText) =>
+        ReadShown(html, maxLength, withNumbers: false, withStyles: html.Contains("<style", StringComparison.OrdinalIgnoreCase), out _, out hiddenText, collectHidden: true);
 
     /// <summary>
     /// The text of a page for a search, in its order and with the numbers that links dial: with everything that its styles hide,
@@ -20,25 +27,30 @@ internal static partial class HtmlReader
     /// </summary>
     public static (IReadOnlyList<string> Readings, string? CutWord) ReadInOrder(string html, int maxLength)
     {
-        var all = ReadShown(html, maxLength, withNumbers: true, withStyles: false, out var cutWord);
+        var all = ReadShown(html, maxLength, withNumbers: true, withStyles: false, out var cutWord, out _, collectHidden: false);
         if (!html.Contains("<style", StringComparison.OrdinalIgnoreCase))
         {
             return ([all], cutWord);
         }
 
-        var seen = ReadShown(html, maxLength, withNumbers: true, withStyles: true, out var otherWord);
+        var seen = ReadShown(html, maxLength, withNumbers: true, withStyles: true, out var otherWord, out _, collectHidden: false);
         return (seen == all ? [all] : [all, seen], cutWord ?? otherWord);
     }
 
     /// <param name="withNumbers">Whether to put the telephone number that a link dials behind its text, which need not name it.</param>
     /// <param name="withStyles">Whether to leave out what the styles of the page hide, too. Some of it can be there on another screen.</param>
     /// <param name="cutWord">A word with something in it that only a program sees, or null.</param>
-    private static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord)
+    /// <param name="hiddenText">Bounded sample of text stripped because of hiding rules, or null when nothing visible was hidden.</param>
+    /// <param name="collectHidden">Whether to collect <paramref name="hiddenText"/>.</param>
+    private static string ReadShown(string html, int maxLength, bool withNumbers, bool withStyles, out string? cutWord, out string? hiddenText, bool collectHidden)
     {
+        const int maxHidden = 2_500;
         var (cutAt, wordStart, wordEnd, hidesLetters) = (-1, 0, -1, false);
         var isInOwnWord = false;
         cutWord = null;
+        hiddenText = null;
         var text = new StringBuilder();
+        var hiddenBuilder = collectHidden ? new StringBuilder() : null;
         string? hidden = null;
         string? number = null;
         var styles = withStyles ? new PageStyles(html, allowCombinators: withNumbers) : null;
@@ -56,6 +68,11 @@ internal static partial class HtmlReader
             {
                 var run = Decode(html[position..Math.Min(end, position + (4 * maxLength))]);
                 hidesLetters |= hidden is not null && run.Any(char.IsLetterOrDigit);
+
+                if (hidden is not null && hiddenBuilder is not null && hiddenBuilder.Length < maxHidden && run.Length > 0)
+                {
+                    AddHiddenRun(run);
+                }
 
                 // Some signs, such as "&Tab;", are nothing at all
                 if (hidden is null && run.Length > 0)
@@ -79,7 +96,23 @@ internal static partial class HtmlReader
             var tag = Tag.Read(html, start + 1, out position);
             if (tag.Name == "!--")
             {
-                position = html.IndexOf("-->", position, StringComparison.Ordinal) is var close and >= 0 ? close + 3 : html.Length;
+                var close = html.IndexOf("-->", position, StringComparison.Ordinal);
+                var commentEnd = close >= 0 ? close : html.Length;
+                // Outlook MSO conditional blocks (<!--[if mso]>...<![endif]-->) are hidden from modern HTML previews
+                // to avoid duplicating newsletter layouts, so capture their visible text in HiddenText for analyst review.
+                if (hiddenBuilder is not null && hiddenBuilder.Length < maxHidden &&
+                    TryOpenOutlookMsoComment(html, position) is var condStart and >= 0 && condStart < commentEnd)
+                {
+                    var condEnd = html.IndexOf("<![endif]", condStart, commentEnd - condStart, StringComparison.OrdinalIgnoreCase);
+                    var innerSpan = html[condStart..(condEnd >= 0 ? condEnd : commentEnd)];
+                    var msoText = ReadShown(innerSpan, maxHidden - hiddenBuilder.Length, withNumbers: false, withStyles: false, out _, out _, collectHidden: false);
+                    if (!string.IsNullOrWhiteSpace(msoText))
+                    {
+                        AddHiddenRun(msoText);
+                    }
+                }
+
+                position = close >= 0 ? close + 3 : html.Length;
                 continue;
             }
 
@@ -175,7 +208,43 @@ internal static partial class HtmlReader
 
         // A browser closes what is still open
         AddNumber();
+        if (hiddenBuilder is { Length: > 0 })
+        {
+            var cleanedHidden = hiddenBuilder.ToString().Trim();
+            if (cleanedHidden.Any(char.IsLetterOrDigit))
+            {
+                hiddenText = cleanedHidden;
+            }
+        }
+
         return text.ToString();
+
+        void AddHiddenRun(string run)
+        {
+            if (hiddenBuilder is null)
+            {
+                return;
+            }
+
+            if (hiddenBuilder.Length > 0 && hiddenBuilder[^1] is not (' ' or '\n'))
+            {
+                hiddenBuilder.Append(' ');
+            }
+
+            foreach (var ch in run)
+            {
+                if (hiddenBuilder.Length >= maxHidden)
+                {
+                    break;
+                }
+
+                var isBlank = ch is ' ' or '\t' or '\r' or '\n';
+                if (!isBlank || (hiddenBuilder.Length > 0 && hiddenBuilder[^1] is not (' ' or '\n')))
+                {
+                    hiddenBuilder.Append(isBlank ? ' ' : ch);
+                }
+            }
+        }
 
         void AddNumber()
         {
@@ -210,6 +279,36 @@ internal static partial class HtmlReader
     /// <summary>What begins and ends on a line of its own, whether it begins or ends here.</summary>
     private static bool IsBlock(string tag) => tag.TrimStart('/') is "p" or "div" or "tr" or "li" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6" or "hr" or "pre" or "table" or "caption" or "ul" or "ol" or "dl" or "dt" or "dd"
         or "blockquote" or "section" or "article" or "header" or "footer" or "main" or "nav" or "aside" or "address" or "figure" or "figcaption" or "fieldset" or "legend" or "form" or "center" or "details" or "summary" or "option";
+
+    /// <summary>
+    /// For an Outlook MSO conditional comment (<c>&lt;!--[if mso]&gt;...&lt;![endif]--&gt;</c> or <c>&lt;!--[if gte mso 9]&gt;</c>),
+    /// returns the index immediately after <c>]&gt;</c> so its inner HTML is read; returns -1 for normal comments and <c>[if !mso]</c>.
+    /// </summary>
+    private static int TryOpenOutlookMsoComment(string html, int position)
+    {
+        const int maxCondLen = 40;
+        var span = html.AsSpan(position, Math.Min(maxCondLen, html.Length - position));
+        if (!span.StartsWith("[if ", StringComparison.OrdinalIgnoreCase))
+        {
+            return -1;
+        }
+
+        var markerEnd = span.IndexOf("]>", StringComparison.Ordinal);
+        if (markerEnd < 0)
+        {
+            return -1;
+        }
+
+        var expr = span[4..markerEnd];
+        if (!expr.Contains("mso", StringComparison.OrdinalIgnoreCase) || expr.Contains("!mso", StringComparison.OrdinalIgnoreCase))
+        {
+            return -1;
+        }
+
+        // Skip downlevel-revealed wrapper <!--[if mso]><!--> (already handled as normal HTML after comment)
+        var after = position + markerEnd + 2;
+        return after < html.Length && html.AsSpan(after).StartsWith("<!-->", StringComparison.Ordinal) ? -1 : after;
+    }
 
     /// <summary>Buttons and most links are apart from the word next to them. A browser shows what it does not know without a gap.</summary>
     private static bool EndsWord(string tag) => IsBlock(tag) || tag.TrimStart('/') is "a" or "button" or "td" or "th" or "select" or "textarea";
