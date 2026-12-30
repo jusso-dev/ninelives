@@ -1850,9 +1850,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return (results, total);
     }
 
-    public async Task<(IReadOnlyList<InvestigationCase> Cases, int Total)> FindOpenCampaignCasesAsync(
+    public async Task<(IReadOnlyList<InvestigationCase> Cases, int Total, int SameTitleTotal)> FindOpenCampaignCasesAsync(
         string campaignKey,
         string excludeCaseId,
+        string title,
         string? assignedTo,
         string severity,
         string? latestHandoverNote,
@@ -1861,7 +1862,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     {
         if (string.IsNullOrWhiteSpace(campaignKey))
         {
-            return ([], 0);
+            return ([], 0, 0);
         }
 
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
@@ -1926,16 +1927,24 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         int total;
+        int sameTitleTotal;
         await using (var countCmd = connection.CreateCommand())
         {
-            countCmd.CommandText = $"SELECT COUNT(*) FROM cases WHERE {whereClosableOpen};";
+            countCmd.CommandText = $"""
+                SELECT COUNT(*), coalesce(SUM(CASE WHEN json_extract(payload_json, '$.title') = $title THEN 1 ELSE 0 END), 0)
+                FROM cases WHERE {whereClosableOpen};
+                """;
             AddParameters(countCmd);
-            total = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+            countCmd.Parameters.AddWithValue("$title", title);
+            await using var countReader = await countCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await countReader.ReadAsync(ct).ConfigureAwait(false);
+            total = countReader.GetInt32(0);
+            sameTitleTotal = countReader.GetInt32(1);
         }
 
         if (total == 0)
         {
-            return ([], 0);
+            return ([], 0, 0);
         }
 
         await using var cmd = connection.CreateCommand();
@@ -1958,7 +1967,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
         }
 
-        return (results, total);
+        return (results, total, sameTitleTotal);
     }
 
     public async Task<int> CountCampaignSiblingsAsync(string campaignKey, string excludeCaseId, CancellationToken ct = default)
@@ -2176,9 +2185,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
         else if (string.Equals(query.NeedsFollowUp, "removal", StringComparison.OrdinalIgnoreCase))
         {
-            // Half-done, unconfirmed, or failed email removal: any copy with an active removal error, unconfirmed
-            // removal (not returned), confirmed still-in-mailbox copy after removal, or some copies removed while
-            // other certain copies remain in mailboxes.
+            // Half-done, unconfirmed, or failed email removal: any copy with an active removal-specific failure,
+            // unconfirmed removal (not returned), confirmed still-in-mailbox copy after removal, or some copies
+            // actively removed while other certain copies remain in mailboxes. Excludes return and search failures.
             filters.Add("""
                 json_extract(payload_json, '$.emailCopies.copies') IS NOT NULL
                 AND (
@@ -2186,7 +2195,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         SELECT 1 FROM json_each(payload_json, '$.emailCopies.copies') c
                         WHERE (json_extract(c.value, '$.isRemovalUnconfirmed') = 1 AND json_extract(c.value, '$.returnedAtUtc') IS NULL)
                            OR json_extract(c.value, '$.stillThereAtUtc') IS NOT NULL
-                           OR json_extract(c.value, '$.error') IS NOT NULL
+                           OR json_extract(c.value, '$.error') GLOB 'Could not be removed*'
+                           OR json_extract(c.value, '$.error') GLOB 'Defender did not confirm the removal*'
+                           OR json_extract(c.value, '$.error') GLOB 'Defender has not confirmed the removal*'
                     )
                     OR (
                         EXISTS (
@@ -2195,12 +2206,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                               AND json_extract(c.value, '$.isInMailbox') = 1
                               AND json_extract(c.value, '$.removedAtUtc') IS NULL
                         )
-                        AND (
-                            json_extract(payload_json, '$.emailCopies.errorMessage') IS NOT NULL
-                            OR EXISTS (
-                                SELECT 1 FROM json_each(payload_json, '$.emailCopies.copies') c
-                                WHERE json_extract(c.value, '$.removedAtUtc') IS NOT NULL AND json_extract(c.value, '$.returnedAtUtc') IS NULL
-                            )
+                        AND EXISTS (
+                            SELECT 1 FROM json_each(payload_json, '$.emailCopies.copies') c
+                            WHERE json_extract(c.value, '$.removedAtUtc') IS NOT NULL AND json_extract(c.value, '$.returnedAtUtc') IS NULL
                         )
                     )
                 )
@@ -2839,17 +2847,27 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         // Prioritize active/direct colleague changes ahead of closed-case automated link re-check bursts so a nightly
-        // batch re-check of hundreds of old cases cannot evict live shift handovers, reassignments, or active notes.
-        return
-        [
-            .. collapsed
-                .OrderBy(item => item.IsClosedRecheck ? 1 : 0)
-                .ThenBy(item => item.IsClosedRecheck ? RecheckSeverityRank(item.Change.Summary) : 0)
-                .ThenByDescending(item => item.Change.AtUtc)
-                .ThenBy(item => item.Change.CaseId, StringComparer.Ordinal)
-                .Take(maxCases)
-                .Select(item => item.Change)
-        ];
+        // batch re-check of hundreds of old cases cannot evict live shift handovers, reassignments, or active notes —
+        // while also reserving up to 10 slots for harmful closed-case re-check alerts so 50+ already-read direct changes
+        // can never hide a brand-new Malicious closed-case escalation.
+        const int reservedClosedRechecks = 10;
+        var directChanges = collapsed
+            .Where(item => !item.IsClosedRecheck)
+            .OrderByDescending(item => item.Change.AtUtc)
+            .ThenBy(item => item.Change.CaseId, StringComparer.Ordinal)
+            .Select(item => item.Change)
+            .ToList();
+        var closedRechecks = collapsed
+            .Where(item => item.IsClosedRecheck)
+            .OrderBy(item => RecheckSeverityRank(item.Change.Summary))
+            .ThenByDescending(item => item.Change.AtUtc)
+            .ThenBy(item => item.Change.CaseId, StringComparer.Ordinal)
+            .Select(item => item.Change)
+            .ToList();
+
+        var recheckCount = Math.Min(closedRechecks.Count, Math.Max(reservedClosedRechecks, maxCases - directChanges.Count));
+        var directCount = Math.Min(directChanges.Count, maxCases - recheckCount);
+        return [.. directChanges.Take(directCount), .. closedRechecks.Take(recheckCount)];
     }
 
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)

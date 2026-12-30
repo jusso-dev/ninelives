@@ -9,7 +9,8 @@ public sealed class OutboundProxy(IWebProxy proxy) : IWebProxy
     /// <summary>Tells the cloud who a machine is, to that machine only.</summary>
     private const string MetadataService = "169.254.169.254";
 
-    private static readonly string[] EnvVarNames = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"];
+    // Match .NET HttpClient.DefaultProxy precedence on Linux: lowercase env vars win over uppercase.
+    private static readonly string[] EnvVarNames = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"];
 
     public ICredentials? Credentials
     {
@@ -66,9 +67,8 @@ public sealed class OutboundProxy(IWebProxy proxy) : IWebProxy
             || string.IsNullOrWhiteSpace(parsed.Host)
             || parsed.Port <= 0)
         {
-            // Never echo credentials that might be present before '@' in a malformed URL.
-            var safeRaw = raw.Contains('@') ? raw[(raw.LastIndexOf('@') + 1)..] : raw;
-            return (null, $"OUTBOUND_PROXY_URL ('{safeRaw}') is not a valid http:// or https:// address. Write it as http://proxy.example.com:3128.");
+            // Never echo any part of a malformed proxy value (which may contain literal or %40-encoded credentials).
+            return (null, "OUTBOUND_PROXY_URL is not a valid http:// or https:// address. Write it as http://proxy.example.com:3128.");
         }
 
         var clean = StripCredentials(parsed);

@@ -202,7 +202,7 @@ public interface IAuditAndCaseStore
 
     /// <summary>Cases sharing an identical reported-email <see cref="InvestigationCase.CampaignKey"/>, newest first, along with the total matching count.</summary>
     Task<(IReadOnlyList<InvestigationCase> Cases, int Total)> FindCasesByCampaignKeyAsync(string campaignKey, int limit = 200, CancellationToken ct = default);
-    Task<(IReadOnlyList<InvestigationCase> Cases, int Total)> FindOpenCampaignCasesAsync(string campaignKey, string excludeCaseId, string? assignedTo, string severity, string? latestHandoverNote, int limit = 200, CancellationToken ct = default);
+    Task<(IReadOnlyList<InvestigationCase> Cases, int Total, int SameTitleTotal)> FindOpenCampaignCasesAsync(string campaignKey, string excludeCaseId, string title, string? assignedTo, string severity, string? latestHandoverNote, int limit = 200, CancellationToken ct = default);
     Task<int> CountCampaignSiblingsAsync(string campaignKey, string excludeCaseId, CancellationToken ct = default);
     Task<int> CountUnansweredCampaignCasesAsync(string campaignKey, string excludeCaseId, CancellationToken ct = default);
 

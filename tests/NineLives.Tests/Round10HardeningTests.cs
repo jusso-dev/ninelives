@@ -97,6 +97,22 @@ public sealed class Round10HardeningTests
         var (uri6, warn6) = OutboundProxy.InspectEnvironment(name => name == "HTTPS_PROXY" ? "http://proxy.client.local:0" : null);
         Assert.Null(uri6);
         Assert.NotNull(warn6);
+
+        // Percent-encoded %40 credentials in malformed proxy must never be echoed, and lowercase https_proxy takes precedence
+        var (uri7, warn7) = OutboundProxy.InspectEnvironment(name => name == "HTTPS_PROXY" ? "user:topsecret%40proxy.client.local:3128" : null);
+        Assert.Null(uri7);
+        Assert.NotNull(warn7);
+        Assert.DoesNotContain("topsecret", warn7, StringComparison.Ordinal);
+
+        var (uri8, warn8) = OutboundProxy.InspectEnvironment(name => name switch
+        {
+            "https_proxy" => "http://lower.proxy.local:3128",
+            "HTTPS_PROXY" => "http://upper.proxy.local:3128",
+            _ => null
+        });
+        Assert.NotNull(uri8);
+        Assert.Null(warn8);
+        Assert.Equal("http://lower.proxy.local:3128", OutboundProxy.DisplayUrl(uri8!));
     }
 
     // =========================================================================
@@ -209,6 +225,23 @@ public sealed class Round10HardeningTests
             var firstSuspIndex = changes.ToList().FindIndex(c => c.Summary.Contains("Suspicious", StringComparison.Ordinal));
             Assert.True(malIndex is >= 2 and < 5, $"Expected individual Malicious re-check near top, got index {malIndex}");
             Assert.True(malIndex < firstSuspIndex, "Malicious closed-case re-check should sort ahead of Suspicious ones");
+
+            // Even with 55 direct changes in the 14-day window, reserved slots keep harmful closed re-checks visible
+            for (var i = 0; i < 55; i++)
+            {
+                await store.SaveCaseAsync(MakeCase($"CASE-20261230-DIR{i:D5}", $"Direct Change #{i}", CaseStatus.Open, ThreatVerdict.Suspicious, 40, "alice@contoso.example", tActive, tActive.AddSeconds(i), null,
+                [
+                    new CaseActivity(tActive.AddMinutes(-5), "alice@contoso.example", "Assigned to alice@contoso.example"),
+                    new CaseActivity(tActive.AddSeconds(i), "bob@contoso.example", "Added a note", $"Update {i}")
+                ]));
+            }
+
+            var changesWithManyDirect = JsonSerializer.Deserialize(
+                await (await alice.GetAsync("/api/v1/cases/changes")).Content.ReadAsStringAsync(),
+                NineLivesJsonContext.Default.IReadOnlyListCaseChange)!;
+            Assert.Equal(50, changesWithManyDirect.Count);
+            Assert.Contains(changesWithManyDirect, c => c.CaseId == "CASE-20261210-OLD00150");
+            Assert.Contains(changesWithManyDirect, c => c.Title == "Reported email: Old Monthly Newsletter");
         }
         finally
         {
@@ -365,6 +398,19 @@ public sealed class Round10HardeningTests
                 EmailCopies = new EmailCopies(now, "departed@contoso.example", 30, false, [
                     new EmailCopy("nm-5", "e@contoso.example", "ok@partner.example", "Invoice", now, "Inbox", [EmailMatch.Message], true, true) { RemovedAtUtc = now.AddMinutes(-5), RemovedBy = "departed@contoso.example", IsRemovalUnconfirmed = true, ReturnedAtUtc = now, ReturnedBy = "departed@contoso.example" }
                 ])
+            });
+            // Successful removal followed by a failed return ("Could not be put back") + untouched case with search errorMessage (neither is an incomplete removal!)
+            await store.SaveCaseAsync(MakeCase("CASE-20261230-REM00004", "Reported email: Failed return only", CaseStatus.Closed, ThreatVerdict.Malicious, 80, "departed@contoso.example", now, now, null, []) with
+            {
+                EmailCopies = new EmailCopies(now, "departed@contoso.example", 30, false, [
+                    new EmailCopy("nm-6", "f@contoso.example", "bad@evil.example", "Phish", now, "Inbox", [EmailMatch.Message], true, true) { RemovedAtUtc = now.AddMinutes(-5), RemovedBy = "departed@contoso.example", Error = "Could not be put back. Throttled" }
+                ])
+            });
+            await store.SaveCaseAsync(MakeCase("CASE-20261230-REM00005", "Reported email: Search error only", CaseStatus.Open, ThreatVerdict.Suspicious, 30, "departed@contoso.example", now, now, null, []) with
+            {
+                EmailCopies = new EmailCopies(now, "departed@contoso.example", 30, false, [
+                    new EmailCopy("nm-7", "g@contoso.example", "bad@evil.example", "Phish", now, "Inbox", [EmailMatch.Message], true, true)
+                ], ErrorMessage: "Transient search timeout")
             });
 
             using var admin = CreateClient(factory, AdminKey);

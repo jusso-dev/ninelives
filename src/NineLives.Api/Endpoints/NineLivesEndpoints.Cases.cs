@@ -820,16 +820,18 @@ public static partial class NineLivesEndpoints
             var campaignOpenTask = store.FindOpenCampaignCasesAsync(
                 campaignKey,
                 investigationCase.CaseId,
+                investigationCase.Title,
                 investigationCase.AssignedTo,
                 investigationCase.Severity,
                 SameEmail.LatestHandoverNoteOf(investigationCase),
                 MaxSameEmail,
                 ct);
             var foundTitle = await titleCountTask;
-            var (campaignCandidates, campaignOpenTotal) = await campaignOpenTask;
+            var (campaignCandidates, campaignOpenTotal, sameTitleCampaignTotal) = await campaignOpenTask;
 
             var same = new List<SameEmailCase>();
             var rejectedInBatch = 0;
+            var rejectedSameTitleInBatch = 0;
             foreach (var other in campaignCandidates)
             {
                 if (SameEmail.CanBeClosedWith(investigationCase, other))
@@ -839,12 +841,17 @@ public static partial class NineLivesEndpoints
                 else
                 {
                     rejectedInBatch++;
+                    if (string.Equals(other.Title, investigationCase.Title, StringComparison.Ordinal))
+                    {
+                        rejectedSameTitleInBatch++;
+                    }
                 }
             }
 
             var totalIdentical = Math.Max(same.Count, campaignOpenTotal - rejectedInBatch);
             var moreIdentical = Math.Max(0, totalIdentical - same.Count);
-            var others = Math.Max(0, (int)foundTitle.Total - selfOpen - totalIdentical);
+            var sameTitleIdentical = Math.Max(0, sameTitleCampaignTotal - rejectedSameTitleInBatch);
+            var others = Math.Max(0, (int)foundTitle.Total - selfOpen - sameTitleIdentical);
             return new SameEmailCases(same, others, moreIdentical);
         }
 

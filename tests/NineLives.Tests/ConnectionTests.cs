@@ -153,7 +153,7 @@ public sealed class ConnectionTests
             return Json($$"""{"access_token":"{{Token(form.Contains("graph", StringComparison.Ordinal) ? graph : defender)}}","expires_in":3599}""");
         }, new() { ["Defender:Enabled"] = "true", ["Defender:AllowEmailRemoval"] = removesEmails ? "true" : "false" });
 
-        var check = Assert.Single(await factory.Services.GetRequiredService<ConnectionChecker>().CheckAsync(CancellationToken.None));
+        var check = Assert.Single(await factory.Services.GetRequiredService<ConnectionChecker>().CheckAsync(CancellationToken.None, [ConnectionMonitor.Defender]));
 
         Assert.Equal(ConnectionMonitor.Defender, check.Name);
         Assert.Equal(expected is null, check.Problem is null);
@@ -173,7 +173,7 @@ public sealed class ConnectionTests
             return request.RequestUri.Host == "management.azure.com" ? new HttpResponseMessage(status) { Content = new StringContent("{}") } : Json("""{"access_token":"t","expires_in":3599}""");
         }, new() { ["Sentinel:Enabled"] = "true", ["Sentinel:SubscriptionId"] = "sub", ["Sentinel:ResourceGroupName"] = "rg", ["Sentinel:WorkspaceName"] = "law" });
 
-        Assert.Equal(expected, Assert.Single(await factory.Services.GetRequiredService<ConnectionChecker>().CheckAsync(CancellationToken.None)).Problem);
+        Assert.Equal(expected, Assert.Single(await factory.Services.GetRequiredService<ConnectionChecker>().CheckAsync(CancellationToken.None, [ConnectionMonitor.Sentinel])).Problem);
         Assert.Equal("GET /subscriptions/sub/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law/providers/Microsoft.SecurityInsights/incidents", requests[^1]);
     }
 
@@ -186,7 +186,7 @@ public sealed class ConnectionTests
             request => request.RequestUri!.AbsolutePath.EndsWith("get_images", StringComparison.Ordinal) ? Json($$"""{"images":[{{images}}]}""") : Json(sessions),
             new() { ["Kasm:DryRunMode"] = "false", ["Kasm:ApiKey"] = "k", ["Kasm:ApiKeySecret"] = "s", ["Kasm:BaseUrl"] = "https://kasm.test" });
         var checker = factory.Services.GetRequiredService<ConnectionChecker>();
-        async Task<string?> ProblemAsync() => Assert.Single(await checker.CheckAsync(CancellationToken.None)).Problem;
+        async Task<string?> ProblemAsync() => Assert.Single(await checker.CheckAsync(CancellationToken.None, [ConnectionMonitor.Kasm])).Problem;
 
         Assert.StartsWith("Kasm has no enabled image for TorBrowser.", await ProblemAsync());
         images += """,{"image_id":"3","friendly_name":"Tor Browser","enabled":true}""";

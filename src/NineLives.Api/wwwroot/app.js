@@ -5230,6 +5230,15 @@
     const people = workload.filter((w) => w.person);
     const counts = new Map(people.map((w) => [w.person.toLowerCase(), w.active]));
     for (const { person, active } of people) addAssignee(person, `${person} (${active})`);
+    // Also include colleagues who currently have only closed cases so team leads can filter pending replies or incomplete removals by them
+    if (hasPerm("cases:update")) {
+      try {
+        const allPeople = await apiFetch("/api/v1/cases/people");
+        for (const person of allPeople || []) {
+          if (person && !counts.has(person.toLowerCase())) addAssignee(person, `${person} (0)`);
+        }
+      } catch { /* Workload list above still populates active owners. */ }
+    }
     // Somebody whose last case was just closed is not in the answer any more
     for (const option of el("caseAssigneeFilter").options) if (option.value.includes("@") && !counts.has(option.value.toLowerCase())) option.textContent = `${option.value} (0)`;
 
