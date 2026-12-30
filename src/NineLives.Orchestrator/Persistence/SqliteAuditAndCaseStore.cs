@@ -454,6 +454,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
             await transaction.CommitAsync(ct).ConfigureAwait(false);
             _knownEntry = new AuditChainPosition(nextSequenceId, entryHash);
+            ClearCachedStorageProblem();
 
             var entry = new AuditEntry(
                 nextSequenceId,
@@ -779,6 +780,26 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
         static AuditVerificationResult? IsRecent(AuditVerificationResult? result, TimeSpan maxAge) =>
             result is not null && DateTimeOffset.UtcNow - result.VerifiedAtUtc < maxAge ? result : null;
+    }
+
+    /// <summary>Records a live write failure immediately so /readyz does not wait for the cached storage probe to expire.</summary>
+    public void NoteStorageProblem(string problem)
+    {
+        if (string.IsNullOrWhiteSpace(problem))
+        {
+            return;
+        }
+
+        var (free, size) = MeasureStorage();
+        _lastStorageHealth = new StorageHealth(problem, free, size, DateTimeOffset.UtcNow);
+    }
+
+    private void ClearCachedStorageProblem()
+    {
+        if (_lastStorageHealth?.Problem is not null)
+        {
+            _lastStorageHealth = null;
+        }
     }
 
     public async Task<StorageHealth> GetStorageHealthAsync(TimeSpan maxAge, CancellationToken ct = default)
@@ -1148,6 +1169,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await WriteCaseAsync(connection, transaction: null, investigationCase, ct).ConfigureAwait(false);
+        ClearCachedStorageProblem();
     }
 
     public async Task<IReadOnlyList<string>> FindCasesWithBlockAsync(string indicator, DateTimeOffset now, CancellationToken ct = default)
@@ -1448,6 +1470,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             var updated = change(current) with { UpdatedAtUtc = NextTime() };
             updated = await WriteCaseAsync(connection, transaction, updated, ct).ConfigureAwait(false);
             await transaction.CommitAsync(ct).ConfigureAwait(false);
+            ClearCachedStorageProblem();
             return updated;
         }
         finally

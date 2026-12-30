@@ -20,7 +20,7 @@ For analysts who also look at suspicious pages as their visitors do, in a dispos
 
 1. **Start from the case.** Next to each link, **Open in Chamber** fills in the case and the link. Below the link you see whether a colleague has opened it already. You can also choose **Open Link in Chamber**, or launch a blank browser.
 2. **Open Chamber** shows the browser in a new tab. Never enter a real password there — even if a page inside the chamber claims your NineLives or Microsoft Entra session expired. The page can see everything you type. On the Neko backend, NineLives blocks host clipboard sync, downloads, and pop-ups on the `/chambers/*` route and browser policies; on Kasm Workspaces, clipboard and file-transfer restrictions depend on your administrator's Kasm configuration.
-3. **Write down what you saw** as a note in the case, because the browser and everything in it will be gone. Click on the number of the case in the list to get back to it.
+3. **Capture evidence safely and write down what you saw** as a note in the case, because the browser and everything in it will be gone. On the Neko backend, take screenshots with your workstation's own screenshot tool (Neko's download and clipboard buttons are intentionally disabled), copy known links from the NineLives case tab, and type any newly observed redirect URL or host into the case note. Click on the number of the case in the list to get back to it.
 4. **Burn Life** ends the chamber. Otherwise it ends by itself when its time is over. The page and the title of its tab warn you two minutes before, and **+15 Minutes** gives it more time.
 
 The history of the case, its report and the audit ledger say who has started, opened and burned which browser, and when.

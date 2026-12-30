@@ -258,14 +258,14 @@ Pulling a new NineLives image updates the server only. Whenever a release change
 - **Legacy Neko firewall guard:** When `KASM_ENABLED=false` and `NEKO_DRY_RUN_MODE=false`, NineLives refuses Neko chamber launches (`503 SandboxNotIsolated`) until host input and egress firewall rules (`iptables` `DROP` or ICMP `REJECT`, `ufw`, `firewalld`, or native `nftables`, covering all host bridge IPs and both TCP and UDP) pass the probe. On air-gapped or perimeter-firewalled hosts where `1.1.1.1:443` and `8.8.8.8:443` are blocked upstream and no `OUTBOUND_PROXY_URL` is configured, set `NEKO_FIREWALL_PROBE_TARGET` (default empty) to an internal `ip:port` reachable from the host (such as your corporate DNS server, router, or proxy) so NineLives can confirm chambers cannot reach your internal network. Apply the rules in [Architecture → Neko chambers](/architecture/overview#production-linux-host-firewall-hardening-docker-user) and retry (or set `NEKO_ALLOW_UNVERIFIED_FIREWALL=true` only in non-production test environments without Linux host firewalls).
 :::
 
-These steps upgrade from one published release to another, for example to `1.2.3`.
+These steps upgrade from one published release to another, for example to `1.2.4`.
 
 1. Read the [release notes](https://github.com/jusso-dev/ninelives/releases) and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a [backup](#backup).
-2. Check out the files of the release, `git fetch --tags && git checkout v1.2.3`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.2.3`. Avoid `latest` in production.
+2. Check out the files of the release, `git fetch --tags && git checkout v1.2.4`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.2.4`. Avoid `latest` in production.
 3. Check that the image came from this repository, then start it:
 
 ```bash
-gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.3 --repo jusso-dev/ninelives
+gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.4 --repo jusso-dev/ninelives
 docker compose pull ninelives-api
 docker compose up -d --no-build
 docker compose up -d --no-build --no-deps --force-recreate caddy
@@ -358,13 +358,14 @@ services:
 
 ## The disk is full
 
-Signing in and every change answer `503` with `StorageUnavailable`, `/readyz` too, and the log says `NineLives cannot save anything`. Exports fail as well, because each has an entry in the ledger. Cases can still be read. What is stored stays intact.
+Signing in and every change answer `503` with `StorageUnavailable`, `/readyz` flips to `503` immediately once a write fails, and the log says `NineLives cannot save anything`. Exports fail as well, because each has an entry in the ledger. Cases can still be read. What is stored stays intact.
 
 1. **Do not restart NineLives.** It goes on showing the cases, but it cannot start until there is room.
 2. Find out what fills the disk: `docker system df -v` and `df -h`. It is rarely the database. Old images go with `docker image prune -a`. Then look for [files that stay in the volume](#files-that-stay-in-the-volume).
-3. Make room. NineLives saves again within half a minute, by itself.
-4. Entries that `audit.jsonl` lacks are added to it with the next one.
-5. Whoever has signed out in the meantime is signed out in their browser, but a copy of their session would still work. End it under **Access control**.
+3. **Free space before running `--backup -`.** Streaming `--backup -` stages a temporary verified copy beside `ninelives.db` and records a `platform.backup` audit entry, so it fails while `/data` has zero bytes free. If you need a copy before freeing space on the volume, stop `ninelives-api` and copy `/data` off the host first.
+4. Make room. Writes succeed again right away (and `/readyz` clears immediately after the first write or within 30 seconds on its next probe).
+5. Entries that `audit.jsonl` lacks are added to it with the next one.
+6. Whoever has signed out in the meantime is signed out in their browser, but a copy of their session would still work. End it under **Access control**.
 
 Set the alert for `ninelives_storage_free_bytes`, so that this does not happen.
 

@@ -49,6 +49,7 @@ NineLives does not keep the files that it analyses, so it cannot put one into a 
 **Open Chamber** shows the browser in a new tab. Keep its address to yourself: with Kasm, whoever has it can use the browser until the session ends or is quarantined.
 
 - Never enter a real password — even if a page inside the chamber claims your NineLives or Microsoft Entra session has expired. A hostile site can render a fake sign-in screen and sees everything you type inside the chamber.
+- **How to capture evidence when downloads and clipboard sync are blocked (Neko backend):** Use your workstation's own screenshot tool (for example macOS `Cmd+Shift+4` or Windows `Win+Shift+S`) to capture what the page shows — blocking browser `display-capture` stops the hostile page from recording your screen, not your operating system's screenshot tool. Copy known indicators from the NineLives case tab (not from the chamber), and type any newly observed redirect URL or host from the chamber's address bar into a case note. To inspect a downloaded file safely, submit it to [static artefact analysis](/actions/artifact-analysis) or your own offline malware lab rather than downloading it through the chamber.
 - Write down what you saw as a note in the case. The browser and its history will be gone.
 
 <ScreenshotFigure

@@ -70,6 +70,10 @@ internal static partial class BrandImpersonation
         "eu", "fi", "fr", "gr", "hu", "ie", "in", "it", "jp", "lu", "nl", "no", "pl", "pt", "ro", "sa", "se", "sg", "sk", "uk"
     ];
 
+    private static readonly FrozenSet<string> NationalEndingSet = NationalEndings.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsNationalEnding(string ending) => NationalEndingSet.Contains(ending);
+
     // Who has a name in a country was read from the name servers in December 2026. Some belong to somebody else, or to nobody.
     private static readonly Brand[] Brands =
     [

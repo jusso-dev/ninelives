@@ -29,6 +29,131 @@ public sealed class PhishingInspector : IPhishingInspector
         "login", "signin", "verify", "oauth", "mfa", "token", "password", "sso"
     ];
 
+    private static readonly FrozenSet<string> RegionalBaseTlds = FrozenSet.ToFrozenSet(
+    [
+        "com", "net", "org", "io", "co", "gov", "edu"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly string[] TrustedSignInHosts =
+    [
+        "login.microsoftonline.com", "login.live.com", "login.microsoft.com",
+        "accounts.google.com", "appleid.apple.com", "idmsa.apple.com",
+        "okta.com", "okta-emea.com", "okta-gov.com", "auth0.com",
+        "duosecurity.com", "pingidentity.com", "onelogin.com", "login.salesforce.com"
+    ];
+
+    /// <summary>
+    /// True when two different final hosts on repeat checks of the same link are expected for an honest site rather than
+    /// cloaking: same registrable domain, same known brand, same organisation's protected domains, same vendor name across
+    /// standard/national TLDs (excluding multi-tenant hosters and cheap TLDs), or a benign redirect from the original site to
+    /// a trusted SSO identity provider.
+    /// </summary>
+    public static bool AreExpectedRepeatDestinations(
+        PhishingInspectionResult kept,
+        PhishingInspectionResult other,
+        IReadOnlyCollection<string>? ownDomains = null)
+    {
+        var keptHost = HostOf(kept.FinalUrl);
+        var otherHost = HostOf(other.FinalUrl);
+        if (keptHost is null || otherHost is null)
+        {
+            return true;
+        }
+
+        if (AreSameSiteOrOwner(keptHost, otherHost, ownDomains))
+        {
+            return true;
+        }
+
+        // Honest SSO sign-in redirect: both checks are benign, one landed on the original link's own site, and the other
+        // redirected to a trusted identity provider (e.g. login.microsoftonline.com when a session expired).
+        if (kept.Verdict == ThreatVerdict.Benign &&
+            other.Verdict == ThreatVerdict.Benign &&
+            HostOf(kept.OriginalUrl) is { } originalHost)
+        {
+            if (IsTrustedSignInHost(keptHost) && AreSameSiteOrOwner(otherHost, originalHost, ownDomains))
+            {
+                return true;
+            }
+
+            if (IsTrustedSignInHost(otherHost) && AreSameSiteOrOwner(keptHost, originalHost, ownDomains))
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        static string? HostOf(string? url) =>
+            Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IdnHost.TrimEnd('.') is { Length: > 0 } host ? host : null;
+    }
+
+    private static bool AreSameSiteOrOwner(string host, string other, IReadOnlyCollection<string>? ownDomains)
+    {
+        var root = GetRegistrableDomain(host);
+        var otherRoot = GetRegistrableDomain(other);
+        if (string.Equals(root, otherRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (BrandImpersonation.HaveSameBrand(root, otherRoot))
+        {
+            return true;
+        }
+
+        if (ownDomains is { Count: > 0 } &&
+            WellKnownDomains.IsOfOrganisation(host, ownDomains) &&
+            WellKnownDomains.IsOfOrganisation(other, ownDomains))
+        {
+            return true;
+        }
+
+        // Same company across country/regional TLDs (e.g. vendor.com <-> vendor.co.uk or vendor.de), excluding hosters,
+        // shorteners, carriers, suspicious TLDs, and short generic labels.
+        if (!WellKnownDomains.SendsOn(host) &&
+            !WellKnownDomains.SendsOn(other) &&
+            !WellKnownDomains.HoldsWorkOfOthers(host) &&
+            !WellKnownDomains.HoldsWorkOfOthers(other) &&
+            SplitRegistrableDomain(root) is { Label.Length: >= 4 } first &&
+            SplitRegistrableDomain(otherRoot) is { Label.Length: >= 4 } second &&
+            string.Equals(first.Label, second.Label, StringComparison.OrdinalIgnoreCase) &&
+            IsRegionalOrStandardTld(first.Tld) &&
+            IsRegionalOrStandardTld(second.Tld))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsTrustedSignInHost(string host) =>
+        WellKnownDomains.IsWithin(host, TrustedSignInHosts);
+
+    private static (string Label, string Tld)? SplitRegistrableDomain(string registrableDomain)
+    {
+        var dot = registrableDomain.IndexOf('.');
+        return dot > 0 && dot < registrableDomain.Length - 1
+            ? (registrableDomain[..dot], registrableDomain[(dot + 1)..])
+            : null;
+    }
+
+    private static bool IsRegionalOrStandardTld(string tld)
+    {
+        if (SuspiciousTlds.Contains(tld))
+        {
+            return false;
+        }
+
+        var lastDot = tld.LastIndexOf('.');
+        if (lastDot >= 0 && SuspiciousTlds.Contains(tld[(lastDot + 1)..]))
+        {
+            return false;
+        }
+
+        return RegionalBaseTlds.Contains(tld) || BrandImpersonation.IsNationalEnding(tld);
+    }
+
     private readonly ISsrfGuard _ssrfGuard;
     private readonly AnswerReader _answers;
     private readonly IReadOnlyList<Brand> _brands;
@@ -355,7 +480,7 @@ public sealed class PhishingInspector : IPhishingInspector
     private static ThreatVerdict WithoutResponse(ThreatVerdict verdict) =>
         verdict == ThreatVerdict.Benign ? ThreatVerdict.Unknown : verdict;
 
-    private SocketsHttpHandler CreateHardenedHandler(
+    internal SocketsHttpHandler CreateHardenedHandler(
         TlsCaptureState tlsState,
         Action<IEnumerable<string>> recordIps,
         Func<DnsEndPoint, bool> isProxyAt)
@@ -365,6 +490,9 @@ public sealed class PhishingInspector : IPhishingInspector
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
+            // Do not leak ASP.NET Core W3C traceparent/tracestate/baggage headers to untrusted sites being inspected;
+            // real browsers never send them on top-level navigations, so sending them acts as a scanner fingerprint.
+            ActivityHeadersPropagator = null,
 
             // A cookie can have any letters, and it has to come back as it was
             RequestHeaderEncodingSelector = (_, _) => Encoding.Latin1,

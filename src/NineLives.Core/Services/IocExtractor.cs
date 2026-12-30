@@ -131,7 +131,8 @@ public sealed partial class IocExtractor : IIocExtractor
     public string CompleteLink(string link)
     {
         var refanged = Refang(link.Trim());
-        return HostInFront().IsMatch(refanged) ? $"https://{refanged}" : refanged;
+        var completed = HostInFront().IsMatch(refanged) ? $"https://{refanged}" : refanged;
+        return LinkWrappers.Unwrap(completed);
     }
 
     public IReadOnlyList<ExtractedIoc> Extract(string? rawText, bool isProgramCode = false, bool isMessage = false)

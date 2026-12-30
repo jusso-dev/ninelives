@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
+using NineLives.Orchestrator.Persistence;
 
 namespace NineLives.Api;
 
@@ -28,6 +29,7 @@ internal static class StorageProblems
         }
         catch (SqliteException ex) when (StorageHealth.Describe(ex.SqliteErrorCode) is { } problem)
         {
+            context.RequestServices.GetService<SqliteAuditAndCaseStore>()?.NoteStorageProblem(problem);
             throw new StorageUnavailableException(problem, ex);
         }
     }

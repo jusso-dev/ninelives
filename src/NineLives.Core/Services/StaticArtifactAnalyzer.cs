@@ -583,9 +583,9 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         };
     }
 
-    /// <summary>True for an email, and for a file that is nothing but a link or shows a code, so that the pages behind it decide what it is.</summary>
+    /// <summary>True for an email, a calendar invitation, and a file that is nothing but a link or shows a code, so that the pages behind it decide what it is.</summary>
     public static bool IsAboutItsLinks(StaticArtifactAnalysisResult result) =>
-        result.Email is not null || result.QrCodes is not null || result.DetectedFileType is ShortcutType || UnixFile.IsOnlyALink(result.DetectedFileType, ExtensionOf(result.FileName));
+        result.Email is not null || result.QrCodes is not null || result.DetectedFileType is ShortcutType or CalendarType || UnixFile.IsOnlyALink(result.DetectedFileType, ExtensionOf(result.FileName));
 
     /// <summary>True when its links are worth a visit. Most documents have some, and those of a phishing document are all that is wrong with it.</summary>
     public static bool HasLinksToVisit(StaticArtifactAnalysisResult result) => IsAboutItsLinks(result) || result.DetectedFileType is PdfType or ArchiveFiles.OfficeDocument or RtfType;

@@ -43,6 +43,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
     private readonly IIndicatorPolicy _indicatorPolicy;
     private readonly IAuditAndCaseStore _store;
     private readonly NineLivesSecurityOptions _securityOptions;
+    private readonly IReadOnlyCollection<string> _ownDomains;
     private readonly TimeSpan _triageTimeLimit;
     private readonly ILogger<DetonationWorkflowService> _logger;
 
@@ -58,7 +59,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         IAuditAndCaseStore store,
         IOptions<NineLivesSecurityOptions> securityOptions,
         IOptions<SentinelOptions> sentinelOptions,
-        ILogger<DetonationWorkflowService> logger)
+        ILogger<DetonationWorkflowService> logger,
+        IOptions<DefenderOptions>? defenderOptions = null)
     {
         _iocExtractor = iocExtractor;
         _phishingInspector = phishingInspector;
@@ -70,6 +72,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         _indicatorPolicy = indicatorPolicy;
         _store = store;
         _securityOptions = securityOptions.Value;
+        _ownDomains = defenderOptions?.Value.ProtectedDomains ?? [];
         _triageTimeLimit = TimeSpan.FromSeconds(Math.Clamp(sentinelOptions.Value.TriageTimeoutSeconds, 1, 600));
         _logger = logger;
     }
@@ -1292,7 +1295,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
     private const string RepeatCheckHostSwitchPrefix = "A repeat check led to a different host (";
 
-    private static PhishingInspectionResult KeepStronger(PhishingInspectionResult earlier, PhishingInspectionResult later)
+    private PhishingInspectionResult KeepStronger(PhishingInspectionResult earlier, PhishingInspectionResult later)
     {
         var kept = later.RiskScore < earlier.RiskScore || (later.Verdict == ThreatVerdict.Unknown && earlier.Verdict != ThreatVerdict.Unknown)
             ? earlier
@@ -1313,9 +1316,8 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
         if (IsCompleteDestination(kept) &&
             IsCompleteDestination(other) &&
-            HostOf(kept.FinalUrl) is { } keptHost &&
             HostOf(other.FinalUrl) is { } otherHost &&
-            !string.Equals(PhishingInspector.GetRegistrableDomain(keptHost), PhishingInspector.GetRegistrableDomain(otherHost), StringComparison.OrdinalIgnoreCase))
+            !PhishingInspector.AreExpectedRepeatDestinations(kept, other, _ownDomains))
         {
             var note = $"{RepeatCheckHostSwitchPrefix}'{otherHost}'), which can indicate cloaking or a changing redirect.";
             if (!findings.Contains(note, StringComparer.Ordinal))

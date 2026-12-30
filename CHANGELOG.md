@@ -2,6 +2,28 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.4 (2026-12-30)
+
+Patch release from Test Round 6 (upgrading `v1.2.2 -> v1.2.3` with scoped API keys, 3,000-case search-index rebuild and mid-backfill `SIGKILL` recovery, repeat-check honest redirect sweep, Day-1 analyst browser workflow, lawyer/police evidence verification, Friday-night full-disk recovery, and adversarial phishing/oracle/lowest-rights/audit-hiding testing against published `v1.2.3`).
+
+### Before you upgrade
+
+- **Scoped Defender API keys without `cases:read`:** Starting in `v1.2.3`, Defender endpoints omit `exposure`, `emailCopies`, and `defenderBlocks` (`OnlyOutcome`) for API keys lacking `cases:read`. In `v1.2.4`, NineLives warns at start-up (and in **System**) for any API key scoped to `defender:hunt` or `defender:block` without `cases:read`; add `cases:read` if your automation reads those fields. The shipped Sentinel playbooks (`NineLives-AutoTriage-Phishing.json`, `NineLives-Malware-Detonation.json`, `NineLives-Reported-Email.json`) do not need `cases:read`.
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+
+### Security & Detection Hardening
+
+- **Outbound phishing link inspections no longer leak W3C `traceparent`/`tracestate`/`baggage` headers.** `PhishingInspector.CreateHardenedHandler` now sets `ActivityHeadersPropagator = null`, removing the `.NET` distributed-tracing header that previously fingerprinted NineLives to any phishing server inspecting top-level navigation headers.
+- **Calendar invitation (`.ics`) phishing links are now visited and never silently rated `Benign`.** `StaticArtifactAnalyzer.IsAboutItsLinks` now includes `Calendar Invitation` (`.ics`) files so their URLs are inspected when link inspection is enabled and rate `Unknown` (never `Benign`) when left unvisited.
+- **Direct Cyberbro live-proxy submissions and exports are now recorded in the audit ledger.** `POST /analyze` now logs `cyberbro.live_ui.analyze` (recording body size and up to 50 defanged indicators sent to external engines, including form-encoded payloads) and `GET /export/{analysisId}` logs `cyberbro.live_ui.export`, closing the pass-through audit blind spot for `enrich:cyberbro` callers.
+
+### Fixed
+
+- **Repeat link checks no longer raise false cloaking alarms on honest regional, brand, protected-domain, or SSO sign-in redirects.** `PhishingInspector.AreExpectedRepeatDestinations` now recognizes same-brand domains (e.g. `adobe.com` ↔ `adobe.co.uk`), same-vendor country/regional TLDs (e.g. `vendor.com` ↔ `vendor.co.uk`/`.de`, excluding hosters and suspicious TLDs), domains in `Defender:ProtectedDomains` (e.g. `contoso.com` ↔ `contoso.eu`), and benign redirects from the original link's own site to a trusted SSO identity provider (`login.microsoftonline.com`, `accounts.google.com`, `okta.com`, etc.), while genuine cross-domain cloaking still raises `Benign` → `Suspicious`.
+- **Standalone URL inspection and chamber launches now unwrap mail security link wrappers.** `IocExtractor.CompleteLink` now calls `LinkWrappers.Unwrap` so pasting Microsoft Safe Links, Proofpoint, Barracuda, Symantec, Trend Micro, Sophos, Trellix, or Cisco wrapped links into **Inspect URL**, **Check Link or Text**, or **Open Link in Chamber** inspects the real destination instead of falsely flagging the wrapper's hostname and cross-domain redirect.
+- **`/readyz` reflects full-disk write failures and post-cleanup recovery immediately.** Live SQLite storage failures now update the cached storage health immediately (instead of waiting up to 30 seconds for the next probe), and the first successful write after freeing disk space clears the cached failure immediately.
+- **Clearer operator and analyst guidance.** Added startup warnings for scoped Defender keys lacking `cases:read`, documented how analysts capture screenshots and URLs from sealed Neko chambers when downloads and clipboard sync are blocked, and documented freeing space before running `--backup -` on a 100%-full `/data` volume.
+
 ## 1.2.3 (2026-12-30)
 
 Patch release from Test Round 5 (upgrading `v1.2.1 -> v1.2.2` on air-gapped networks, real-world international email charset sweep, concurrent multi-analyst & stale-tab testing, stand-in Microsoft integrations & outage burst recovery, Privacy Officer SAR/erasure workflow, and adversarial chamber, cloaking, scoped API key, and export testing against published `v1.2.2`).

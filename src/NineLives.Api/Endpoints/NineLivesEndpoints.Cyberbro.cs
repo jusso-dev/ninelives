@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
@@ -14,10 +16,10 @@ public static partial class NineLivesEndpoints
     private static void MapCyberbroLiveProxy(WebApplication app)
     {
         app.MapGet("/cyberbro", HandleCyberbroRootProxy).RequirePermission(NineLivesPermissions.EnrichCyberbro);
-        app.MapPost("/analyze", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapPost("/analyze", HandleCyberbroAnalyzeProxy).RequirePermission(NineLivesPermissions.EnrichCyberbro);
         app.MapGet("/results/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
         app.MapGet("/graph/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
-        app.MapGet("/export/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/export/{analysisId}", HandleCyberbroExportProxy).RequirePermission(NineLivesPermissions.EnrichCyberbro);
         app.MapGet("/history", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
         app.MapGet("/stats", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
         app.MapGet("/about", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
@@ -30,16 +32,30 @@ public static partial class NineLivesEndpoints
         HttpContext http,
         IHttpClientFactory httpClientFactory,
         IOptions<CyberbroOptions> cyberbroOptions,
+        IIocExtractor iocExtractor,
         IAuditAndCaseStore store,
         CancellationToken ct)
     {
-        return ProxyToCyberbroAsync(http, "/", auditOpen: true, httpClientFactory, cyberbroOptions.Value, store, ct);
+        return ProxyToCyberbroAsync(http, "/", "cyberbro.live_ui.open", "cyberbro-live", httpClientFactory, cyberbroOptions.Value, iocExtractor, store, ct);
     }
 
-    private static Task<IResult> HandleCyberbroPassThrough(
+    private static Task<IResult> HandleCyberbroAnalyzeProxy(
         HttpContext http,
         IHttpClientFactory httpClientFactory,
         IOptions<CyberbroOptions> cyberbroOptions,
+        IIocExtractor iocExtractor,
+        IAuditAndCaseStore store,
+        CancellationToken ct)
+    {
+        return ProxyToCyberbroAsync(http, "/analyze", "cyberbro.live_ui.analyze", "cyberbro-live", httpClientFactory, cyberbroOptions.Value, iocExtractor, store, ct);
+    }
+
+    private static Task<IResult> HandleCyberbroExportProxy(
+        HttpContext http,
+        string analysisId,
+        IHttpClientFactory httpClientFactory,
+        IOptions<CyberbroOptions> cyberbroOptions,
+        IIocExtractor iocExtractor,
         IAuditAndCaseStore store,
         CancellationToken ct)
     {
@@ -49,15 +65,35 @@ public static partial class NineLivesEndpoints
             return Task.FromResult<IResult>(Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("InvalidPath", "Disallowed path characters.")));
         }
 
-        return ProxyToCyberbroAsync(http, path, auditOpen: false, httpClientFactory, cyberbroOptions.Value, store, ct);
+        var safeId = Redactor.Sanitize(analysisId);
+        return ProxyToCyberbroAsync(http, path, "cyberbro.live_ui.export", string.IsNullOrWhiteSpace(safeId) ? "cyberbro-live" : safeId, httpClientFactory, cyberbroOptions.Value, iocExtractor, store, ct);
+    }
+
+    private static Task<IResult> HandleCyberbroPassThrough(
+        HttpContext http,
+        IHttpClientFactory httpClientFactory,
+        IOptions<CyberbroOptions> cyberbroOptions,
+        IIocExtractor iocExtractor,
+        IAuditAndCaseStore store,
+        CancellationToken ct)
+    {
+        var path = http.Request.Path.Value ?? "/";
+        if (path.Contains("..", StringComparison.Ordinal) || path.Contains('\\'))
+        {
+            return Task.FromResult<IResult>(Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("InvalidPath", "Disallowed path characters.")));
+        }
+
+        return ProxyToCyberbroAsync(http, path, auditAction: null, auditResourceId: "cyberbro-live", httpClientFactory, cyberbroOptions.Value, iocExtractor, store, ct);
     }
 
     private static async Task<IResult> ProxyToCyberbroAsync(
         HttpContext http,
         string upstreamPath,
-        bool auditOpen,
+        string? auditAction,
+        string auditResourceId,
         IHttpClientFactory httpClientFactory,
         CyberbroOptions opts,
+        IIocExtractor iocExtractor,
         IAuditAndCaseStore store,
         CancellationToken ct)
     {
@@ -66,18 +102,51 @@ public static partial class NineLivesEndpoints
             return errorResult!;
         }
 
-        if (auditOpen)
+        byte[]? postBody = null;
+        if (HttpMethods.IsPost(http.Request.Method))
         {
+            using var ms = new MemoryStream();
+            await http.Request.Body.CopyToAsync(ms, ct);
+            postBody = ms.ToArray();
+        }
+
+        if (auditAction is not null)
+        {
+            var details = new List<string> { "enabled", opts.Enabled ? "true" : "false" };
+            if (postBody is not null)
+            {
+                details.Add("bodyBytes");
+                details.Add(postBody.Length.ToString(CultureInfo.InvariantCulture));
+                var text = Encoding.UTF8.GetString(postBody, 0, Math.Min(postBody.Length, 65536));
+                if (http.Request.ContentType?.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    text = System.Net.WebUtility.UrlDecode(text);
+                }
+
+                var iocs = iocExtractor.Extract(text).Take(50).Select(i => i.DefangedValue).ToList();
+                if (iocs.Count > 0)
+                {
+                    details.Add("indicators");
+                    details.Add(string.Join(", ", iocs));
+                }
+            }
+
+            if (http.Request.QueryString.HasValue && string.Equals(auditAction, "cyberbro.live_ui.export", StringComparison.Ordinal))
+            {
+                details.Add("query");
+                details.Add(Redactor.Sanitize(http.Request.QueryString.Value));
+            }
+
             await store.AppendAuditAsync(
                 actor: principal!.Email,
                 actorRole: principal.RoleNames,
                 authMethod: principal.AuthMethod,
                 sourceIp: http.GetClientIp(),
-                action: "cyberbro.live_ui.open",
+                action: auditAction,
                 resourceType: "ThreatIntel",
-                resourceId: "cyberbro-live",
+                resourceId: auditResourceId,
                 outcome: opts.Enabled ? "Success" : "Degraded",
-                detailsJson: SerializeDetails("enabled", opts.Enabled ? "true" : "false"),
+                detailsJson: SerializeDetails([.. details]),
                 ct: ct);
         }
 
@@ -107,11 +176,9 @@ public static partial class NineLivesEndpoints
 
         using var upstreamRequest = new HttpRequestMessage(new HttpMethod(http.Request.Method), targetUri);
 
-        if (HttpMethods.IsPost(http.Request.Method))
+        if (postBody is not null)
         {
-            using var ms = new MemoryStream();
-            await http.Request.Body.CopyToAsync(ms, ct);
-            var bodyContent = new ByteArrayContent(ms.ToArray());
+            var bodyContent = new ByteArrayContent(postBody);
             if (!string.IsNullOrWhiteSpace(http.Request.ContentType))
             {
                 bodyContent.Headers.TryAddWithoutValidation("Content-Type", http.Request.ContentType);

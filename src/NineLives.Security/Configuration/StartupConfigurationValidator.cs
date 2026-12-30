@@ -137,6 +137,15 @@ public static class StartupConfigurationValidator
                 var allowed = NineLivesRbacPolicy.ResolvePermissions(apiKey.RolesInForce);
                 warnings.AddRange(apiKey.Permissions.Where(p => !allowed.Contains(p.Trim(), StringComparer.OrdinalIgnoreCase))
                     .Select(p => $"Security:ApiKeys '{apiKey.Name}' is limited to '{p}', which {(NineLivesPermissions.All.Contains(p.Trim(), StringComparer.OrdinalIgnoreCase) ? $"its role {string.Join(", ", apiKey.RolesInForce)} does not have" : "does not exist")}, so the key cannot do that."));
+                if (apiKey.Permissions.Count > 0)
+                {
+                    var effective = apiKey.Permissions.Select(p => p.Trim()).Where(p => allowed.Contains(p, StringComparer.OrdinalIgnoreCase)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var defenderPerms = new[] { NineLivesPermissions.DefenderHunt, NineLivesPermissions.DefenderBlock }.Where(effective.Contains).ToList();
+                    if (defenderPerms.Count > 0 && !effective.Contains(NineLivesPermissions.CasesRead))
+                    {
+                        warnings.Add($"Security:ApiKeys '{apiKey.Name}' has {string.Join(" and ", defenderPerms)} without '{NineLivesPermissions.CasesRead}', so Defender endpoints will return only the case outcome without exposure sightings, mailbox copies, or block results. Add '{NineLivesPermissions.CasesRead}' if the caller reads those fields.");
+                    }
+                }
             }
         }
     }
