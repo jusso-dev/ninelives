@@ -191,8 +191,7 @@ internal static partial class EmailFingerprint
             return true;
         }
 
-        static string StripReporterEmail(string value, string? email) =>
-            email is { Length: > 0 } ? value.Replace(email, "\u00A4", StringComparison.OrdinalIgnoreCase) : value;
+        static string StripReporterEmail(string value, string? email) => ReplaceCompleteAddress(value, email);
 
         var current = tail;
         for (var pass = 0; pass < 3; pass++)
@@ -312,8 +311,7 @@ internal static partial class EmailFingerprint
         if (displayName is { Length: > 0 })
         {
             var words = NameWord().Matches(displayName).Select(m => m.Value).ToList();
-            var hasDistinctiveWord = words.Any(w => !CommonWords.Contains(w) && !HomonymNames.Contains(w));
-            if (TryGetSafeDisplayPhrase(displayName, hasDistinctiveWord) is { } safePhrase)
+            if (TryGetSafeDisplayPhrase(displayName, words) is { } safePhrase)
             {
                 tokens.Add(safePhrase);
             }
@@ -337,7 +335,7 @@ internal static partial class EmailFingerprint
             : new Regex($@"(?<![\p{{L}}\p{{N}}])(?:{string.Join('|', parts.Select(Regex.Escape))})(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
-    /// <summary>Normalizes personal/family name homonyms (e.g. "Will", "May") — and safe colleague display names in greeting-only mode — strictly immediately after a greeting word.</summary>
+    /// <summary>Normalizes personal/family name homonyms (e.g. "Will", "May") and safe full display names strictly immediately after a greeting word so "Hello Jane Smith,", "Hello Will Jones,", and "Hello Employee 001," produce the same placeholder.</summary>
     private static Regex? GreetingNamesOf(string? address, string? displayName, bool includeSafeDisplayName = false)
     {
         var candidates = new List<string>();
@@ -356,14 +354,15 @@ internal static partial class EmailFingerprint
         if (displayName is { Length: > 0 })
         {
             var words = NameWord().Matches(displayName).Select(m => m.Value).ToList();
-            var hasDistinctiveWord = words.Any(w => !CommonWords.Contains(w) && !HomonymNames.Contains(w));
+            // Always normalize a safe full display phrase right after a greeting first so names containing
+            // a homonym (e.g. "Hello Will Jones,") collapse to one placeholder just like "Hello Jane Smith,".
+            if (TryGetSafeDisplayPhrase(displayName, words) is { } safePhrase)
+            {
+                candidates.Add(safePhrase);
+            }
+
             if (includeSafeDisplayName)
             {
-                if (TryGetSafeDisplayPhrase(displayName, hasDistinctiveWord) is { } safePhrase)
-                {
-                    candidates.Add(safePhrase);
-                }
-
                 foreach (var word in words)
                 {
                     if (!CommonWords.Contains(word))
@@ -395,14 +394,16 @@ internal static partial class EmailFingerprint
     }
 
     /// <summary>
-    /// Accepts a short personal display name (e.g. "Alice Smith", "Employee 001") only when it contains &lt;= 4 tokens,
-    /// &lt;= 40 chars, no URL/phone punctuation, and at least one distinctive non-common word (rejecting generic phrases
-    /// such as "Security Team", "Help Desk", or "Call 1-800-555-0199").
+    /// Accepts a short personal display name (e.g. "Alice Smith", "Will Jones", "Employee 001", "J. Smith") only when
+    /// it contains &lt;= 4 tokens, &lt;= 40 chars, no URL/phone/sentence punctuation, no protected common words
+    /// (so "Payroll Operations" / "Security Operations" never strip "Payroll" or "Security"), and at least one
+    /// distinctive non-common word.
     /// </summary>
-    private static string? TryGetSafeDisplayPhrase(string displayName, bool hasDistinctiveWord)
+    private static string? TryGetSafeDisplayPhrase(string displayName, IReadOnlyList<string> words)
     {
         var trimmed = displayName.Trim();
-        if (!hasDistinctiveWord || trimmed.Length is < 4 or > 40)
+        var hasDistinctiveWord = words.Any(w => !CommonWords.Contains(w) && !HomonymNames.Contains(w));
+        if (!hasDistinctiveWord || words.Any(CommonWords.Contains) || trimmed.Length is < 4 or > 40)
         {
             return null;
         }
@@ -413,10 +414,18 @@ internal static partial class EmailFingerprint
             return null;
         }
 
-        // Reject phone numbers, URLs, or punctuation-heavy strings.
-        if (trimmed.Any(c => !char.IsLetterOrDigit(c) && c is not (' ' or '\'' or '.' or '-')))
+        // Reject phone numbers, URLs, or sentence punctuation; allow '.' only on a single-letter initial (e.g. "J.").
+        foreach (var part in parts)
         {
-            return null;
+            if (part.Any(c => !char.IsLetterOrDigit(c) && c is not ('\'' or '.' or '-')))
+            {
+                return null;
+            }
+
+            if (part.Contains('.') && !(part.Length == 2 && char.IsLetter(part[0]) && part[1] == '.'))
+            {
+                return null;
+            }
         }
 
         // Reject strings with long digit runs (>= 5 consecutive digits, e.g. phone/account numbers).
@@ -669,9 +678,7 @@ internal static partial class EmailFingerprint
 
             if (TryDecodeBase64Utf8(token, out var decoded))
             {
-                var scrubbed = reporterAddress is { Length: > 0 }
-                    ? decoded.Replace(reporterAddress, "\u00A4", StringComparison.OrdinalIgnoreCase)
-                    : decoded;
+                var scrubbed = ReplaceCompleteAddress(decoded, reporterAddress);
                 if (EmbeddedTarget().IsMatch(scrubbed))
                 {
                     return true;
@@ -680,6 +687,21 @@ internal static partial class EmailFingerprint
         }
 
         return false;
+    }
+
+    /// <summary>Replaces only complete occurrences of <paramref name="reporterAddress"/> so a suffix inside a different address (e.g. "notalice@corp.example") is never stripped.</summary>
+    private static string ReplaceCompleteAddress(string text, string? reporterAddress)
+    {
+        if (reporterAddress is not { Length: > 0 })
+        {
+            return text;
+        }
+
+        return Regex.Replace(
+            text,
+            $@"(?<![A-Za-z0-9._%+\-]){Regex.Escape(reporterAddress)}(?![A-Za-z0-9.\-])",
+            "\u00A4",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
     private static bool TryDecodeBase64Utf8(string token, out string decoded)

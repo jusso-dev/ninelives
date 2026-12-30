@@ -751,6 +751,7 @@
     const dialog = el(openId);
     if (!dialog) return;
     const focusables = [...dialog.querySelectorAll(FOCUSABLE_SELECTOR)].filter((node) =>
+      node.tabIndex >= 0 &&
       node.getClientRects().length > 0 &&
       !node.closest(".hidden, [hidden], [inert]") &&
       window.getComputedStyle(node).visibility !== "hidden"

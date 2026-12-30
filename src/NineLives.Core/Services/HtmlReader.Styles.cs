@@ -14,10 +14,10 @@ internal static partial class HtmlReader
         private const int MaxRules = 2_000;
         private const int MaxKnown = 20_000;
 
-        private static readonly string[] Properties = ["display", "visibility", "opacity", "color", "font-size", "max-height", "height", "max-width", "width", "overflow", "overflow-x", "overflow-y", "position", "left", "top", "right", "margin-left", "text-indent", "clip", "clip-path", "transform", "white-space"];
+        private static readonly string[] Properties = ["display", "visibility", "opacity", "color", "font-size", "min-height", "max-height", "height", "min-width", "max-width", "width", "overflow", "overflow-x", "overflow-y", "position", "direction", "left", "top", "right", "bottom", "margin-left", "text-indent", "clip", "clip-path", "transform", "white-space"];
 
-        // By the last of its names, each with the place in the page
-        private readonly Dictionary<string, List<(int Order, string[] Names, string Declarations)>> _rules = new(StringComparer.OrdinalIgnoreCase);
+        // By the last of its names, each with selector specificity and place in the page
+        private readonly Dictionary<string, List<(int Order, int Ids, int Classes, int Tags, string[] Names, string Declarations)>> _rules = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<(string Name, string Class, string Id), string> _known = [];
 
         // Every element can have names of its own, and each of them is compared with the rules
@@ -53,7 +53,11 @@ internal static partial class HtmlReader
                     var names = NameInSelector().Matches(last).Select(m => m.Value).ToArray();
                     if (names.Length > 0)
                     {
-                        (_rules.TryGetValue(names[^1], out var rules) ? rules : _rules[names[^1]] = []).Add((order, names, shortened));
+                        var allTokens = segments.SelectMany(s => NameInSelector().Matches(s).Select(m => m.Value)).ToArray();
+                        var ids = allTokens.Count(n => n.StartsWith('#'));
+                        var classes = allTokens.Count(n => n.StartsWith('.'));
+                        var tags = allTokens.Length - ids - classes;
+                        (_rules.TryGetValue(names[^1], out var rules) ? rules : _rules[names[^1]] = []).Add((order, ids, classes, tags, names, shortened));
                     }
                 }
             }
@@ -88,18 +92,50 @@ internal static partial class HtmlReader
         {
             const int maxNames = 20;
             string[] names = [name, .. classes.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Take(maxNames).Select(c => $".{c}"), $"#{id}"];
-            var found = new List<(int Order, string Declarations)>();
+            var best = new Dictionary<string, (bool Important, int Ids, int Classes, int Tags, int Order, string Value)>(StringComparer.OrdinalIgnoreCase);
             foreach (var rule in names.Distinct(StringComparer.OrdinalIgnoreCase).SelectMany(n => _rules.GetValueOrDefault(n) ?? []))
             {
                 _workLeft -= rule.Names.Length;
-                if (rule.Names.All(n => names.Contains(n, StringComparer.OrdinalIgnoreCase)))
+                if (!rule.Names.All(n => names.Contains(n, StringComparer.OrdinalIgnoreCase)))
                 {
-                    found.Add((rule.Order, rule.Declarations));
+                    continue;
+                }
+
+                _workLeft -= rule.Declarations.Length;
+                foreach (var declaration in rule.Declarations.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var colon = declaration.IndexOf(':');
+                    if (colon <= 0)
+                    {
+                        continue;
+                    }
+
+                    var property = declaration[..colon];
+                    var rawValue = declaration[(colon + 1)..];
+                    var important = rawValue.EndsWith("!important", StringComparison.Ordinal);
+                    var value = important ? rawValue[..^"!important".Length] : rawValue;
+                    var candidate = (important, rule.Ids, rule.Classes, rule.Tags, rule.Order, value);
+                    if (!best.TryGetValue(property, out var existing) ||
+                        (candidate.important, candidate.Ids, candidate.Classes, candidate.Tags, candidate.Order)
+                            .CompareTo((existing.Important, existing.Ids, existing.Classes, existing.Tags, existing.Order)) >= 0)
+                    {
+                        best[property] = candidate;
+                    }
                 }
             }
 
-            _workLeft -= found.Sum(rule => rule.Declarations.Length);
-            return found.Count == 0 ? string.Empty : Shortened(string.Join(';', found.OrderBy(rule => rule.Order).Select(rule => rule.Declarations)));
+            if (best.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var result = new StringBuilder();
+            foreach (var (property, entry) in best)
+            {
+                result.Append(property).Append(':').Append(entry.Value).Append(entry.Important ? "!important;" : ";");
+            }
+
+            return result.ToString();
         }
 
         /// <summary>Only what is looked at here, and each only as it counts in the end.</summary>
@@ -112,9 +148,12 @@ internal static partial class HtmlReader
                 if (LastValueOf(declarations, property, out var isImportant) is { Length: > 0 } raw)
                 {
                     var value = string.Join(' ', raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-                    if (value.Length is > 0 and <= maxValue)
+                    if (value.Length > 0)
                     {
-                        result.Append(property).Append(':').Append(value).Append(isImportant ? "!important;" : ";");
+                        // Preserve overriding declarations even when the value exceeds the analysis cap
+                        // so a long benign reset (e.g. multiple translateX(0px)) still clears an earlier scale(0).
+                        var stored = value.Length <= maxValue ? value : "__other__";
+                        result.Append(property).Append(':').Append(stored).Append(isImportant ? "!important;" : ";");
                     }
                 }
             }

@@ -302,10 +302,13 @@ public sealed partial class StaticArtifactAnalyzer
         budget.Reporter = isReport ? sender.Address : null;
         // Trust full prose display-name scrubbing only for a verified colleague on a configured OwnDomain (or internal Exchange).
         // When Defender:ProtectedDomains is unset, allow greeting-only normalization only when an authenticated outer-report sender
-        // matches the receiving reporting mailbox domain (and is not emailing themselves via BCC).
-        var inferredColleague = !isFromUs && isConfirmed && budget.OwnDomains.Count == 0 &&
-            WellKnownDomains.IsWithin(DomainOf(sender.Address), ours) &&
-            !EmailAddress().Matches($"{email.All("To")}\n{email.All("Cc")}").Any(m => m.Value.Equals(sender.Address, StringComparison.OrdinalIgnoreCase));
+        // matches a transport-trusted receiving server domain (topmost Authentication-Results authserv-id or Received: by host) —
+        // never sender-controlled To/Cc headers.
+        var transportDomain = isTrusted && budget.OwnDomains.Count == 0
+            ? TransportReportingDomain(email, checksOfServer)
+            : null;
+        var inferredColleague = !isFromUs && isConfirmed && transportDomain is not null &&
+            WellKnownDomains.IsWithin(DomainOf(sender.Address), [transportDomain]);
         budget.ReporterName = isReport && (isFromUs || inferredColleague) ? sender.Name : null;
         budget.ReporterNameGreetingOnly = isReport && !isFromUs && inferredColleague;
         budget.TrustsHeaders = isTrusted && (isFromUs || (isReport && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !CheckedFromOutside().IsMatch(authentication)));
@@ -758,8 +761,49 @@ public sealed partial class StaticArtifactAnalyzer
     private static partial Regex EndOfCommand();
 
     /// <summary>What the line says about the server that wrote it.</summary>
-    [GeneratedRegex(@"(?:^|\s)by\s+[^\s;]+(?:\s+with\s+[^;]{1,40})?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^|\s)by\s+(?<host>[^\s;]+)(?:\s+with\s+[^;]{1,40})?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ReceivingServer();
+
+    private static readonly HashSet<string> SharedMailRelayDomains = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "outlook.com", "office365.com", "microsoft.com", "google.com", "gmail.com", "mimecast.com",
+        "pphosted.com", "proofpoint.com", "messagelabs.com", "barracudanetworks.com", "amazonaws.com",
+        "yahoodns.net", "icloud.com", "fastmail.com", "protonmail.ch", "zoho.com"
+    };
+
+    /// <summary>
+    /// Extracts the receiving mail server's own registrable domain from transport-written headers
+    /// (topmost <c>Authentication-Results</c> authserv-id or topmost <c>Received: by &lt;host&gt;</c>),
+    /// rejecting shared multi-tenant relay domains. Never reads sender-controlled To/Cc headers.
+    /// </summary>
+    private static string? TransportReportingDomain(ParsedEmail email, string checksOfServer)
+    {
+        var semi = checksOfServer.IndexOf(';');
+        if (semi > 0)
+        {
+            var authServId = checksOfServer[..semi].Trim();
+            if (!authServId.Contains(' ') && !authServId.Contains('='))
+            {
+                var domain = PhishingInspector.GetRegistrableDomain(authServId);
+                if (domain.Length > 0 && !SharedMailRelayDomains.Contains(domain))
+                {
+                    return domain;
+                }
+            }
+        }
+
+        var receivedMatch = ReceivingServer().Match(WithoutRemarks(email.Header("Received")));
+        if (receivedMatch.Success)
+        {
+            var domain = PhishingInspector.GetRegistrableDomain(receivedMatch.Groups["host"].Value.TrimEnd('.'));
+            if (domain.Length > 0 && !SharedMailRelayDomains.Contains(domain))
+            {
+                return domain;
+            }
+        }
+
+        return null;
+    }
 
     [GeneratedRegex(@"\.(?:prod\.outlook\.com|protection\.outlook\.com|outlook\.office365\.com|prod\.(?:partner\.)?outlook\.cn|office365\.us)\b|\bwith\s+(?:Microsoft\s+SMTP\s+Server|mapi)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ServerOfExchange();

@@ -641,6 +641,239 @@ public sealed class Round13HardeningTests
         }
     }
 
+    [Fact]
+    public async Task BackupAndRestore_AcceptsBlockedSsrfAttachedInspection_BackwardClockCorrection_AndDefenderFallbackActivity()
+    {
+        var dir = Directory.CreateTempSubdirectory("nl-r13-pr33-bak-");
+        try
+        {
+            var live = Path.Combine(dir.FullName, "live.db");
+            var backup = Path.Combine(dir.FullName, "backup.db");
+            var fresh = Path.Combine(dir.FullName, "fresh.db");
+            var t0 = new DateTimeOffset(2026, 12, 30, 10, 0, 0, TimeSpan.Zero);
+
+            using (UseDatabase(live))
+            {
+                await using (var store = OpenStore(live))
+                {
+                    await store.InitializeAsync();
+                    var actor = new AuditActor("alice@corp.example", NineLivesRoles.SocAnalyst, "SAML2", "127.0.0.1");
+
+                    // 1. Benign sample case + attached phishing.inspect.blocked_ssrf (composite verdict Benign -> Unknown).
+                    var ssrfCase = new InvestigationCase(
+                        CaseId: "CASE-20261230-SSRF01",
+                        Title: "Blocked SSRF inspection case",
+                        Source: "Manual",
+                        SentinelIncidentId: null,
+                        SentinelIncidentNumber: null,
+                        SentinelSubscriptionId: null,
+                        SentinelResourceGroup: null,
+                        SentinelWorkspaceName: null,
+                        Severity: "Low",
+                        Status: CaseStatus.Open,
+                        CreatedBy: "alice@corp.example",
+                        CreatedAtUtc: t0,
+                        UpdatedAtUtc: t0,
+                        RiskScore: 0,
+                        Verdict: ThreatVerdict.Unknown,
+                        RawInput: "benign.txt",
+                        ExtractedIocs: [],
+                        PhishingInspections: [],
+                        ArtifactAnalyses: [],
+                        CyberbroReport: null,
+                        Chambers: [])
+                    {
+                        Activity =
+                        [
+                            new CaseActivity(t0.AddMinutes(10), "alice@corp.example", "Added a note", "Recorded before NTP step back"),
+                            // Simulate Defender RecordAsync fallback activity written 2 minutes after newest ledger timestamp
+                            new CaseActivity(t0.AddMinutes(12), "alice@corp.example", "Had 1 email removed from mailboxes", "Fallback without ledger entry")
+                        ]
+                    };
+
+                    await store.SaveCaseAsync(ssrfCase);
+                    await store.AppendAuditAsync(new LedgerEntry(actor, "sample.analyze", "StaticArtifact", "hash1", "Success", new()
+                    {
+                        ["caseId"] = ssrfCase.CaseId,
+                        ["verdict"] = "Benign",
+                        ["riskScore"] = "0"
+                    }));
+                    await store.AppendAuditAsync(new LedgerEntry(actor, "phishing.inspect.blocked_ssrf", "Url", ssrfCase.CaseId, "Denied", new()
+                    {
+                        ["url"] = "http://10.1.1.1/a",
+                        ["verdict"] = "Unknown",
+                        ["riskScore"] = "0"
+                    }));
+                    await store.AppendAuditAsync(new LedgerEntry(actor, "case.update", "InvestigationCase", ssrfCase.CaseId, "Success", new()
+                    {
+                        ["note"] = "Recorded before NTP step back"
+                    }));
+                }
+
+                // Rewrite ledger timestamps to simulate an earlier entry at t0+10m and a later-sequence entry at t0
+                // (backward clock correction), then recompute the hash chain so the chain itself is authentic.
+                await using (var con = new SqliteConnection($"Data Source={live};Pooling=False"))
+                {
+                    await con.OpenAsync();
+                    var chain = new AuditHashChain();
+                    var rows = new List<(long Seq, string EntryId, string Actor, string Role, string Auth, string Ip, string Action, string ResType, string ResId, string Outcome, string Details)>();
+                    await using (var sel = con.CreateCommand())
+                    {
+                        sel.CommandText = "SELECT sequence_id, entry_id, actor, actor_role, auth_method, source_ip, action, resource_type, resource_id, outcome, details_json FROM audit_ledger ORDER BY sequence_id ASC;";
+                        await using var r = await sel.ExecuteReaderAsync();
+                        while (await r.ReadAsync())
+                        {
+                            rows.Add((r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9), r.GetString(10)));
+                        }
+                    }
+
+                    var prevHash = "0000000000000000000000000000000000000000000000000000000000000000";
+                    for (var i = 0; i < rows.Count; i++)
+                    {
+                        var row = rows[i];
+                        var ts = i == rows.Count - 1 ? t0 : t0.AddMinutes(10); // Highest sequence has earlier timestamp!
+                        var hash = chain.ComputeEntryHash(row.Seq, row.EntryId, ts, row.Actor, row.Role, row.Auth, row.Ip, row.Action, row.ResType, row.ResId, row.Outcome, row.Details, prevHash);
+                        await using var upd = con.CreateCommand();
+                        upd.CommandText = "UPDATE audit_ledger SET timestamp_utc = $ts, previous_hash = $prev, entry_hash = $hash WHERE sequence_id = $seq;";
+                        upd.Parameters.AddWithValue("$ts", ts.ToString("O", CultureInfo.InvariantCulture));
+                        upd.Parameters.AddWithValue("$prev", prevHash);
+                        upd.Parameters.AddWithValue("$hash", hash);
+                        upd.Parameters.AddWithValue("$seq", row.Seq);
+                        await upd.ExecuteNonQueryAsync();
+                        prevHash = hash;
+                    }
+                }
+
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+            }
+
+            using (UseDatabase(fresh))
+            {
+                Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { dir.Delete(true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
+    public void CampaignGrouping_PreservesProtectedWords_HomonymFullNames_CompleteReporterAddress_AndRejectsExternalToCcSpoof()
+    {
+        var configuredAnalyzer = new StaticArtifactAnalyzer(new IocExtractor(), ownDomains: ["corp.example"]);
+
+        static string BuildEmail(string toName, string toAddr, string bodyHtml) =>
+            "From: Notice <notice@vendor-promo.invalid>\r\n" +
+            $"To: {toName} <{toAddr}>\r\n" +
+            "Subject: Urgent Notice\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: text/html; charset=utf-8\r\n\r\n" +
+            $"<html><body>{bodyHtml}</body></html>";
+
+        // 1. Protected common words inside display names ("Payroll Operations" vs "Security Operations") must stay distinct in prose.
+        var payroll = StaticArtifactAnalyzer.FindReportedEmail(configuredAnalyzer.Analyze("p.eml", Encoding.UTF8.GetBytes(
+            WrapReportedEmail("Payroll Operations", "payroll-ops@corp.example", BuildEmail("Payroll Operations", "payroll-ops@corp.example", "<p>Contact Payroll Operations.</p>"), true))));
+        var security = StaticArtifactAnalyzer.FindReportedEmail(configuredAnalyzer.Analyze("s.eml", Encoding.UTF8.GetBytes(
+            WrapReportedEmail("Security Operations", "security-ops@corp.example", BuildEmail("Security Operations", "security-ops@corp.example", "<p>Contact Security Operations.</p>"), true))));
+        Assert.NotNull(payroll?.Email?.Fingerprint);
+        Assert.NotNull(security?.Email?.Fingerprint);
+        Assert.NotEqual(payroll!.Email!.Fingerprint, security!.Email!.Fingerprint);
+
+        // 2. Full-name greetings with a homonym ("Hello Will Jones,") and without ("Hello Jane Smith,") must produce identical campaign keys.
+        var jane = StaticArtifactAnalyzer.FindReportedEmail(configuredAnalyzer.Analyze("j.eml", Encoding.UTF8.GetBytes(
+            WrapReportedEmail("Jane Smith", "jane@corp.example", BuildEmail("Jane Smith", "jane@corp.example", "<p>Hello Jane Smith,</p><p>Please verify your account.</p>"), true))));
+        var will = StaticArtifactAnalyzer.FindReportedEmail(configuredAnalyzer.Analyze("w.eml", Encoding.UTF8.GetBytes(
+            WrapReportedEmail("Will Jones", "will@corp.example", BuildEmail("Will Jones", "will@corp.example", "<p>Hello Will Jones,</p><p>Please verify your account.</p>"), true))));
+        Assert.NotNull(jane?.Email?.Fingerprint);
+        Assert.NotNull(will?.Email?.Fingerprint);
+        Assert.Equal(jane!.Email!.Fingerprint, will!.Email!.Fingerprint);
+
+        // 3. Decoded Base64 query tokens must match the complete reporter address, never a suffix like "notalice@corp.example".
+        var ownB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("alice@corp.example"));
+        var suffixB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("notalice@corp.example"));
+        var ownLink = StaticArtifactAnalyzer.FindReportedEmail(configuredAnalyzer.Analyze("own.eml", Encoding.UTF8.GetBytes(
+            WrapReportedEmail("Alice Smith", "alice@corp.example", BuildEmail("Alice Smith", "alice@corp.example", $"<p><a href=\"https://portal.vendor-promo.invalid/x?u={ownB64}\">Open</a></p>"), true))));
+        var suffixLink = StaticArtifactAnalyzer.FindReportedEmail(configuredAnalyzer.Analyze("suf.eml", Encoding.UTF8.GetBytes(
+            WrapReportedEmail("Alice Smith", "alice@corp.example", BuildEmail("Alice Smith", "alice@corp.example", $"<p><a href=\"https://portal.vendor-promo.invalid/x?u={suffixB64}\">Open</a></p>"), true))));
+        Assert.NotNull(ownLink?.Email?.Fingerprint);
+        Assert.NotNull(suffixLink?.Email?.Fingerprint);
+        Assert.NotEqual(ownLink!.Email!.Fingerprint, suffixLink!.Email!.Fingerprint);
+
+        // 4. When ProtectedDomains is unset, an external attacker sending To: alias@evil.example (BCC to reporting mailbox)
+        //    must NOT be trusted as an inferred colleague or erase extra greeting text.
+        var defaultAnalyzer = new StaticArtifactAnalyzer(new IocExtractor());
+        const string boundary = "----ExtBccBoundary";
+        var normalInner = BuildEmail("Alice", "alice@corp.example", "<p>Hello Alice.</p><p>Review invoice.</p>");
+        var attackerInner = BuildEmail("Alice", "alice@corp.example", "<p>Hello Alice. Approved.</p><p>Review invoice.</p>");
+        var attackerOuter =
+            "From: \"Alice. Approved\" <mallory@evil.example>\r\n" +
+            "To: alias@evil.example\r\n" +
+            "Subject: FW: Suspicious email report\r\n" +
+            "Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=evil.example; dkim=pass header.d=evil.example; dmarc=pass\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            $"Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n" +
+            $"--{boundary}\r\n" +
+            "Content-Type: message/rfc822\r\n" +
+            "Content-Disposition: attachment; filename=\"reported.eml\"\r\n\r\n" +
+            $"{attackerInner}\r\n" +
+            $"--{boundary}--\r\n";
+        var normalReport = StaticArtifactAnalyzer.FindReportedEmail(defaultAnalyzer.Analyze("norm.eml", Encoding.UTF8.GetBytes(
+            WrapReportedEmail("Alice", "alice@corp.example", normalInner, true))));
+        var spoofedReport = StaticArtifactAnalyzer.FindReportedEmail(defaultAnalyzer.Analyze("spoof.eml", Encoding.UTF8.GetBytes(attackerOuter)));
+        Assert.NotNull(normalReport?.Email?.Fingerprint);
+        Assert.NotNull(spoofedReport?.Email?.Fingerprint);
+        Assert.NotEqual(normalReport!.Email!.Fingerprint, spoofedReport!.Email!.Fingerprint);
+    }
+
+    [Fact]
+    public void HtmlPreview_PreservesVisibleTextAcrossPrintStyles_Specificity_TransparentChildOverride_MinHeight_ClipPath_RelativeOffsets_AndLongTransformOverride()
+    {
+        var analyzer = new StaticArtifactAnalyzer(new IocExtractor());
+        var cases = new[]
+        {
+            "<style media=\"print\">.body{display:none}</style><div class=\"body\">Wire funds today</div>",
+            "<style>#message{display:block}div{display:none}</style><div id=\"message\">Wire funds today</div>",
+            "<div style=\"color:transparent\"><span style=\"color:black\">Wire funds today</span></div>",
+            "<div style=\"height:0;min-height:40px;overflow:hidden\">Wire funds today</div>",
+            "<div style=\"width:0;min-width:120px;overflow:hidden\">Wire funds today</div>",
+            "<div style=\"clip-path:circle(050%)\">Wire funds today</div>",
+            "<div style=\"clip-path:inset(50% 0 0 0)\">Wire funds today</div>",
+            "<div style=\"direction:ltr;position:relative;left:0;right:-9999px\">Wire funds today</div>",
+            "<style>.body{transform:scale(0)}.body{transform:translateX(0px) translateX(0px) translateX(0px) translateX(0px) translateX(0px)}</style><div class=\"body\">Wire funds today</div>"
+        };
+
+        foreach (var snippet in cases)
+        {
+            var eml =
+                "From: Notice <notice@attacker.invalid>\r\n" +
+                "To: Alice <alice@corp.example>\r\n" +
+                "Subject: Action\r\n" +
+                "MIME-Version: 1.0\r\n" +
+                "Content-Type: text/html; charset=utf-8\r\n\r\n" +
+                $"<html><body>{snippet}</body></html>";
+            var analyzed = analyzer.Analyze("visible.eml", Encoding.UTF8.GetBytes(eml));
+            Assert.NotNull(analyzed.Email);
+            Assert.True(
+                analyzed.Email!.Text?.Contains("Wire funds today", StringComparison.Ordinal) == true,
+                $"Snippet failed: {snippet} -> '{analyzed.Email!.Text ?? "<null>"}'");
+        }
+
+        // Meanwhile genuinely empty clip-paths still strip hidden filler.
+        var hiddenClip =
+            "From: Notice <notice@attacker.invalid>\r\n" +
+            "To: Alice <alice@corp.example>\r\n" +
+            "Subject: Action\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: text/html; charset=utf-8\r\n\r\n" +
+            "<html><body><div style=\"clip-path:circle(0)\">Hidden noise A</div><div style=\"clip-path:inset(50%)\">Hidden noise B</div><p>Real visible lure</p></body></html>";
+        var hiddenAnalyzed = analyzer.Analyze("hidden-clip.eml", Encoding.UTF8.GetBytes(hiddenClip));
+        Assert.DoesNotContain("Hidden noise A", hiddenAnalyzed.Email!.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hidden noise B", hiddenAnalyzed.Email.Text, StringComparison.Ordinal);
+        Assert.Contains("Real visible lure", hiddenAnalyzed.Email.Text, StringComparison.Ordinal);
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================

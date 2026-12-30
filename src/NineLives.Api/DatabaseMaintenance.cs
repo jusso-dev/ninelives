@@ -503,10 +503,17 @@ internal static class DatabaseMaintenance
         DateTimeOffset? newestLedgerAt = null;
         await using (var cmd = connection.CreateCommand())
         {
-            cmd.CommandText = "SELECT timestamp_utc FROM audit_ledger ORDER BY sequence_id DESC LIMIT 1;";
-            if (await cmd.ExecuteScalarAsync() is string ts && DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+            // Scan all timestamps rather than only ORDER BY sequence_id DESC so supported backward clock corrections
+            // do not cause an earlier-sequence entry with a later timestamp to fail backup/restore verification.
+            cmd.CommandText = "SELECT timestamp_utc FROM audit_ledger;";
+            await using var tsReader = await cmd.ExecuteReaderAsync();
+            while (await tsReader.ReadAsync())
             {
-                newestLedgerAt = parsed;
+                if (DateTimeOffset.TryParse(tsReader.GetString(0), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed) &&
+                    (newestLedgerAt is null || parsed > newestLedgerAt.Value))
+                {
+                    newestLedgerAt = parsed;
+                }
             }
         }
 
@@ -519,7 +526,7 @@ internal static class DatabaseMaintenance
             cmd.CommandText = """
                 SELECT action, resource_id, details_json
                 FROM audit_ledger
-                WHERE action IN ('case.create', 'case.update', 'case.links.rechecked', 'sample.analyze', 'phishing.inspect', 'cyberbro.enrich', 'sentinel.incident.ingest')
+                WHERE action IN ('case.create', 'case.update', 'case.links.rechecked', 'sample.analyze', 'phishing.inspect', 'phishing.inspect.blocked_ssrf', 'cyberbro.enrich', 'sentinel.incident.ingest')
                 ORDER BY sequence_id ASC;
                 """;
             await using var reader = await cmd.ExecuteReaderAsync();
@@ -603,9 +610,9 @@ internal static class DatabaseMaintenance
                         ledgerVerdict[targetCaseId] = (rv, ParseRisk(details));
                     }
                 }
-                else if (action is "phishing.inspect" or "cyberbro.enrich")
+                else if (action is "phishing.inspect" or "phishing.inspect.blocked_ssrf" or "cyberbro.enrich")
                 {
-                    // Standalone check attached to an existing case recomputes composite verdict.
+                    // Standalone check (including blocked SSRF checks attached via POST /api/v1/inspect/url) recomputes composite verdict.
                     ledgerVerdict.Remove(targetCaseId);
                     hasLaterEvidenceAfterClose[targetCaseId] = true;
                 }
@@ -645,17 +652,23 @@ internal static class DatabaseMaintenance
 
             if (newestLedgerAt is { } maxLedger)
             {
-                // Compare only audited case timestamps (never raw updated_at_utc, which unaudited metadata syncs such as
-                // Teams notification suppression or chamber openings may bump without writing an audit ledger entry).
+                // Compare only audited case timestamps (never raw updated_at_utc, chamber opens, or Defender
+                // RecordAsync fallback activity which intentionally persists without a ledger entry if the audited
+                // transaction fails so an active block/removal is never lost).
                 var tolerance = maxLedger.AddSeconds(5);
                 var latestAuditedActivity = item.Activity?
-                    .Where(a => !a.IsAboutChamber)
+                    .Where(a => !IsUnauditedOrFallbackActivity(a))
                     .Select(a => (DateTimeOffset?)a.AtUtc)
+                    .DefaultIfEmpty()
+                    .Max();
+                var latestPriorClose = item.PriorResolutions?
+                    .Select(r => (DateTimeOffset?)r.ClosedAtUtc)
                     .DefaultIfEmpty()
                     .Max();
                 if ((DateTimeOffset.TryParse(createdRaw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var crt) && crt > tolerance) ||
                     item.CreatedAtUtc > tolerance ||
                     (item.Resolution is { } res && res.ClosedAtUtc > tolerance) ||
+                    (latestPriorClose is { } priorAt && priorAt > tolerance) ||
                     (latestAuditedActivity is { } actAt && actAt > tolerance))
                 {
                     return $"Case {caseId} has audited activity newer than the newest audit ledger entry ({maxLedger:O}), indicating the audit ledger in the backup was shortened or out of sync.";
@@ -705,6 +718,20 @@ internal static class DatabaseMaintenance
 
         return null;
     }
+
+    /// <summary>
+    /// Chamber lifecycle activities and Defender <c>RecordAsync</c> fallback activities can genuinely be written
+    /// without a matching ledger entry, so they must not cause a valid database backup to fail verification.
+    /// </summary>
+    private static bool IsUnauditedOrFallbackActivity(CaseActivity activity) =>
+        activity.IsAboutChamber ||
+        activity.Summary is "Searched Defender XDR" or "Searched mailboxes for copies of the email" ||
+        activity.Summary.StartsWith("Skipped storing Defender ", StringComparison.Ordinal) ||
+        activity.Summary.StartsWith("Had ", StringComparison.Ordinal) ||
+        activity.Summary.StartsWith("Asked Defender to ", StringComparison.Ordinal) ||
+        activity.Summary.StartsWith("Defender refused to ", StringComparison.Ordinal) ||
+        activity.Summary.StartsWith("Blocked ", StringComparison.Ordinal) ||
+        activity.Summary.StartsWith("Removed ", StringComparison.Ordinal);
 
     private static SqliteAuditAndCaseStore OpenStore(string connectionString, string exportPath = "") => new(
         Options.Create(new StorageOptions { SqliteConnectionString = connectionString, AuditLogExportPath = exportPath }),

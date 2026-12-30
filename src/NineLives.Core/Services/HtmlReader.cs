@@ -341,20 +341,46 @@ internal static partial class HtmlReader
         var styles = new StringBuilder();
         for (var at = html.IndexOf(name, StringComparison.OrdinalIgnoreCase); at >= 0 && styles.Length < maxLength; at = html.IndexOf(name, at, StringComparison.OrdinalIgnoreCase))
         {
+            var tagStart = at + 1;
             at += name.Length;
             if (at >= html.Length || (html[at] is not ('>' or '/') && !char.IsWhiteSpace(html[at])))
             {
                 continue;
             }
 
-            var start = html.IndexOf('>', at) is var end and >= 0 ? end + 1 : html.Length;
+            var styleTag = Tag.Read(html, tagStart, out var start);
             at = html.IndexOf("</style", start, StringComparison.OrdinalIgnoreCase) is var close and >= 0 ? close : html.Length;
+
+            // Skip print-only or conditional-screen style elements (e.g. <style media="print"> or media="screen and (max-width:...)").
+            if (!StyleAppliesToScreen(styleTag["media"]))
+            {
+                continue;
+            }
 
             // Old templates put the rules into a comment, for browsers without styles
             styles.Append(html.AsSpan(start, Math.Min(at - start, maxLength - styles.Length)).ToString().Replace("<!--", " ", StringComparison.Ordinal).Replace("-->", " ", StringComparison.Ordinal)).Append('\n');
         }
 
         return styles.ToString();
+    }
+
+    private static bool StyleAppliesToScreen(string? media)
+    {
+        if (string.IsNullOrWhiteSpace(media))
+        {
+            return true;
+        }
+
+        foreach (var query in media.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var normalized = string.Join(' ', query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+            if (normalized is "all" or "screen" or "only all" or "only screen")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Returns null for one that nobody sees, such as those that count visitors.</summary>
@@ -506,7 +532,7 @@ internal static partial class HtmlReader
     /// <param name="Name">In lower case, with a leading slash for a closing tag.</param>
     private sealed partial record Tag(string Name, IReadOnlyDictionary<string, string> Attributes)
     {
-        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete", "hidden", "rel", "property", "bgcolor", "colspan", "width", "height", "class", "color", "x", "y", "d", "points", "fill", "fill-rule", "stroke", "stroke-width"], StringComparer.OrdinalIgnoreCase);
+        private static readonly FrozenSet<string> Wanted = FrozenSet.ToFrozenSet(["href", "src", "background", "xlink:href", "data", "poster", "lowsrc", "dynsrc", "codebase", "archive", "manifest", "srcset", "imagesrcset", "style", "srcdoc", "formaction", "action", "content", "type", "http-equiv", "name", "id", "placeholder", "aria-label", "autocomplete", "hidden", "rel", "property", "bgcolor", "colspan", "width", "height", "class", "color", "media", "x", "y", "d", "points", "fill", "fill-rule", "stroke", "stroke-width"], StringComparer.OrdinalIgnoreCase);
 
         public string? this[string attribute] => Attributes.GetValueOrDefault(attribute);
 

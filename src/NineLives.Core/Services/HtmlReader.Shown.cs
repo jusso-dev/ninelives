@@ -43,7 +43,9 @@ internal static partial class HtmlReader
         string? number = null;
         var styles = withStyles ? new PageStyles(html, allowCombinators: withNumbers) : null;
         var depth = 0;
-        var isTooSmall = false;
+        var hiddenBySubtree = false;
+        var hiddenByTinyFont = false;
+        var hiddenByTransparentColor = false;
         string? preformatted = null;
         var preformattedDepth = 0;
         for (var position = 0; position < html.Length && text.Length < maxLength;)
@@ -105,11 +107,15 @@ internal static partial class HtmlReader
                     depth--;
                 }
 
-                // A paragraph also ends where the next one begins. Templates set the size of the text to zero for the gaps
-                // between their cells, and give the cells another one.
+                // A paragraph also ends where the next one begins. Templates set font-size:0 or color:transparent on a
+                // wrapper and restore visible size/color on an inner descendant.
                 var isNextParagraph = tag.Name == hidden && hidden is "p" or "li";
                 var childStyle = styles?.Of(tag) ?? tag["style"] ?? string.Empty;
-                if (depth > 0 && !isNextParagraph && !(isTooSmall && HasNonTinyFontSize(childStyle)))
+                var recoversVisibility = !hiddenBySubtree &&
+                    (hiddenByTinyFont || hiddenByTransparentColor) &&
+                    (!hiddenByTinyFont || HasNonTinyFontSize(childStyle)) &&
+                    (!hiddenByTransparentColor || HasVisibleColor(childStyle));
+                if (depth > 0 && !isNextParagraph && !recoversVisibility)
                 {
                     continue;
                 }
@@ -129,9 +135,13 @@ internal static partial class HtmlReader
             }
 
             var isUnseen = tag.Attributes.ContainsKey("hidden") || IsUnseen(style);
-            if ((isUnseen || IsTinyFontSize(style)) && !tag.IsAlwaysEmpty && !tag.Name.StartsWith('/'))
+            var isTiny = IsTinyFontSize(style);
+            var isTransparent = IsTransparentColor(LastValueOf(style, "color"));
+            if ((isUnseen || isTiny || isTransparent) && !tag.IsAlwaysEmpty && !tag.Name.StartsWith('/'))
             {
-                isTooSmall = !isUnseen;
+                hiddenBySubtree = isUnseen;
+                hiddenByTinyFont = !isUnseen && isTiny;
+                hiddenByTransparentColor = !isUnseen && isTransparent;
                 (hidden, depth) = (tag.Name, 1);
 
                 // One that is hidden itself separates nothing
@@ -247,7 +257,12 @@ internal static partial class HtmlReader
     private static bool HasNonTinyFontSize(string style) =>
         ParseFontSize(style) is { } fs && !IsTinyFontSize(style) && fs.Number > 0;
 
-    /// <summary>Hides something in every program. "mso-hide" does it in Outlook only.</summary>
+    private static bool HasVisibleColor(string style) =>
+        LastValueOf(style, "color") is { Length: > 0 } color &&
+        color is not ("inherit" or "currentcolor" or "unset") &&
+        !IsTransparentColor(color);
+
+    /// <summary>Hides a whole subtree in every program. Inherited text hiding (tiny font-size, transparent color) is tracked separately so visible descendants can override it.</summary>
     private static bool IsUnseen(string style)
     {
         if (style.Length == 0)
@@ -257,8 +272,7 @@ internal static partial class HtmlReader
 
         if (LastValueOf(style, "display") == "none" ||
             LastValueOf(style, "visibility") == "hidden" ||
-            NumberOf(LastValueOf(style, "opacity")) is < 0.01 ||
-            IsTransparentColor(LastValueOf(style, "color")))
+            NumberOf(LastValueOf(style, "opacity")) is < 0.01)
         {
             return true;
         }
@@ -266,13 +280,15 @@ internal static partial class HtmlReader
         var overflowHidden = LastValueOf(style, "overflow") is "hidden" or "clip" ||
             LastValueOf(style, "overflow-y") is "hidden" or "clip" ||
             LastValueOf(style, "overflow-x") is "hidden" or "clip";
-        if (overflowHidden &&
-            (IsZeroOrTinyPx(LastValueOf(style, "max-height")) ||
-             IsZeroOrTinyPx(LastValueOf(style, "height")) ||
-             IsZeroOrTinyPx(LastValueOf(style, "max-width")) ||
-             IsZeroOrTinyPx(LastValueOf(style, "width"))))
+        if (overflowHidden)
         {
-            return true;
+            var minHeightPreserves = HasNonTinyDimension(LastValueOf(style, "min-height"));
+            var minWidthPreserves = HasNonTinyDimension(LastValueOf(style, "min-width"));
+            if ((!minHeightPreserves && (IsZeroOrTinyPx(LastValueOf(style, "max-height")) || IsZeroOrTinyPx(LastValueOf(style, "height")))) ||
+                (!minWidthPreserves && (IsZeroOrTinyPx(LastValueOf(style, "max-width")) || IsZeroOrTinyPx(LastValueOf(style, "width")))))
+            {
+                return true;
+            }
         }
 
         if (SignedNumberOf(LastValueOf(style, "text-indent")) <= -999 ||
@@ -281,10 +297,7 @@ internal static partial class HtmlReader
             return true;
         }
 
-        var clipPath = CompactWhitespace(LastValueOf(style, "clip-path"));
-        if (clipPath.StartsWith("inset(50%", StringComparison.Ordinal) ||
-            clipPath.StartsWith("inset(100%", StringComparison.Ordinal) ||
-            clipPath.StartsWith("circle(0", StringComparison.Ordinal))
+        if (IsEmptyClipPath(LastValueOf(style, "clip-path")))
         {
             return true;
         }
@@ -301,21 +314,116 @@ internal static partial class HtmlReader
         var position = LastValueOf(style, "position");
         if (position is "absolute" or "fixed" or "relative")
         {
-            if (SignedNumberOf(LastValueOf(style, "left")) <= -999 ||
-                SignedNumberOf(LastValueOf(style, "top")) <= -999 ||
-                SignedNumberOf(LastValueOf(style, "right")) <= -999)
-            {
-                return true;
-            }
+            var leftRaw = LastValueOf(style, "left");
+            var rightRaw = LastValueOf(style, "right");
+            var topRaw = LastValueOf(style, "top");
+            var bottomRaw = LastValueOf(style, "bottom");
+            var hasLeft = !string.IsNullOrEmpty(leftRaw) && leftRaw != "auto";
+            var hasRight = !string.IsNullOrEmpty(rightRaw) && rightRaw != "auto";
+            var hasTop = !string.IsNullOrEmpty(topRaw) && topRaw != "auto";
+            var hasBottom = !string.IsNullOrEmpty(bottomRaw) && bottomRaw != "auto";
 
-            if (position is "absolute" or "fixed")
+            if (position == "relative")
             {
+                var direction = LastValueOf(style, "direction");
+                var offscreenHorizontal = (hasLeft, hasRight) switch
+                {
+                    (true, false) => SignedNumberOf(leftRaw) <= -999,
+                    (false, true) => SignedNumberOf(rightRaw) <= -999,
+                    (true, true) when direction is null or "ltr" => SignedNumberOf(leftRaw) <= -999,
+                    (true, true) when direction == "rtl" => SignedNumberOf(rightRaw) <= -999,
+                    _ => false
+                };
+                if (offscreenHorizontal || (hasTop && SignedNumberOf(topRaw) <= -999))
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                // For absolute/fixed positioning, setting both opposite edges (e.g. left:0;right:-9999px) stretches
+                // the box across the viewport instead of moving it offscreen, so only hide when the opposite edge is unset.
+                if ((!hasRight && SignedNumberOf(leftRaw) <= -999) ||
+                    (!hasLeft && SignedNumberOf(rightRaw) <= -999) ||
+                    (!hasBottom && SignedNumberOf(topRaw) <= -999))
+                {
+                    return true;
+                }
+
                 var clip = CompactWhitespace(LastValueOf(style, "clip"));
                 if (clip is "rect(0,0,0,0)" or "rect(0px,0px,0px,0px)" or "rect(0000)" or "rect(0px0px0px0px)")
                 {
                     return true;
                 }
             }
+        }
+
+        return false;
+    }
+
+    private static bool HasNonTinyDimension(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) &&
+        NumberOf(raw) is > 0 &&
+        !IsZeroOrTinyPx(raw);
+
+    /// <summary>Parses complete <c>circle(...)</c> and <c>inset(...)</c> shapes so nonzero clips like <c>circle(050%)</c> or <c>inset(50% 0 0 0)</c> are never treated as empty.</summary>
+    private static bool IsEmptyClipPath(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var trimmed = raw.Trim();
+        var open = trimmed.IndexOf('(');
+        var close = trimmed.LastIndexOf(')');
+        if (open <= 0 || close <= open)
+        {
+            return false;
+        }
+
+        var fn = trimmed[..open].Trim();
+        var inner = trimmed[(open + 1)..close].Trim();
+        if (fn == "circle")
+        {
+            var radiusToken = inner.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            return radiusToken is not null && NumberOf(radiusToken) is <= 0;
+        }
+
+        if (fn == "inset")
+        {
+            var tokens = inner.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .TakeWhile(t => t != "round")
+                .ToArray();
+            if (tokens.Length is 0 or > 4)
+            {
+                return false;
+            }
+
+            static (double Value, bool IsPercent)? ParseInset(string token)
+            {
+                if (NumberOf(token) is not { } n)
+                {
+                    return null;
+                }
+
+                return (n, token.EndsWith('%') || n == 0);
+            }
+
+            var parsed = tokens.Select(ParseInset).ToArray();
+            if (parsed.Any(p => p is null))
+            {
+                return false;
+            }
+
+            var top = parsed[0]!.Value;
+            var right = parsed.Length >= 2 ? parsed[1]!.Value : top;
+            var bottom = parsed.Length >= 3 ? parsed[2]!.Value : top;
+            var left = parsed.Length == 4 ? parsed[3]!.Value : right;
+
+            var verticalCollapsed = top.IsPercent && bottom.IsPercent && (top.Value + bottom.Value >= 100);
+            var horizontalCollapsed = left.IsPercent && right.IsPercent && (left.Value + right.Value >= 100);
+            return verticalCollapsed || horizontalCollapsed;
         }
 
         return false;
