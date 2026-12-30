@@ -1040,6 +1040,37 @@
   // =========================================================================
   // CASE OWNERSHIP, CLOSING & TIMELINE
   // =========================================================================
+  /** Tracks unsaved assignee/severity edits rejected by 409 so they never vanish silently on reload. */
+  const unsavedFieldConflicts = new Map();
+
+  function describeFieldChange(change) {
+    const parts = [];
+    if ("assignedTo" in change) parts.push(`Assignee: ${change.assignedTo || "Unassigned"}`);
+    if ("severity" in change) parts.push(`Severity: ${change.severity}`);
+    return parts.join(", ");
+  }
+
+  function detectConcurrentNoteChange(seen, updated) {
+    const before = seen.activity || [];
+    const after = updated.activity || [];
+    if (seen.status === updated.status && after.length <= before.length + 1) return null;
+    // Exclude the note just added (last entry) and look for colleague changes after what the analyst last saw
+    const between = after.slice(before.length, Math.max(before.length, after.length - 1));
+    const latest = between[between.length - 1];
+    if (updated.status === "Closed" && seen.status !== "Closed" && updated.resolution) {
+      const label = CLASSIFICATION_LABELS[updated.resolution.classification]?.toLowerCase() || updated.resolution.classification;
+      return `Note added, but ${updated.resolution.closedBy} closed this case as ${label} while you were writing.`;
+    }
+    if (seen.status === "Closed" && updated.status !== "Closed") {
+      const reopenedBy = [...between].reverse().find((a) => a.summary === "Reopened the case")?.actor || latest?.actor || "a colleague";
+      return `Note added, but ${reopenedBy} reopened this case while you were writing.`;
+    }
+    if (latest) {
+      return `Note added. Note that ${latest.actor} changed this case while you had it open (${defangText(inWords(latest.summary))}).`;
+    }
+    return "Note added. Check the updated case because it changed while you had it open.";
+  }
+
   /**
    * Sends a change and re-renders the case, moving focus to `focusId`. When a colleague changed the case first, nothing
    * is saved and the current case is shown instead. `andThen` runs after the change and can have a message of its own.
@@ -1054,6 +1085,7 @@
     try {
       const updated = await apiFetch(caseUrl, { method: "PATCH", body: JSON.stringify(body) });
       related = null;
+      unsavedFieldConflicts.delete(caseData.caseId);
       clearDrafts(caseData.caseId, ...drafts);
       wasCaseChanged ||= activeDrawerCase?.caseId === updated.caseId;
       showUpdatedCase(updated, focusId);
@@ -1062,12 +1094,18 @@
       // What it says about the other reports of the same email is from before they were closed
       related = more ? null : related;
       if (more && activeDrawerCase === updated) showUpdatedCase(updated, focusId);
+      const noteConflict = isNote ? detectConcurrentNoteChange(seen, updated) : null;
       if (more) showToast(more.message, more.tone || "ok");
+      else if (noteConflict) showToast(noteConflict, "warn");
       else announce(message);
       await loadCases();
     } catch (err) {
       if (!currentPrincipal) return;
       if (err.status === 409) {
+        const fieldSummary = describeFieldChange(change);
+        if (fieldSummary && !("status" in change)) {
+          unsavedFieldConflicts.set(caseData.caseId, { summary: fieldSummary, reason: err.message });
+        }
         showToast(err.message, "warn");
         const current = await apiFetch(caseUrl).catch(() => null);
         if (current) showUpdatedCase(current, "caseWorkHeading");
@@ -1198,8 +1236,47 @@
     return [section];
   }
 
+  function formatPriorResolutionLine(entry) {
+    const label = CLASSIFICATION_LABELS[entry.classification]?.toLowerCase() || entry.classification;
+    const verdictText = entry.verdict
+      ? ` (verdict ${entry.verdict}${typeof entry.riskScore === "number" ? `, risk ${entry.riskScore}/100` : ""})`
+      : "";
+    const note = entry.comment ? ` — ${entry.comment}` : "";
+    return `Closed as ${label} by ${entry.closedBy} on ${formatUtcTimestamp(entry.closedAtUtc)}${verdictText}${note}`;
+  }
+
+  function getPriorResolutions(caseData) {
+    if (Array.isArray(caseData.priorResolutions) && caseData.priorResolutions.length > 0) {
+      return caseData.priorResolutions;
+    }
+    if (!caseData.firstResolution) return [];
+    const cur = caseData.resolution;
+    const differs = !cur
+      || caseData.firstResolution.closedAtUtc !== cur.closedAtUtc
+      || caseData.firstResolution.classification !== cur.classification
+      || caseData.firstResolution.closedBy !== cur.closedBy;
+    return differs ? [caseData.firstResolution] : [];
+  }
+
+  function buildUnsavedFieldNotice(caseData) {
+    const conflict = unsavedFieldConflicts.get(caseData.caseId);
+    if (!conflict) return [];
+    const notice = document.createElement("div");
+    notice.className = "response-notice response-notice-warn";
+    notice.dataset.testid = "unsaved-field-conflict";
+    notice.setAttribute("role", "alert");
+    const text = createParagraph(`Your edit was not saved (${conflict.summary}): ${conflict.reason}`);
+    const dismiss = createButton("Dismiss", "btn-secondary", () => {
+      unsavedFieldConflicts.delete(caseData.caseId);
+      notice.remove();
+    });
+    notice.append(text, dismiss);
+    return [notice];
+  }
+
   function buildCaseWorkSections(caseData) {
     const sections = [];
+    const prior = getPriorResolutions(caseData);
     if (caseData.resolution) {
       const { classification, comment, closedBy, closedAtUtc, verdict, riskScore, maliciousIndicators: named, areIndicatorsFromChecks: byChecks } = caseData.resolution;
       const section = createDrawerSection("Resolution", "caseResolutionHeading");
@@ -1220,37 +1297,46 @@
       if (verdict && (verdict !== caseData.verdict || riskScore !== caseData.riskScore)) {
         section.append(createParagraph(`The verdict was ${verdict} then, with a risk of ${riskScore}. Evidence has been added since.`, "response-notice response-notice-warn"));
       }
-      const firstDiffers = caseData.firstResolution
-        && (caseData.firstResolution.closedAtUtc !== closedAtUtc
-          || caseData.firstResolution.classification !== classification
-          || caseData.firstResolution.closedBy !== closedBy);
-      if (firstDiffers) {
-        const first = caseData.firstResolution;
-        const label = CLASSIFICATION_LABELS[first.classification]?.toLowerCase() || first.classification;
-        const verdictText = first.verdict
-          ? ` (verdict ${first.verdict}${typeof first.riskScore === "number" ? `, risk ${first.riskScore}/100` : ""})`
-          : "";
-        const firstNote = first.comment ? ` — ${first.comment}` : "";
+      if (prior.length === 1) {
         const heading = caseData.reopenCount > 0 ? "Earlier decision before reopening" : "Earlier decision";
+        const detail = formatPriorResolutionLine(prior[0]);
         section.append(createParagraph(
-          `${heading}: closed as ${label} by ${first.closedBy} on ${formatUtcTimestamp(first.closedAtUtc)}${verdictText}${firstNote}`,
+          `${heading}: ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`,
           "response-notice response-notice-warn"
         ));
+      } else if (prior.length > 1) {
+        const box = document.createElement("div");
+        box.className = "response-notice response-notice-warn";
+        box.dataset.testid = "case-prior-resolutions";
+        const heading = createParagraph(caseData.reopenCount > 0 ? "Earlier decisions before reopening:" : "Earlier decisions:");
+        const list = document.createElement("ol");
+        list.className = "finding-list";
+        list.append(...prior.map((entry) => Object.assign(document.createElement("li"), { textContent: formatPriorResolutionLine(entry) })));
+        box.append(heading, list);
+        section.append(box);
       }
       sections.push(section);
-    } else if (caseData.firstResolution) {
-      const first = caseData.firstResolution;
-      const section = createDrawerSection("Earlier decision", "caseEarlierResolutionHeading");
+    } else if (prior.length > 0) {
+      const section = createDrawerSection(prior.length === 1 ? "Earlier decision" : "Earlier decisions", "caseEarlierResolutionHeading");
       section.dataset.testid = "case-earlier-resolution";
-      const label = CLASSIFICATION_LABELS[first.classification]?.toLowerCase() || first.classification;
-      const verdictText = first.verdict
-        ? ` · verdict ${first.verdict}${typeof first.riskScore === "number" ? `, risk ${first.riskScore}/100` : ""}`
-        : "";
-      section.append(
-        createParagraph(`First closed as ${label} before reopening`, "resolution"),
-        createParagraph(first.comment || "", "activity-comment"),
-        createParagraph(`${first.closedBy}, ${formatUtcTimestamp(first.closedAtUtc)}${verdictText}`, "cell-sub")
-      );
+      if (prior.length === 1) {
+        const first = prior[0];
+        const label = CLASSIFICATION_LABELS[first.classification]?.toLowerCase() || first.classification;
+        const verdictText = first.verdict
+          ? ` · verdict ${first.verdict}${typeof first.riskScore === "number" ? `, risk ${first.riskScore}/100` : ""}`
+          : "";
+        section.append(
+          createParagraph(`First closed as ${label} before reopening`, "resolution"),
+          createParagraph(first.comment || "", "activity-comment"),
+          createParagraph(`${first.closedBy}, ${formatUtcTimestamp(first.closedAtUtc)}${verdictText}`, "cell-sub")
+        );
+      } else {
+        const list = document.createElement("ol");
+        list.className = "finding-list";
+        list.dataset.testid = "case-prior-resolutions";
+        list.append(...prior.map((entry) => Object.assign(document.createElement("li"), { textContent: formatPriorResolutionLine(entry) })));
+        section.append(list);
+      }
       sections.push(section);
     }
     if (!hasPerm("cases:update")) return sections;
@@ -1268,7 +1354,7 @@
         () => updateCase(caseData, takeIt, { message: "Case reopened and assigned to you.", focusId }),
         "case-reopen-btn"
       ));
-      section.appendChild(bar);
+      section.append(...buildUnsavedFieldNotice(caseData), bar);
       return [...sections, ...buildUnsentFinding(caseData), section];
     }
 
@@ -1305,7 +1391,7 @@
     host.appendChild(bar);
     if (window.sessionStorage.getItem(`${draftPrefix()}${caseData.caseId}:finding`)) showCloseForm();
 
-    section.append(host, buildCaseFieldsForm(caseData));
+    section.append(...buildUnsavedFieldNotice(caseData), host, buildCaseFieldsForm(caseData));
     return [...sections, section];
   }
 
@@ -3699,6 +3785,7 @@
     caseChanges = [];
     selectedCases.clear();
     expandedCampaigns.clear();
+    unsavedFieldConflicts.clear();
     el("campaignReplyPrompt")?.replaceChildren();
     setVisible("campaignReplyPrompt", false);
     if (el("selectionNote")) el("selectionNote").value = "";

@@ -143,7 +143,69 @@ public static class SameEmail
 
         var files = one.ArtifactAnalyses.Where(a => a.ContainedIn is null).Select(a => a.Sha256).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var indicators = one.ExtractedIocs.Select(i => i.Value).ToHashSet(IndicatorComparer.Instance);
-        return files.Count + indicators.Count > 0 && files.IsSubsetOf(other.ArtifactAnalyses.Select(a => a.Sha256)) && indicators.IsSubsetOf(other.ExtractedIocs.Select(i => i.Value));
+        if (files.Count + indicators.Count == 0 ||
+            !files.IsSubsetOf(other.ArtifactAnalyses.Select(a => a.Sha256)) ||
+            !indicators.IsSubsetOf(other.ExtractedIocs.Select(i => i.Value)))
+        {
+            return false;
+        }
+
+        // For non-email cases with narrative text (e.g. Manual or Sentinel vishing/BEC reports, even when accompanied
+        // by a benign attachment), do not inherit a closed verdict solely because they share an incidental URL or file
+        // unless the surrounding narrative text also matches. Pure file-upload cases carry only the synthetic upload
+        // metadata in RawInput while their evidence is already verified by SHA-256.
+        if (files.Count > 0 && one.Source == InvestigationCase.UploadSource)
+        {
+            return true;
+        }
+
+        var oneNarrative = ResidualNarrative(one);
+        if (oneNarrative.Length == 0)
+        {
+            return true;
+        }
+
+        return string.Equals(oneNarrative, ResidualNarrative(other), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ResidualNarrative(InvestigationCase investigationCase)
+    {
+        if (string.IsNullOrWhiteSpace(investigationCase.RawInput))
+        {
+            return string.Empty;
+        }
+
+        var text = investigationCase.RawInput;
+        foreach (var indicator in investigationCase.ExtractedIocs.OrderByDescending(i => i.Value.Length))
+        {
+            if (indicator.Value.Length > 0)
+            {
+                text = text.Replace(indicator.Value, " ", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (indicator.DefangedValue.Length > 0 && !indicator.DefangedValue.Equals(indicator.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                text = text.Replace(indicator.DefangedValue, " ", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        var sb = new StringBuilder(text.Length);
+        var inSpace = true;
+        foreach (var ch in text)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+                inSpace = false;
+            }
+            else if (!inSpace)
+            {
+                sb.Append(' ');
+                inSpace = true;
+            }
+        }
+
+        return sb.ToString().Trim();
     }
 
     private static bool HasSameEmail(InvestigationCase one, InvestigationCase other) => KeyOf(one) is { } key && key == KeyOf(other);

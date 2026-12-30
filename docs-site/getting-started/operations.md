@@ -92,9 +92,9 @@ services:
 
 Recreate `ninelives-api` (`docker compose up -d --no-build`) so the new list takes effect, and verify **System → Settings in force → Allowed outbound web ports**.
 
-- **Private/internal IPs and DNS rebinding stay blocked** on every configured port.
+- **Private/internal IPs and DNS rebinding stay blocked** on every configured port: direct link inspection re-validates both the resolved IP address and the port at TCP connect time (with per-hop proxy isolation so proxy-bypassed redirects cannot skip IP checks). Inside a running chamber browser, post-launch DNS rebinding is stopped by `deploy/squid/squid.conf` (`blocked_dst_ipv4` — against which Squid also normalizes IPv4-mapped IPv6 addresses — and `blocked_dst_ipv6`) plus host firewall rules on legacy Neko, or by your Kasm Workspaces egress proxy/firewall when using Kasm CE (NineLives' launch-time DNS check alone cannot stop a domain from rebinding after the browser opens).
 - **Well-known non-web service ports** (`20`, `21`, `22`, `23`, `25`, `53`, `69`, `110`, `111`, `135`, `137`–`139`, `143`, `161`, `162`, `389`, `445`, `465`, `514`, `587`, `636`, `993`, `995`, `1433`, `1521`, `2049`, `2375`, `2376`, `2379`, `2380`, `3306`, `3389`, `5432`, `5900`, `6379`, `6443`, `9200`, `9300`, `10250`, `11211`, `27017`) and out-of-range values are always ignored with a warning in **System → Settings to correct**.
-- If you run legacy Neko chambers (`KASM_ENABLED=false`) behind `deploy/squid/squid.conf`, also add the port to `acl Safe_ports port …` — and for HTTPS ports, to `acl SSL_ports port …` as well — in `squid.conf`, then restart `egress-proxy`.
+- If you run legacy Neko chambers (`KASM_ENABLED=false`) behind `deploy/squid/squid.conf`, also add the port to `acl Safe_ports port …` — and for HTTPS ports, to `acl SSL_ports port …` as well — in `squid.conf`, then restart `egress-proxy`. Squid still evaluates `blocked_dst_ipv4` and `blocked_dst_ipv6` on every newly allowed port.
 
 ## Monitoring
 
@@ -303,6 +303,8 @@ The database is updated automatically when the new version starts. Published ima
 
 ### Rollback
 
+**Always restore the pre-upgrade backup when rolling back across minor versions (for example `v1.2.x` back to `v1.1.x`).** Never leave an older `v1.1.x` binary writing to a database that was upgraded and modified by `v1.2.x`: although SQLite allows `v1.1.x` to start, older binaries do not know about newer fields (`firstResolution`, `priorResolutions`, `reopenCount`, `campaignKey`, `revoked_sessions`, `ended_people`) and will silently drop them when saving a case or ignore durable session revocations.
+
 1. Check out the previous release tag (`git checkout v<previous>`) and set `NINELIVES_VERSION=<previous>` in `.env`.
 2. Stop NineLives and [restore the backup](#restore) you took before the upgrade:
 
@@ -313,6 +315,11 @@ docker compose run --rm -T --no-deps ninelives-api --restore - < /srv/backups/ni
 ```
 
 3. Confirm `/healthz` and `/readyz` return `200`, and verify on **System** that the previous version is running and connections are healthy.
+4. **Post-rollback security and integration checklist:**
+   - **Rolling back across `v1.2.0` (e.g. `v1.2.10` → `v1.1.0`):** `v1.1.x` does not carry `v1.2.x`'s durable `revoked_sessions`/`ended_people` tables or `redactedCasesThatAreBack` reporting. If any user's sessions were ended during the `v1.2.x` run, rotate `SECURITY_SESSION_ENCRYPTION_KEY_BASE64` so every existing browser cookie is invalidated immediately. If any case was deleted or had personal details removed during the `v1.2.x` run, note it before going forward again and re-apply the erasure once back on `v1.2.x`.
+   - **SIEM collectors (`afterSequenceId`):** Restoring an earlier backup rewinds the ledger's `sequenceId` to the backup's newest entry (followed by a new `platform.restore` entry with a different hash). Reset external SIEM collectors' saved `afterSequenceId` cursor to the leading integer of `restoredNewestEntry` in `platform.restore` (formatted as `<sequenceId> <entryHash>`, or `0` when `none`) so entries written at the rewound sequence numbers are not skipped.
+   - **Upgrading forward again:** When the underlying issue is resolved, follow the normal [Upgrade](#upgrade) steps (`git checkout v<target>`, `NINELIVES_VERSION=<target>`, backup first, `docker compose pull && docker compose up -d --no-build`). NineLives automatically re-applies any schema additions and `campaignKey`/index backfills cleanly.
+   - **Volume cleanup:** Once the rollback (or subsequent forward upgrade) is verified, remove the `.before-restore-*` files kept in `/data` (see [Files that stay in the volume](#files-that-stay-in-the-volume)).
 
 ## Secrets from Azure Key Vault
 

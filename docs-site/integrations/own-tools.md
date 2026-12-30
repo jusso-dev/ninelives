@@ -47,16 +47,30 @@ curl -fsS -X POST "$NINELIVES/api/v1/artifacts/analyze?externalId=$(jq -rn --arg
 
 ## A ticket system follows the cases
 
-Ask every few minutes for what has changed, and remember the time of the last one:
+Ask every few minutes for what has changed, and remember both the timestamp (`updatedAtUtc`) **and** the `caseId` of the last returned case. Passing `changedAfterId` together with `changedAfter` guarantees lossless pagination even if multiple cases share the exact same `updatedAtUtc` timestamp (for example during a bulk campaign update) at a 200-case page boundary:
 
 ```bash
-since=$(cat last-change 2>/dev/null || date -u +%Y-%m-%dT00:00:00Z)
-page=$(curl -fsS -H "X-Api-Key: $NINELIVES_API_KEY" "$NINELIVES/api/v1/cases/queue?status=all&sort=changed&changedAfter=$since&limit=200")
-jq -c '.cases[] | {caseId, title, status, assignedTo, severity, classification, externalId}' <<<"$page"
-jq -r --arg since "$since" '.cases[-1].updatedAtUtc // $since' <<<"$page" > last-change
+cursor=/var/lib/ticket-sync/last-change
+since=$(awk 'NR==1' "$cursor" 2>/dev/null || true)
+since=${since:-$(date -u +%Y-%m-%dT00:00:00Z)}
+after_id=$(awk 'NR==2' "$cursor" 2>/dev/null || true)
+while :; do
+  args=(--get -fsS -H "X-Api-Key: $NINELIVES_API_KEY"
+    --data-urlencode "status=all" --data-urlencode "sort=changed"
+    --data-urlencode "changedAfter=$since" --data-urlencode "limit=200")
+  [ -n "$after_id" ] && args+=(--data-urlencode "changedAfterId=$after_id")
+  page=$(curl "${args[@]}" "$NINELIVES/api/v1/cases/queue") || exit 1
+  count=$(jq '.cases | length' <<<"$page")
+  [ "$count" -eq 0 ] && break
+  jq -c '.cases[] | {caseId, title, status, assignedTo, severity, classification, externalId, updatedAtUtc}' <<<"$page"
+  since=$(jq -r '.cases[-1].updatedAtUtc' <<<"$page")
+  after_id=$(jq -r '.cases[-1].caseId' <<<"$page")
+  printf '%s\n%s\n' "$since" "$after_id" > "${cursor}.tmp" && mv "${cursor}.tmp" "$cursor"
+  [ "$count" -eq 200 ] || break
+done
 ```
 
-With 200 cases in the answer, ask again at once.
+If your sync job is offline for a day and needs to catch up on thousands of changed cases, handle `429` and `503` by sleeping for `Retry-After` seconds (just like the [SIEM collector loop](/actions/audit-and-compliance#read-the-ledger-into-another-siem)), and upsert tickets idempotently by `caseId` + `updatedAtUtc`.
 
 To write back, read the case, and send how long its history was. When somebody has changed the case in between, you get `409` and nothing is overwritten:
 
@@ -105,7 +119,7 @@ Whoever may close cases decides what is on the list. Start with a rule that only
 
 ## The ledger goes into another SIEM
 
-See [Read the ledger into another SIEM](/actions/audit-and-compliance#read-the-ledger-into-another-siem). To be told when a source is silent, [watch the metrics](/getting-started/operations#monitoring).
+See [Read the ledger into another SIEM](/actions/audit-and-compliance#read-the-ledger-into-another-siem) for the atomic, rate-limit-aware catch-up loop using `GET /api/v1/audit?afterSequenceId=...` (recommended over ad-hoc CEF exports, which log an `audit.export` entry per call and may emit a `# INCOMPLETE:` trailer if a human session ends mid-stream). To be told when a source is silent, [watch the metrics](/getting-started/operations#monitoring).
 
 ## When a request fails
 

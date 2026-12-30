@@ -468,10 +468,13 @@ public sealed class PhishingInspector : IPhishingInspector
                 BlockedReason: reason);
         }
 
-        // The operator chose the proxy, so its address may be inside the network. For HTTPS, the connection to it does not say
-        // which site it is for.
-        var proxies = new HashSet<(string Host, int Port)>();
-        bool IsProxy(DnsEndPoint endPoint) => proxies.Contains((endPoint.Host.ToLowerInvariant(), endPoint.Port));
+        // Track the proxy endpoint for the active hop only (never across redirects) so a later hop that bypasses
+        // the proxy cannot match an earlier hop's proxy host:port and skip connection-time SSRF validation.
+        (string Host, int Port)? activeHopProxy = null;
+        bool IsProxy(DnsEndPoint endPoint) =>
+            activeHopProxy is { } proxy &&
+            string.Equals(proxy.Host, endPoint.Host, StringComparison.OrdinalIgnoreCase) &&
+            proxy.Port == endPoint.Port;
 
         string? blockedReason = null;
         string currentUrl = url.Trim();
@@ -519,10 +522,9 @@ public sealed class PhishingInspector : IPhishingInspector
             finalUrl = currentUrl;
 
             var address = new Uri(currentUrl);
-            if (!Proxy.IsBypassed(address) && Proxy.GetProxy(address) is { } proxy)
-            {
-                proxies.Add((proxy.IdnHost.ToLowerInvariant(), proxy.Port));
-            }
+            activeHopProxy = !Proxy.IsBypassed(address) && Proxy.GetProxy(address) is { } proxy
+                ? (proxy.IdnHost.ToLowerInvariant(), proxy.Port)
+                : null;
 
             using var request = visit.Request(address, previousPage);
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -708,6 +710,12 @@ public sealed class PhishingInspector : IPhishingInspector
             {
                 var host = context.DnsEndPoint.Host;
                 var isProxy = isProxyAt(context.DnsEndPoint);
+                if (!isProxy && !_ssrfGuard.IsAllowedWebPort(context.DnsEndPoint.Port))
+                {
+                    throw new SsrfBlockedException(
+                        $"Connection-time SSRF protection blocked disallowed port {context.DnsEndPoint.Port.ToString(CultureInfo.InvariantCulture)} for '{host}'.");
+                }
+
                 IPAddress[] addresses;
 
                 if (IPAddress.TryParse(host, out var literalIp))

@@ -28,6 +28,10 @@ The ledger says who did what, when and from where: every sign-in, every change o
 
 **Checking that a CEF export is complete:** `GET /api/v1/audit/export/cef?complete=true` sets `X-NineLives-Last-Sequence-Id` in the response headers before streaming begins and ends with its own `audit.export` entry bearing that sequence number (`cn1=<id>`). If an administrator ends your session (`End Sessions`) while the file is still downloading, NineLives makes a best-effort attempt to write `# INCOMPLETE: NineLives stopped this export at sequence <N> of <M> because the session ended.` before aborting the stream. Always verify completeness by confirming the download finished cleanly and the final CEF line's `cn1` matches `X-NineLives-Last-Sequence-Id` — the absence of `# INCOMPLETE` alone does not prove completeness if the connection dropped before the marker could be flushed.
 
+**How SIEM collectors and `scripts/verify-ledger.py` handle `# INCOMPLETE:` lines:**
+- `scripts/verify-ledger.py` rejects any CEF file containing a `# INCOMPLETE:` line (or any unexpected non-`CEF:` line) with `NOT VALID: Export is incomplete` instead of accepting a truncated export.
+- Most SIEM CEF collectors expect every line to begin with `CEF:0|` and either drop, dead-letter, or raise a parse error on a `# INCOMPLETE:` comment line. **Do not stream ad-hoc CEF exports directly into a live SIEM collector** — use the paginated JSON endpoint below for automated SIEM ingestion, and treat CEF exports as point-in-time archival/auditor downloads that you verify with `scripts/verify-ledger.py` before importing.
+
 **Verify Ledger** checks every entry at once. The line above the table says when that was done last.
 
 ## What the chain proves, and what it does not
@@ -148,16 +152,41 @@ A change of a case and its entry are stored together, so a crash cannot leave on
 
 ## Read the ledger into another SIEM
 
-Give the collector [a key of its own](/getting-started/operations#a-second-api-key) with the role `SocViewer`. It can read, and change nothing. Let it ask for the entries after the last one that it has, oldest first:
+Give the collector [a key of its own](/getting-started/operations#a-second-api-key) with the role `SocViewer` scoped to `audit:read`. It can read the ledger and change nothing (it receives `403` on `/api/v1/system`, cases, chambers, and admin routes). Let it poll `GET /api/v1/audit` in ascending `sequenceId` order (`limit=1000` maximum per page) — do **not** use the ad-hoc CEF export endpoint for continuous SIEM ingestion, because CEF exports add an `audit.export` entry on every call and can emit a non-CEF `# INCOMPLETE:` trailer if a human session is ended mid-download.
+
+To receive **every missed event exactly once** — even after the SIEM has been off for a day or more (where a catch-up run can exceed the default `120` requests/minute rate limit):
+
+- **Handle `429` and `503` with `Retry-After`** instead of aborting the catch-up loop.
+- **Write the cursor atomically** (`tmp` file + `mv`) and only after the batch is safely flushed to your collector or SIEM ingest endpoint.
+- **Deduplicate on `sequenceId` (or `entryId`)** in your SIEM ingest pipeline so a crash between flushing a batch and renaming the cursor file never creates duplicate alerts.
+- **After a backup restore or rollback:** restoring an older backup rewinds `sequenceId` to the backup's newest entry (followed by a new `platform.restore` entry with a new hash). Reset `/var/lib/collector/ninelives-last` to the leading sequence number in `restoredNewestEntry` (shown in `platform.restore` as `<sequenceId> <entryHash>`, or `0` when `none`) so the collector does not skip entries written at the rewound sequence numbers.
 
 ```bash
-last=$(cat /var/lib/collector/ninelives-last 2>/dev/null || echo 0)
+cursor=/var/lib/collector/ninelives-last
+last=$(cat "$cursor" 2>/dev/null || true)
+last=${last:-0}
+hdr=$(mktemp)
+body=$(mktemp)
+trap 'rm -f "$hdr" "$body"' EXIT
 while :; do
-  page=$(curl -fsS -H "X-Api-Key: $NINELIVES_API_KEY" "https://soar.example.com/api/v1/audit?limit=1000&afterSequenceId=$last") || exit 1
-  jq -c '.entries[]' <<<"$page" >> /var/log/ninelives/audit.jsonl
-  last=$(jq -r --arg last "$last" '.entries[-1].sequenceId // $last' <<<"$page")
-  echo "$last" > /var/lib/collector/ninelives-last
-  [ "$(jq '.entries | length' <<<"$page")" -eq 1000 ] || break
+  code=$(curl -sS -D "$hdr" -o "$body" -w '%{http_code}' \
+    -H "X-Api-Key: $NINELIVES_API_KEY" \
+    "https://soar.example.com/api/v1/audit?limit=1000&afterSequenceId=$last") || exit 1
+  if [ "$code" = "429" ] || [ "$code" = "503" ]; then
+    wait_s=$(awk 'tolower($0) ~ /^retry-after:/ { sub(/^[^:]*:[[:space:]]*/, ""); gsub(/\r/, ""); print; exit }' "$hdr")
+    case "$wait_s" in ''|*[!0-9]*) wait_s=5 ;; esac
+    sleep "$wait_s"
+    continue
+  fi
+  [ "$code" = "200" ] || exit 1
+  count=$(jq '.entries | length' "$body")
+  if [ "$count" -gt 0 ]; then
+    jq -c '.entries[]' "$body" >> /var/log/ninelives/audit.jsonl || exit 1
+    next=$(jq -r '.entries[-1].sequenceId' "$body")
+    printf '%s\n' "$next" > "${cursor}.tmp" && mv "${cursor}.tmp" "$cursor"
+    last="$next"
+  fi
+  [ "$count" -eq 1000 ] || break
 done
 ```
 

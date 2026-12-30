@@ -25,7 +25,7 @@ public static partial class NineLivesEndpoints
     /// <summary>Returns null when one of them is not known.</summary>
     private static CaseQuery? ReadFilters(
         AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours,
-        string? createdFrom, string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter, string? needsRecheck = null, string? needsFollowUp = null)
+        string? createdFrom, string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter, string? needsRecheck = null, string? needsFollowUp = null, string? changedAfterId = null)
     {
         var normalizedRecheck = needsRecheck?.Trim().ToLowerInvariant();
         if (normalizedRecheck is not (null or "" or "ics"))
@@ -35,6 +35,12 @@ public static partial class NineLivesEndpoints
 
         var normalizedFollowUp = needsFollowUp?.Trim().ToLowerInvariant();
         if (normalizedFollowUp is not (null or "" or "reply" or "removal"))
+        {
+            return null;
+        }
+
+        var normalizedChangedAfterId = string.IsNullOrWhiteSpace(changedAfterId) ? null : changedAfterId.Trim();
+        if (normalizedChangedAfterId is not null && (string.IsNullOrWhiteSpace(changedAfter) || normalizedChangedAfterId.Length > 64 || normalizedChangedAfterId.Any(char.IsWhiteSpace)))
         {
             return null;
         }
@@ -55,6 +61,7 @@ public static partial class NineLivesEndpoints
                 OldestFirst = string.Equals(sort, "created", StringComparison.OrdinalIgnoreCase),
                 OldestChangeFirst = string.Equals(sort, "changed", StringComparison.OrdinalIgnoreCase),
                 ChangedAfter = lastChange,
+                ChangedAfterId = normalizedChangedAfterId,
                 CreatedFrom = firstCreated,
                 CreatedAfter = after,
                 CreatedBefore = before,
@@ -145,6 +152,7 @@ public static partial class NineLivesEndpoints
             string? closedFrom,
             string? closedBefore,
             string? changedAfter,
+            string? changedAfterId,
             int? limit,
             int? offset,
             bool? onePerEmail,
@@ -163,7 +171,7 @@ public static partial class NineLivesEndpoints
                 return refusal;
             }
 
-            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdFrom, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck, needsFollowUp) is { } query
+            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdFrom, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck, needsFollowUp, changedAfterId) is { } query
                 ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true, GroupCampaigns = groupCampaigns is true }, ct))
                 : UnknownFilter();
         }).RequirePermission(NineLivesPermissions.CasesRead);

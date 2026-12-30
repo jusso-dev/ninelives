@@ -27,4 +27,4 @@ A case and its exports can contain personal data, such as names in a reported em
 
 ## What you cannot do
 
-Everything that changes something: create or change a case, look up an indicator, open a link, start or burn a chamber. Ask for [SocAnalyst](/roles/soc-analyst) if you need one of these. Who has which role, and with which key a script gets in, is in **Access control**, which only a [PlatformAdmin](/roles/platform-admin) sees. For an access review, look at it together.
+Everything that changes something: create or change a case, look up an indicator, open a link, start or burn a chamber. Ask for [SocAnalyst](/roles/soc-analyst) if you need one of these. Who has which role, which keys and tokens exist (**Access control**), and the **System** tab (including **Background jobs** and **Secrets and credentials** on `GET /api/v1/system`) are restricted to [PlatformAdmin](/roles/platform-admin) (`403 Forbidden` for `SocViewer` sessions and API keys). For an access or configuration review, look at them together.

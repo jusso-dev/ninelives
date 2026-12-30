@@ -53,7 +53,7 @@ internal static class OutlookMessage
         {
             if (value.Length > 0 && !headers.Any(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
             {
-                headers.Add((name, value));
+                headers.Add((name, EmailParser.OnOneLine(value)));
             }
         }
 
@@ -137,12 +137,13 @@ internal static class OutlookMessage
             }
         }
 
+        var visibleHtml = EmailParser.StripHtmlComments(html);
         hasDirectionOverride |=
-            CaseExplainer.HasDirectionOverride(Text(message, SenderName))
-            || CaseExplainer.HasDirectionOverride(Text(message, Subject))
-            || CaseExplainer.HasDirectionOverride(text)
-            || CaseExplainer.HasDirectionOverride(html)
-            || (html.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasDirectionOverride(HtmlReader.Decode(html)))
+            CaseExplainer.HasSuspiciousDirectionControl(Text(message, SenderName), allowBalancedRtlFormatting: true)
+            || CaseExplainer.HasSuspiciousDirectionControl(Text(message, Subject), allowBalancedRtlFormatting: true)
+            || CaseExplainer.HasSuspiciousDirectionControl(text, allowBalancedRtlFormatting: true)
+            || CaseExplainer.HasSuspiciousDirectionControl(visibleHtml, allowBalancedRtlFormatting: true)
+            || (visibleHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasSuspiciousDirectionControl(HtmlReader.Decode(visibleHtml), allowBalancedRtlFormatting: true))
             || attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name));
 
         return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread, rich, FindSound(message, reminderSound), HasUnrecognizedEncoding: hasUnrecognizedEncoding, HasDirectionOverride: hasDirectionOverride);

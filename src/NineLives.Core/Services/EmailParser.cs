@@ -100,11 +100,12 @@ internal static partial class EmailParser
         var headers = ReadPart(raw, start, raw.Length, depth: 0, parts);
         var decodedHeaders = headers.Select(h => (h.Name, Raw: DecodeWords(h.Value, parts))).ToList();
         var rawHtml = parts.Html.ToString();
-        var hasDirectionOverride = decodedHeaders.Any(h => CaseExplainer.HasDirectionOverride(h.Raw))
+        var visibleHtml = StripHtmlComments(rawHtml);
+        var hasDirectionOverride = decodedHeaders.Any(h => CaseExplainer.HasSuspiciousDirectionControl(h.Raw, allowBalancedRtlFormatting: true))
             || parts.Attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name))
-            || CaseExplainer.HasDirectionOverride(parts.PlainText.ToString())
-            || CaseExplainer.HasDirectionOverride(rawHtml)
-            || (rawHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasDirectionOverride(HtmlReader.Decode(rawHtml)));
+            || CaseExplainer.HasSuspiciousDirectionControl(parts.PlainText.ToString(), allowBalancedRtlFormatting: true)
+            || CaseExplainer.HasSuspiciousDirectionControl(visibleHtml, allowBalancedRtlFormatting: true)
+            || (visibleHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasSuspiciousDirectionControl(HtmlReader.Decode(visibleHtml), allowBalancedRtlFormatting: true));
         return new ParsedEmail(
             decodedHeaders.Select(h => (h.Name, OnOneLine(h.Raw))).ToList(),
             parts.PlainText.ToString(), rawHtml, parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep, parts.Unread, IsContradictory: parts.IsContradictory, HasUnrecognizedEncoding: parts.HasUnrecognizedEncoding, HasDirectionOverride: hasDirectionOverride);
@@ -123,15 +124,81 @@ internal static partial class EmailParser
             .Select(h => (h.Name, Raw: h.Value.Contains("=?", StringComparison.Ordinal) ? DecodeWords(h.Value, ref unrecognized) : h.Value))
             .ToList();
         hasUnrecognizedEncoding = unrecognized;
-        hasDirectionOverride = decoded.Any(h => CaseExplainer.HasDirectionOverride(h.Raw));
+        hasDirectionOverride = decoded.Any(h => CaseExplainer.HasSuspiciousDirectionControl(h.Raw, allowBalancedRtlFormatting: true));
         return decoded.Select(h => (h.Name, OnOneLine(h.Raw))).ToList();
     }
 
     /// <summary>
     /// Decoding can bring back line breaks and hidden characters, which have no place in a subject or a name. This is what the
-    /// reader of the email sees.
+    /// reader of the email sees, while preserving orthographic joiners (ZWNJ/ZWJ) and harmless RTL marks (LRM/RLM/ALM) in RTL scripts.
     /// </summary>
-    private static string OnOneLine(string value) => string.Concat(ReadableText.InOrder(value).Where(ch => char.GetUnicodeCategory(ch) != UnicodeCategory.Format).Select(ch => IsVisible(ch) ? ch : ' '));
+    internal static string OnOneLine(string value)
+    {
+        var ordered = ReadableText.InOrder(value);
+        var keepRtlMarks = CaseExplainer.ContainsRtlScript(ordered);
+        var sb = new StringBuilder(ordered.Length);
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var ch = ordered[i];
+            if (ch is '\u200C' or '\u200D')
+            {
+                // Preserve orthographic joiners (e.g. Persian/Urdu ZWNJ in "می‌خواهم") between non-ASCII letters/marks.
+                if (i > 0 && i + 1 < ordered.Length && !char.IsAscii(ordered[i - 1]) && !char.IsAscii(ordered[i + 1]))
+                {
+                    sb.Append(ch);
+                }
+
+                continue;
+            }
+
+            if (keepRtlMarks && ch is '\u200E' or '\u200F' or '\u061C')
+            {
+                sb.Append(ch);
+                continue;
+            }
+
+            if (char.GetUnicodeCategory(ch) == UnicodeCategory.Format)
+            {
+                continue;
+            }
+
+            sb.Append(IsVisible(ch) ? ch : ' ');
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Removes HTML comments in linear time so hidden RTL letters in comments cannot disguise Latin BiDi spoofing.</summary>
+    internal static string StripHtmlComments(string html)
+    {
+        if (!html.Contains("<!--", StringComparison.Ordinal))
+        {
+            return html;
+        }
+
+        var sb = new StringBuilder(html.Length);
+        var pos = 0;
+        while (pos < html.Length)
+        {
+            var start = html.IndexOf("<!--", pos, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                sb.Append(html, pos, html.Length - pos);
+                break;
+            }
+
+            sb.Append(html, pos, start - pos);
+            var end = html.IndexOf("-->", start + 4, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                break;
+            }
+
+            pos = end + 3;
+        }
+
+        return sb.ToString();
+    }
 
     internal static bool IsVisible(char ch) => !char.IsControl(ch) && char.GetUnicodeCategory(ch) != UnicodeCategory.Format;
 

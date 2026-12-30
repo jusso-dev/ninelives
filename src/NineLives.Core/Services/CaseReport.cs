@@ -106,12 +106,19 @@ public static class CaseReport
 
     private static void WriteConclusion(StringBuilder page, InvestigationCase c)
     {
+        var prior = c.AllPriorResolutions();
         if (c.Resolution is not { } resolution)
         {
-            if (c.FirstResolution is { } earlierOpen)
+            if (prior.Count == 1)
             {
+                var earlierOpen = prior[0];
                 Heading(page, "Earlier decision before reopening");
                 Paragraph(page, $"First closed on {Time(earlierOpen.ClosedAtUtc)} by {earlierOpen.ClosedBy} as {earlierOpen.Classification}{DescribeVerdictAtClose(earlierOpen)}: {earlierOpen.Comment}");
+            }
+            else if (prior.Count > 1)
+            {
+                Heading(page, "Earlier decisions before reopening");
+                WritePriorResolutions(page, prior);
             }
 
             return;
@@ -119,10 +126,16 @@ public static class CaseReport
 
         Heading(page, "Conclusion of the analyst");
         page.Append("<p class=\"text\">").Append(Text(resolution.Comment)).Append("</p>\n");
-        if (c.FirstResolution is { } first && first != resolution)
+        if (prior.Count == 1)
         {
+            var first = prior[0];
             var label = c.ReopenCount is > 0 ? "Earlier decision before reopening" : "Earlier decision";
             Paragraph(page, $"{label}: closed on {Time(first.ClosedAtUtc)} by {first.ClosedBy} as {first.Classification}{DescribeVerdictAtClose(first)} — {first.Comment}");
+        }
+        else if (prior.Count > 1)
+        {
+            Heading(page, c.ReopenCount is > 0 ? "Earlier decisions before reopening" : "Earlier decisions");
+            WritePriorResolutions(page, prior);
         }
         if (resolution.MaliciousIndicators is { } bad && (bad.Count > 0 || resolution.HasNamedIndicators))
         {
@@ -133,6 +146,20 @@ public static class CaseReport
         {
             Paragraph(page, $"The automated verdict was {then} at that time, with a risk of {resolution.RiskScore}. Evidence has been added since.");
         }
+    }
+
+    private static void WritePriorResolutions(StringBuilder page, IReadOnlyList<CaseResolution> prior)
+    {
+        page.Append("<ol>\n");
+        foreach (var item in prior.Take(MaxRows))
+        {
+            page.Append("<li>")
+                .Append(Text($"Closed on {Time(item.ClosedAtUtc)} by {item.ClosedBy} as {item.Classification}{DescribeVerdictAtClose(item)} — {item.Comment}"))
+                .Append("</li>\n");
+        }
+
+        page.Append("</ol>\n");
+        WriteRest(page, prior.Count, "earlier decisions");
     }
 
     private static void WriteEmails(StringBuilder page, InvestigationCase c)
@@ -375,7 +402,7 @@ public static class CaseReport
         Heading(page, "About this report");
         if (!withNotes)
         {
-            Paragraph(page, "The history of the case and the notes of the analysts are left out.");
+            Paragraph(page, "The history of the case and the notes of the analysts are left out. Any earlier decisions before reopening are also left out.");
         }
 
         Paragraph(page, "All times are in UTC. Addresses are written so that nobody opens them by accident: “hxxp” stands for “http”, and “[.]” for a dot.");

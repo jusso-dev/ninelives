@@ -732,6 +732,10 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     ? null
                     : next.ReporterAnswer;
 
+                var priorHistory = current.Resolution is { } superseded
+                    ? [.. current.AllPriorResolutions(), superseded]
+                    : current.PriorResolutions;
+
                 return (next with
                 {
                     Status = CaseStatus.Closed,
@@ -739,6 +743,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
 
                     // Closing it a second time replaces the decision without opening the case
                     FirstResolution = current.FirstResolution ?? current.Resolution,
+                    PriorResolutions = priorHistory,
                     Resolution = new CaseResolution(classification, comment!, actor, now)
                     {
                         Verdict = current.Verdict,
@@ -757,6 +762,9 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 var summary = isReopening ? "Reopened the case"
                     : status == CaseStatus.InProgress ? "Started the investigation"
                     : "Returned the case to the queue";
+                var priorHistory = isReopening && current.Resolution is { } previous
+                    ? [.. current.AllPriorResolutions(), previous]
+                    : current.PriorResolutions;
                 return (next with
                 {
                     Status = status,
@@ -765,6 +773,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     // (the earlier "Answered the reporter" activity entry remains preserved in the timeline).
                     ReporterAnswer = isReopening && request.IsReporterAnswered is null ? null : next.ReporterAnswer,
                     FirstResolution = current.FirstResolution ?? current.Resolution,
+                    PriorResolutions = priorHistory,
                     ReopenCount = isReopening ? (current.ReopenCount ?? 0) + 1 : current.ReopenCount
                 }).WithActivity(actor, summary, comment);
             }

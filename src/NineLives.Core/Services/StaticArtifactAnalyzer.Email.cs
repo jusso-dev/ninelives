@@ -128,11 +128,13 @@ public sealed partial class StaticArtifactAnalyzer
                 "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
         }
 
-        if (email.HasDirectionOverride || email.Attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name)))
+        if (email.HasDirectionOverride
+            || email.Attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name))
+            || links.Any(l => CaseExplainer.HasDirectionOverride(l.Target)))
         {
             matches.Add(new YaraRuleMatch(
                 "NL-MAIL-017", "Email_Uses_Direction_Override", "High",
-                "The email uses hidden Unicode text-direction override characters to disguise a sender name, subject, link, or attachment name.",
+                "The email uses suspicious Unicode text-direction override or unbalanced/misplaced isolate characters to disguise a sender name, subject, link, or attachment name.",
                 ["Unicode BiDi override/isolate"]));
         }
 
@@ -962,9 +964,13 @@ public sealed partial class StaticArtifactAnalyzer
 
     private static IEnumerable<YaraRuleMatch> CheckAttachmentNames(IReadOnlyList<EmailAttachment> attachments)
     {
-        // In the form in which the rules for archives read names
-        var listing = string.Join('\n', attachments.Select(a => $"archive entry: {a.Name.TrimEnd(' ', '.')}"));
-        List<string> Named(Regex names, Regex others) => names.Matches(listing).Concat(others.Matches(listing)).Select(m => m.Value["archive entry: ".Length..]).Take(5).ToList();
+        // Strip invisible/zero-width/BiDi controls BEFORE matching so trailing ZWSP/BOM cannot evade extension rules.
+        var listing = string.Join('\n', attachments.Select(a => $"archive entry: {CaseExplainer.WithoutInvisibleForIdentifier(a.Name).TrimEnd(' ', '.')}"));
+        List<string> Named(Regex names, Regex others) => names.Matches(listing)
+            .Concat(others.Matches(listing))
+            .Select(m => ArchiveInspector.Printable(m.Value["archive entry: ".Length..]))
+            .Take(5)
+            .ToList();
 
         if (Named(ArchivedScriptRegex(), AttachedScriptRegex()) is { Count: > 0 } scripts)
         {

@@ -140,6 +140,12 @@ public sealed record CaseQuery(
     public DateTimeOffset? ChangedAfter { get; init; }
 
     /// <summary>
+    /// Optional tie-breaker case ID paired with <see cref="ChangedAfter"/> so pagination by <c>sort=changed</c>
+    /// never skips cases that share the exact same <c>updatedAtUtc</c> timestamp at a page boundary.
+    /// </summary>
+    public string? ChangedAfterId { get; init; }
+
+    /// <summary>
     /// Only cases that Teams has to hear of, those with the words of a colleague first: they come from a playbook, are checked,
     /// and have at least this verdict or something that a confirmed colleague has written. Without those that a message was
     /// about, unless their verdict has become worse since.

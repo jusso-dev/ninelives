@@ -101,6 +101,19 @@ internal static partial class EmailFingerprint
             Add(Encoding.UTF8.GetBytes(Blanks().Replace(normalizedPic, " ")));
         }
 
+        // Hash inline <svg> blocks and active HTML elements (<form>, <iframe>, <object>, <embed>, <meta>, <base>)
+        // using linear O(N) quote-aware scanners so an attacker cannot smuggle an inline SVG QR code, padded form/iframe,
+        // or redirect into a benign campaign.
+        foreach (var visual in ExtractInlineSvgs(email.Html))
+        {
+            Add(Encoding.UTF8.GetBytes(Blanks().Replace(visual, " ")));
+        }
+
+        foreach (var active in ExtractActiveHtmlTags(email.Html))
+        {
+            Add(Encoding.UTF8.GetBytes(Blanks().Replace(active, " ")));
+        }
+
         foreach (var attachment in email.Attachments)
         {
             Add(Encoding.UTF8.GetBytes(Blanks().Replace(ScrubProse(attachment.Name), " ")));
@@ -174,7 +187,7 @@ internal static partial class EmailFingerprint
         {
             var sanitized = StripReporterEmail(current, reporterAddress);
             var collapsed = ControlSpace().Replace(sanitized, string.Empty);
-            if (EmbeddedTarget().IsMatch(collapsed))
+            if (NavigationParamName().IsMatch(collapsed) || EmbeddedTarget().IsMatch(collapsed) || ContainsEncodedTarget(collapsed))
             {
                 // If an earlier pass only matched because the reporter's own email was percent-encoded (e.g. %40),
                 // decode once before deciding so ?u=user%40contoso.example still collapses while real targets stay kept.
@@ -342,11 +355,218 @@ internal static partial class EmailFingerprint
             : new Regex($@"(?<=\b(?:hi|hello|dear|hey|attn|attention|welcome|greetings)[\s,:-]{{1,4}})(?:{string.Join('|', homonyms.Select(Regex.Escape))})(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
+    private static readonly string[] ActiveTagNames = ["form", "iframe", "object", "embed", "meta", "base"];
+
+    private static IEnumerable<string> ExtractInlineSvgs(string html)
+    {
+        const int maxSvgs = 64;
+        var pos = 0;
+        var count = 0;
+        while (pos < html.Length)
+        {
+            var start = html.IndexOf("<svg", pos, StringComparison.OrdinalIgnoreCase);
+            if (start < 0)
+            {
+                yield break;
+            }
+
+            // Ensure "<svg" is a tag name boundary (HTML5 whitespace, '>', or '/')
+            if (start + 4 < html.Length && html[start + 4] is not (' ' or '\t' or '\r' or '\n' or '\f' or '>' or '/'))
+            {
+                pos = start + 4;
+                continue;
+            }
+
+            count++;
+            if (count > maxSvgs)
+            {
+                // Count remaining <svg> tags so appending a 65th SVG still changes the campaign fingerprint.
+                pos = start + 4;
+                continue;
+            }
+
+            var closeStart = html.IndexOf("</svg", start + 4, StringComparison.OrdinalIgnoreCase);
+            var closeEnd = -1;
+            while (closeStart >= 0)
+            {
+                var j = closeStart + 5;
+                while (j < html.Length && html[j] is ' ' or '\t' or '\r' or '\n' or '\f')
+                {
+                    j++;
+                }
+
+                if (j < html.Length && html[j] == '>')
+                {
+                    closeEnd = j + 1;
+                    break;
+                }
+
+                closeStart = html.IndexOf("</svg", closeStart + 5, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (closeEnd < 0)
+            {
+                var tailLen = Math.Min(html.Length - start, 65536);
+                yield return html.Substring(start, tailLen);
+                yield break;
+            }
+
+            yield return html[start..closeEnd];
+            pos = closeEnd;
+        }
+
+        if (count > maxSvgs)
+        {
+            yield return $"svg-overflow:{count}";
+        }
+    }
+
+    /// <summary>Quote-aware linear scan for active HTML opening tags so padded attributes or quoted '>' never evade hashing.</summary>
+    private static IEnumerable<string> ExtractActiveHtmlTags(string html)
+    {
+        const int maxTags = 128;
+        const int maxTagHashLength = 8192;
+        var pos = 0;
+        var count = 0;
+        while (pos < html.Length)
+        {
+            var lt = html.IndexOf('<', pos);
+            if (lt < 0 || lt + 2 >= html.Length)
+            {
+                break;
+            }
+
+            var matchedName = MatchActiveTagName(html, lt + 1);
+            if (matchedName is null)
+            {
+                pos = lt + 1;
+                continue;
+            }
+
+            // Advance past tag end respecting single/double quoted attribute values.
+            var i = lt + 1 + matchedName.Length;
+            var quote = '\0';
+            while (i < html.Length)
+            {
+                var ch = html[i];
+                if (quote != '\0')
+                {
+                    if (ch == quote)
+                    {
+                        quote = '\0';
+                    }
+                }
+                else if (ch is '"' or '\'')
+                {
+                    quote = ch;
+                }
+                else if (ch == '>')
+                {
+                    i++;
+                    break;
+                }
+
+                i++;
+            }
+
+            count++;
+            var tagLen = i - lt;
+            if (count <= maxTags)
+            {
+                yield return tagLen <= maxTagHashLength
+                    ? html[lt..i]
+                    : $"{html.Substring(lt, maxTagHashLength)}|{tagLen}|{html.Substring(i - Math.Min(512, tagLen), Math.Min(512, tagLen))}";
+            }
+
+            pos = i;
+        }
+
+        if (count > maxTags)
+        {
+            yield return $"active-tag-overflow:{count}";
+        }
+    }
+
+    private static string? MatchActiveTagName(string html, int offset)
+    {
+        foreach (var name in ActiveTagNames)
+        {
+            if (offset + name.Length <= html.Length &&
+                html.AsSpan(offset, name.Length).Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                var after = offset + name.Length;
+                if (after == html.Length || html[after] is ' ' or '\t' or '\r' or '\n' or '\f' or '>' or '/')
+                {
+                    return name;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool ContainsEncodedTarget(string text)
+    {
+        foreach (Match match in Base64Candidate().Matches(text))
+        {
+            var token = match.Value;
+            if (token.Length > 2048)
+            {
+                return true;
+            }
+
+            if (TryDecodeBase64Utf8(token, out var decoded) && EmbeddedTarget().IsMatch(decoded))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryDecodeBase64Utf8(string token, out string decoded)
+    {
+        decoded = string.Empty;
+        var normalized = token.Replace('-', '+').Replace('_', '/');
+        var mod = normalized.Length % 4;
+        if (mod == 1)
+        {
+            return false;
+        }
+
+        if (mod > 0)
+        {
+            normalized = normalized.PadRight(normalized.Length + (4 - mod), '=');
+        }
+
+        try
+        {
+            var bytes = Convert.FromBase64String(normalized);
+            if (bytes.Length < 6)
+            {
+                return false;
+            }
+
+            decoded = Encoding.UTF8.GetString(bytes);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     [GeneratedRegex(@"\p{L}[\p{L}\p{N}]+", RegexOptions.CultureInvariant)]
     private static partial Regex NameWord();
 
     [GeneratedRegex(@"[\t\r\n]+", RegexOptions.CultureInvariant)]
     private static partial Regex ControlSpace();
+
+    [GeneratedRegex(@"(?:^|[?&#])(?:url|uri|redir|redirect|redirect_uri|redirect_url|next|continue|return|return_to|returnurl|ret|goto|target|dest|destination|to|link|href|callback|forward|out|page|action|mode|client_id)=", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NavigationParamName();
+
+    [GeneratedRegex(@"[A-Za-z0-9+/_-]{12,}={0,2}", RegexOptions.CultureInvariant)]
+    private static partial Regex Base64Candidate();
 
     [GeneratedRegex(@"(?:://|(?<![A-Za-z0-9])//|[/\\]|(?:^|[?&#=])[\s+]*[A-Za-z][A-Za-z0-9+.-]{1,31}\s*:|\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:]{2,}\]|(?<![\p{L}\p{N}])[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.[\p{L}]{2,}(?![\p{L}\p{N}]))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EmbeddedTarget();

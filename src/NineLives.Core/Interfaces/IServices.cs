@@ -19,6 +19,7 @@ public interface ISsrfGuard
 {
     Task<SsrfValidationResult> ValidateUrlAsync(string url, CancellationToken ct = default);
     bool IsBlockedIpAddress(System.Net.IPAddress address);
+    bool IsAllowedWebPort(int port) => port is 80 or 443 or 8080 or 8443;
 }
 
 public interface IIndicatorPolicy

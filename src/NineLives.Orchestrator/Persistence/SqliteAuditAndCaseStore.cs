@@ -2166,7 +2166,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
         if (query.ChangedAfter is { } changedAfter)
         {
-            filters.Add($"updated_at_utc > {Bind(changedAfter.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
+            var boundTime = Bind(changedAfter.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            if (!string.IsNullOrWhiteSpace(query.ChangedAfterId))
+            {
+                var boundId = Bind(query.ChangedAfterId);
+                filters.Add($"(updated_at_utc > {boundTime} OR (updated_at_utc = {boundTime} AND case_id > {boundId}))");
+            }
+            else
+            {
+                filters.Add($"updated_at_utc > {boundTime}");
+            }
         }
 
         if (query.ChangedSince is { } changedSince)

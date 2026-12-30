@@ -42,11 +42,25 @@ def read_cef(line):
 def read(path):
     with open(path, encoding="utf-8", newline="\n") as file:
         text = file.read()
-    if text.lstrip("\ufeff").startswith("Entry,"):
+    stripped = text.lstrip("\ufeff")
+    if stripped.startswith("Entry,"):
         sys.exit("A table (CSV) is for reading and cannot be checked. Use audit.jsonl, 'Export CEF' or GET /api/v1/audit?afterSequenceId=0.")
-    if text.startswith("CEF:"):
-        return [read_cef(line.rstrip("\r")) for line in text.split("\n") if line.strip()]
-    lines = [line for line in text.split("\n") if line.strip()]
+    if stripped.startswith(("CEF:", "# INCOMPLETE:")):
+        entries = []
+        for idx, raw in enumerate(stripped.split("\n"), start=1):
+            line = raw.rstrip("\r")
+            if not line.strip():
+                continue
+            if line.startswith("# INCOMPLETE:"):
+                sys.exit(f"NOT VALID: Export is incomplete (line {idx}): {line}")
+            if not line.startswith("CEF:"):
+                sys.exit(f"NOT VALID: Unexpected non-CEF line at line {idx}: {line[:120]}")
+            try:
+                entries.append(read_cef(line))
+            except (IndexError, KeyError, ValueError) as exc:
+                sys.exit(f"NOT VALID: Malformed CEF entry at line {idx}: {exc}")
+        return entries
+    lines = [line for line in stripped.split("\n") if line.strip()]
     first = json.loads(lines[0]) if lines else {}
     return first["entries"] if "entries" in first else [json.loads(line) for line in lines]
 

@@ -595,6 +595,23 @@ public sealed record InvestigationCase(
     /// </summary>
     public CaseResolution? FirstResolution { get; init; }
 
+    /// <summary>
+    /// Every earlier closure recorded before the case was reopened or re-closed, oldest first, so multi-reopen
+    /// investigations never lose intermediate decisions.
+    /// </summary>
+    public IReadOnlyList<CaseResolution>? PriorResolutions { get; init; }
+
+    /// <summary>Returns all earlier closures in chronological order, falling back to <see cref="FirstResolution"/> for older cases.</summary>
+    public IReadOnlyList<CaseResolution> AllPriorResolutions()
+    {
+        if (PriorResolutions is { Count: > 0 } history)
+        {
+            return history;
+        }
+
+        return FirstResolution is { } first && first != Resolution ? [first] : [];
+    }
+
     public int? ReopenCount { get; init; }
 
     /// <summary>The source of a case that began with a file or an email.</summary>

@@ -292,7 +292,7 @@ public sealed class CoreAnalysisTests
                 Assert.True(guard.IsBlockedIpAddress(address), $"The guard allows {address}");
                 Assert.True(blocked.Any(network => network.Contains(address)), $"The proxy allows {address}");
             });
-        Assert.DoesNotContain(blocked, network => network.Contains(IPAddress.Parse("64:ff9b::8.8.8.8")) || network.Contains(IPAddress.Parse("2606:4700::1111")));
+        Assert.DoesNotContain(blocked, network => network.Contains(IPAddress.Parse("64:ff9b::8.8.8.8")) || network.Contains(IPAddress.Parse("2606:4700::1111")) || network.Contains(IPAddress.Parse("::ffff:1.1.1.1")));
 
         // Mistakes are at the edges: the last address of each network, and the ones before and after it
         var edges = blocked.SelectMany(network =>

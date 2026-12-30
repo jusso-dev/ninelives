@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using NineLives.Core.Models;
 
@@ -166,12 +167,176 @@ public static partial class CaseExplainer
     /// <summary>Nobody can click it, and no program makes a link of it.</summary>
     public static string Defang(string value) => (value.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? $"hxxp{value[4..]}" : value).Replace(".", "[.]", StringComparison.Ordinal);
 
-    /// <summary>The same for every address in a longer text, which is otherwise left as it is. Many programs also know links without "https://".</summary>
-    /// <summary>Without what turns the direction of a text around or cannot be seen. Lines stay.</summary>
-    public static string WithoutInvisible(string text) =>
-        string.Concat(text.Where(ch => ch == '\n' || !(char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B' or '\u200E' or '\u200F' or '\u061C')));
+    /// <summary>
+    /// Removes control characters, BOM, zero-width space, and bidirectional overrides/embeddings/isolates while preserving
+    /// harmless directional marks (<c>LRM</c>, <c>RLM</c>, <c>ALM</c>) when the text contains RTL script letters,
+    /// and preserving orthographic joiners (<c>ZWNJ</c>/<c>ZWJ</c>) between non-ASCII characters so Persian, Urdu, Arabic,
+    /// and Hebrew names and subjects stay readable without permitting leading-character obfuscation.
+    /// </summary>
+    public static string WithoutInvisible(string text)
+    {
+        var keepRtlMarks = ContainsRtlScript(text);
+        var sb = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch == '\n')
+            {
+                sb.Append(ch);
+                continue;
+            }
 
-    public static bool HasDirectionOverride(string? text)
+            if (ch is '\u200C' or '\u200D')
+            {
+                if (i > 0 && i + 1 < text.Length && !char.IsAscii(text[i - 1]) && !char.IsAscii(text[i + 1]))
+                {
+                    sb.Append(ch);
+                }
+
+                continue;
+            }
+
+            if (char.IsControl(ch) ||
+                ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B' or '\uFEFF' ||
+                (!keepRtlMarks && ch is '\u200E' or '\u200F' or '\u061C'))
+            {
+                continue;
+            }
+
+            sb.Append(ch);
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Strips all invisible control, zero-width, and bidirectional formatting characters from identifiers such as URLs and attachment names.</summary>
+    public static string WithoutInvisibleForIdentifier(string text) =>
+        string.Concat(text.Where(ch =>
+            !(char.IsControl(ch) ||
+              ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B' or '\u200C' or '\u200D' or '\u200E' or '\u200F' or '\u061C' or '\uFEFF')));
+
+    /// <summary>True when <paramref name="text"/> contains any bidirectional override, embedding, or isolate control character (strict mode for filenames and URLs).</summary>
+    public static bool HasDirectionOverride(string? text) =>
+        HasSuspiciousDirectionControl(text, allowBalancedRtlFormatting: false);
+
+    /// <summary>
+    /// Detects hostile Unicode bidirectional controls while permitting legitimate balanced isolates/embeddings in RTL
+    /// scripts (Arabic, Hebrew, Persian, Urdu, Syriac, Thaana, NKo) when <paramref name="allowBalancedRtlFormatting"/> is true.
+    /// Explicit overrides (<c>U+202D</c> LRO, <c>U+202E</c> RLO) are always flagged, and every <c>RLI</c>/<c>RLE</c>
+    /// span must contain at least one actual RTL letter so mixed-script attackers cannot hide Latin spoofing behind an RTL character elsewhere.
+    /// </summary>
+    public static bool HasSuspiciousDirectionControl(string? text, bool allowBalancedRtlFormatting)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        var hasEmbeddingOrIsolate = false;
+        var hasAnyRtlLetter = false;
+        var stack = allowBalancedRtlFormatting ? new List<(char Kind, bool IsRtlInitiator, bool SawRtlLetter)>(4) : null;
+
+        foreach (var ch in text)
+        {
+            // Explicit direction overrides (LRO / RLO) forcibly reverse character order and are always suspicious.
+            if (ch is '\u202D' or '\u202E')
+            {
+                return true;
+            }
+
+            if (IsRtlLetter(ch))
+            {
+                hasAnyRtlLetter = true;
+                if (stack is { Count: > 0 })
+                {
+                    var top = stack[^1];
+                    if (!top.SawRtlLetter)
+                    {
+                        stack[^1] = (top.Kind, top.IsRtlInitiator, true);
+                    }
+                }
+
+                continue;
+            }
+
+            if (ch is '\u202A' or '\u202B' or '\u202C' or (>= '\u2066' and <= '\u2069'))
+            {
+                if (!allowBalancedRtlFormatting)
+                {
+                    return true;
+                }
+
+                hasEmbeddingOrIsolate = true;
+                switch (ch)
+                {
+                    case '\u202A':
+                        stack!.Add(('E', false, false));
+                        break;
+                    case '\u202B':
+                        stack!.Add(('E', true, false));
+                        break;
+                    case '\u202C':
+                        if (stack!.Count == 0 || stack[^1].Kind != 'E')
+                        {
+                            return true;
+                        }
+
+                        var closedEmb = stack[^1];
+                        stack.RemoveAt(stack.Count - 1);
+                        if (closedEmb.IsRtlInitiator && !closedEmb.SawRtlLetter)
+                        {
+                            return true;
+                        }
+
+                        if (closedEmb.SawRtlLetter && stack.Count > 0)
+                        {
+                            var parent = stack[^1];
+                            stack[^1] = (parent.Kind, parent.IsRtlInitiator, true);
+                        }
+
+                        break;
+                    case '\u2066' or '\u2068':
+                        stack!.Add(('I', false, false));
+                        break;
+                    case '\u2067':
+                        stack!.Add(('I', true, false));
+                        break;
+                    case '\u2069':
+                        if (stack!.Count == 0 || stack[^1].Kind != 'I')
+                        {
+                            return true;
+                        }
+
+                        var closedIso = stack[^1];
+                        stack.RemoveAt(stack.Count - 1);
+                        if (closedIso.IsRtlInitiator && !closedIso.SawRtlLetter)
+                        {
+                            return true;
+                        }
+
+                        if (closedIso.SawRtlLetter && stack.Count > 0)
+                        {
+                            var parent = stack[^1];
+                            stack[^1] = (parent.Kind, parent.IsRtlInitiator, true);
+                        }
+
+                        break;
+                }
+            }
+        }
+
+        if (!hasEmbeddingOrIsolate)
+        {
+            return false;
+        }
+
+        // Unbalanced embeddings/isolates bleed direction across adjacent text; isolates/embeddings without any RTL letter
+        // have no legitimate reason to appear in purely LTR headers or bodies.
+        return stack!.Count > 0 || !hasAnyRtlLetter;
+    }
+
+    /// <summary>True when <paramref name="text"/> contains actual letters from a right-to-left script (Hebrew, Arabic, Persian, Urdu, Syriac, Thaana, NKo), excluding invisible format controls such as ALM (<c>U+061C</c>) or BOM (<c>U+FEFF</c>).</summary>
+    public static bool ContainsRtlScript(string? text)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -180,7 +345,7 @@ public static partial class CaseExplainer
 
         foreach (var ch in text)
         {
-            if (ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069'))
+            if (IsRtlLetter(ch))
             {
                 return true;
             }
@@ -188,6 +353,18 @@ public static partial class CaseExplainer
 
         return false;
     }
+
+    private static bool IsRtlLetter(char ch) =>
+        char.IsLetter(ch) &&
+        ch is (>= '\u0590' and <= '\u05FF') or
+            (>= '\u0600' and <= '\u06FF') or
+            (>= '\u0700' and <= '\u07BF') or
+            (>= '\u07C0' and <= '\u07FF') or
+            (>= '\u08A0' and <= '\u08FF') or
+            (>= '\uFB1D' and <= '\uFDFF') or
+            (>= '\uFE70' and <= '\uFEFC');
+
+    /// <summary>The same for every address in a longer text, which is otherwise left as it is. Many programs also know links without "https://".</summary>
 
     public static string DefangText(string text) => Address().Replace(text, match => Defang(match.Value));
 

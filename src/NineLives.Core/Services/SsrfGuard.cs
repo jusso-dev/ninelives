@@ -217,7 +217,7 @@ public sealed class SsrfGuard : ISsrfGuard
         return new SsrfValidationResult(true, null, resolvedStrings);
     }
 
-    private bool IsAllowedWebPort(int port) => _allowedPorts.Contains(port);
+    public bool IsAllowedWebPort(int port) => _allowedPorts.Contains(port);
 
     private static bool IsBlockedHostname(string normalizedHost)
     {

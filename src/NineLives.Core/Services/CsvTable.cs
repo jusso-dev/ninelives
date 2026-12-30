@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace NineLives.Core.Services;
@@ -25,8 +26,16 @@ public static class CsvTable
             return string.Empty;
         }
 
-        // A spreadsheet runs a formula, and the sender of an email chooses the title of its case
-        var text = value.TrimStart()[..Math.Min(1, value.TrimStart().Length)] is "=" or "+" or "-" or "@" || value[0] is '\t' or '\r' or '\n' ? $"'{value}" : value;
+        // A spreadsheet runs a formula, and the sender of an email chooses the title of its case.
+        // Skip leading whitespace AND Unicode Format characters (BOM, ZWNJ, BiDi marks) before checking formula triggers.
+        var firstVisible = 0;
+        while (firstVisible < value.Length && (char.IsWhiteSpace(value[firstVisible]) || char.GetUnicodeCategory(value[firstVisible]) == UnicodeCategory.Format))
+        {
+            firstVisible++;
+        }
+
+        var startsFormula = (firstVisible < value.Length && value[firstVisible] is '=' or '+' or '-' or '@') || value[0] is '\t' or '\r' or '\n';
+        var text = startsFormula ? $"'{value}" : value;
         return text.AsSpan().IndexOfAny(",;\"\r\n\t") < 0 && text == text.Trim() ? text : $"\"{text.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
     }
 }
