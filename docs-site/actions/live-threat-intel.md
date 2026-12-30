@@ -70,7 +70,7 @@ The result also names the services that gave **no answer**. One without an API k
 
 Cyberbro has no sign-in, and its pages show text that comes from elsewhere. So it has no port of its own, its only way out is the egress proxy, and NineLives stands in front of it:
 
-- Only a few of its pages can be reached, and only with `enrich:cyberbro`. Opening `/cyberbro` is recorded in the ledger as `cyberbro.live_ui.open`, submitting observables via `POST /analyze` as `cyberbro.live_ui.analyze` (with the first 50 defanged indicators), and exporting results via `GET /export/{analysisId}` as `cyberbro.live_ui.export`.
+- Only a few of its pages can be reached, and only with `enrich:cyberbro`. Opening `/cyberbro` is recorded in the ledger as `cyberbro.live_ui.open`, submitting observables via `POST /analyze` as `cyberbro.live_ui.analyze` (with the first 50 defanged indicators), and exporting or downloading results via `GET /export/{analysisId}` or `GET /api/results/{analysisId}` as `cyberbro.live_ui.export`.
 - Only the scripts of Cyberbro itself run on its pages. One that arrives through an indicator or the answer of a service is blocked.
 - Addresses that lead out of its folder are refused, and errors do not name internal hosts.
 

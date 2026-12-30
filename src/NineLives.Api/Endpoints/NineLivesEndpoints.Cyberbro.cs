@@ -25,7 +25,7 @@ public static partial class NineLivesEndpoints
         app.MapGet("/about", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
         app.MapGet("/static/{**assetPath}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
         app.MapGet("/api/is_analysis_complete/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
-        app.MapGet("/api/results/{analysisId}", HandleCyberbroPassThrough).RequirePermission(NineLivesPermissions.EnrichCyberbro);
+        app.MapGet("/api/results/{analysisId}", HandleCyberbroExportProxy).RequirePermission(NineLivesPermissions.EnrichCyberbro);
     }
 
     private static Task<IResult> HandleCyberbroRootProxy(
@@ -117,12 +117,8 @@ public static partial class NineLivesEndpoints
             {
                 details.Add("bodyBytes");
                 details.Add(postBody.Length.ToString(CultureInfo.InvariantCulture));
-                var text = Encoding.UTF8.GetString(postBody, 0, Math.Min(postBody.Length, 65536));
-                if (http.Request.ContentType?.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) == true)
-                {
-                    text = System.Net.WebUtility.UrlDecode(text);
-                }
-
+                // Scan the entire buffered payload (already capped by RequestBodyLimitMiddleware) so padding cannot hide observables.
+                var text = ExtractAnalyzedText(postBody, http.Request.ContentType);
                 var iocs = iocExtractor.Extract(text).Take(50).Select(i => i.DefangedValue).ToList();
                 if (iocs.Count > 0)
                 {
@@ -131,10 +127,15 @@ public static partial class NineLivesEndpoints
                 }
             }
 
-            if (http.Request.QueryString.HasValue && string.Equals(auditAction, "cyberbro.live_ui.export", StringComparison.Ordinal))
+            if (string.Equals(auditAction, "cyberbro.live_ui.export", StringComparison.Ordinal))
             {
-                details.Add("query");
-                details.Add(Redactor.Sanitize(http.Request.QueryString.Value));
+                details.Add("path");
+                details.Add(Redactor.Sanitize(upstreamPath));
+                if (http.Request.QueryString.HasValue)
+                {
+                    details.Add("query");
+                    details.Add(Redactor.Sanitize(http.Request.QueryString.Value));
+                }
             }
 
             await store.AppendAuditAsync(
@@ -231,5 +232,25 @@ public static partial class NineLivesEndpoints
         {
             return Refuse(StatusCodes.Status502BadGateway, new ErrorResponse("ThreatIntelUnavailable", $"Unable to reach internal threat intel service: {Redactor.Sanitize(ex.Message)}"));
         }
+    }
+
+    private static string ExtractAnalyzedText(byte[] body, string? contentType)
+    {
+        var raw = Encoding.UTF8.GetString(body);
+        if (contentType?.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase) != true)
+        {
+            return raw;
+        }
+
+        // Split form fields BEFORE decoding each value so adjacent keys (e.g. &engines=virustotal) never merge into URLs.
+        var values = new StringBuilder(raw.Length);
+        foreach (var pair in raw.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = pair.IndexOf('=');
+            var encodedValue = eq >= 0 ? pair[(eq + 1)..] : pair;
+            values.Append(System.Net.WebUtility.UrlDecode(encodedValue)).Append('\n');
+        }
+
+        return values.ToString();
     }
 }

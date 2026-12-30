@@ -29,24 +29,20 @@ public sealed class PhishingInspector : IPhishingInspector
         "login", "signin", "verify", "oauth", "mfa", "token", "password", "sso"
     ];
 
-    private static readonly FrozenSet<string> RegionalBaseTlds = FrozenSet.ToFrozenSet(
-    [
-        "com", "net", "org", "io", "co", "gov", "edu"
-    ], StringComparer.OrdinalIgnoreCase);
-
-    private static readonly string[] TrustedSignInHosts =
+    // Fixed single-host SSO identity providers only (never multi-tenant wildcards such as *.okta.com or *.auth0.com,
+    // where an attacker can register their own tenant subdomain).
+    private static readonly FrozenSet<string> TrustedSignInHosts = FrozenSet.ToFrozenSet(
     [
         "login.microsoftonline.com", "login.live.com", "login.microsoft.com",
         "accounts.google.com", "appleid.apple.com", "idmsa.apple.com",
-        "okta.com", "okta-emea.com", "okta-gov.com", "auth0.com",
-        "duosecurity.com", "pingidentity.com", "onelogin.com", "login.salesforce.com"
-    ];
+        "login.salesforce.com"
+    ], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// True when two different final hosts on repeat checks of the same link are expected for an honest site rather than
-    /// cloaking: same registrable domain, same known brand, same organisation's protected domains, same vendor name across
-    /// standard/national TLDs (excluding multi-tenant hosters and cheap TLDs), or a benign redirect from the original site to
-    /// a trusted SSO identity provider.
+    /// cloaking: same owner, same known brand, same organisation's protected domains, same non-brand vendor name across
+    /// .com and national ccTLDs (excluding multi-tenant hosters and suspicious TLDs), or a benign redirect from a
+    /// non-hoster, non-suspicious original site to a fixed trusted SSO identity provider.
     /// </summary>
     public static bool AreExpectedRepeatDestinations(
         PhishingInspectionResult kept,
@@ -65,11 +61,13 @@ public sealed class PhishingInspector : IPhishingInspector
             return true;
         }
 
-        // Honest SSO sign-in redirect: both checks are benign, one landed on the original link's own site, and the other
-        // redirected to a trusted identity provider (e.g. login.microsoftonline.com when a session expired).
+        // Honest SSO sign-in redirect: both checks are benign, the original URL is on an ordinary site (never a
+        // hoster/shortener/suspicious TLD), one check landed on that original site, and the other redirected to a
+        // fixed single-host identity provider (e.g. login.microsoftonline.com when a session expired).
         if (kept.Verdict == ThreatVerdict.Benign &&
             other.Verdict == ThreatVerdict.Benign &&
-            HostOf(kept.OriginalUrl) is { } originalHost)
+            HostOf(kept.OriginalUrl) is { } originalHost &&
+            IsEligibleSsoOrigin(originalHost))
         {
             if (IsTrustedSignInHost(keptHost) && AreSameSiteOrOwner(otherHost, originalHost, ownDomains))
             {
@@ -94,7 +92,9 @@ public sealed class PhishingInspector : IPhishingInspector
         var otherRoot = GetRegistrableDomain(other);
         if (string.Equals(root, otherRoot, StringComparison.OrdinalIgnoreCase))
         {
-            return true;
+            // Two hosts on the same registrable domain belong to the same owner unless they are different
+            // customer tenants on a shared platform (e.g. contoso.sharepoint.com vs attacker.sharepoint.com).
+            return WellKnownDomains.HaveSameOwner(host, other);
         }
 
         if (BrandImpersonation.HaveSameBrand(root, otherRoot))
@@ -102,24 +102,33 @@ public sealed class PhishingInspector : IPhishingInspector
             return true;
         }
 
-        if (ownDomains is { Count: > 0 } &&
-            WellKnownDomains.IsOfOrganisation(host, ownDomains) &&
-            WellKnownDomains.IsOfOrganisation(other, ownDomains))
+        var hostIsOwn = ownDomains is { Count: > 0 } && WellKnownDomains.IsOfOrganisation(host, ownDomains);
+        var otherIsOwn = ownDomains is { Count: > 0 } && WellKnownDomains.IsOfOrganisation(other, ownDomains);
+        if (hostIsOwn && otherIsOwn)
         {
             return true;
         }
 
-        // Same company across country/regional TLDs (e.g. vendor.com <-> vendor.co.uk or vendor.de), excluding hosters,
-        // shorteners, carriers, suspicious TLDs, and short generic labels.
+        // Never fall through to the regional-TLD heuristic for known brands (whose unowned ccTLDs are explicitly excluded
+        // in BrandImpersonation) or for the organisation's own domains (which would accept an attacker-registered ccTLD).
+        if (hostIsOwn || otherIsOwn || BrandImpersonation.IsOfKnownBrand(root) || BrandImpersonation.IsOfKnownBrand(otherRoot))
+        {
+            return false;
+        }
+
+        // Same non-brand vendor across .com and national ccTLDs (e.g. vendor.com <-> vendor.co.uk or vendor.de),
+        // excluding hosters, shorteners, carriers, suspicious TLDs, and short generic labels.
         if (!WellKnownDomains.SendsOn(host) &&
             !WellKnownDomains.SendsOn(other) &&
             !WellKnownDomains.HoldsWorkOfOthers(host) &&
             !WellKnownDomains.HoldsWorkOfOthers(other) &&
+            !WellKnownDomains.IsSiteOfCustomer(host) &&
+            !WellKnownDomains.IsSiteOfCustomer(other) &&
             SplitRegistrableDomain(root) is { Label.Length: >= 4 } first &&
             SplitRegistrableDomain(otherRoot) is { Label.Length: >= 4 } second &&
             string.Equals(first.Label, second.Label, StringComparison.OrdinalIgnoreCase) &&
-            IsRegionalOrStandardTld(first.Tld) &&
-            IsRegionalOrStandardTld(second.Tld))
+            IsRegionalOrComTld(first.Tld) &&
+            IsRegionalOrComTld(second.Tld))
         {
             return true;
         }
@@ -127,8 +136,26 @@ public sealed class PhishingInspector : IPhishingInspector
         return false;
     }
 
+    private static bool IsEligibleSsoOrigin(string host)
+    {
+        if (WellKnownDomains.SendsOn(host) ||
+            WellKnownDomains.HoldsWorkOfOthers(host) ||
+            WellKnownDomains.IsSiteOfCustomer(host))
+        {
+            return false;
+        }
+
+        var root = GetRegistrableDomain(host);
+        if (PublicSuffixes.IsOfHoster(root))
+        {
+            return false;
+        }
+
+        return SplitRegistrableDomain(root) is { } parts && !IsSuspiciousTld(parts.Tld);
+    }
+
     private static bool IsTrustedSignInHost(string host) =>
-        WellKnownDomains.IsWithin(host, TrustedSignInHosts);
+        TrustedSignInHosts.Contains(host.Trim().TrimEnd('.'));
 
     private static (string Label, string Tld)? SplitRegistrableDomain(string registrableDomain)
     {
@@ -138,21 +165,19 @@ public sealed class PhishingInspector : IPhishingInspector
             : null;
     }
 
-    private static bool IsRegionalOrStandardTld(string tld)
+    private static bool IsSuspiciousTld(string tld)
     {
         if (SuspiciousTlds.Contains(tld))
         {
-            return false;
+            return true;
         }
 
         var lastDot = tld.LastIndexOf('.');
-        if (lastDot >= 0 && SuspiciousTlds.Contains(tld[(lastDot + 1)..]))
-        {
-            return false;
-        }
-
-        return RegionalBaseTlds.Contains(tld) || BrandImpersonation.IsNationalEnding(tld);
+        return lastDot >= 0 && SuspiciousTlds.Contains(tld[(lastDot + 1)..]);
     }
+
+    private static bool IsRegionalOrComTld(string tld) =>
+        !IsSuspiciousTld(tld) && (string.Equals(tld, "com", StringComparison.OrdinalIgnoreCase) || BrandImpersonation.IsNationalEnding(tld));
 
     private readonly ISsrfGuard _ssrfGuard;
     private readonly AnswerReader _answers;

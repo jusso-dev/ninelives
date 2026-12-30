@@ -60,6 +60,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private readonly ConcurrentDictionary<string, DateTimeOffset> _endedPeople = new(StringComparer.OrdinalIgnoreCase);
     private volatile AuditVerificationResult? _lastVerification;
     private volatile StorageHealth? _lastStorageHealth;
+    private long _storageHealthVersion;
     private volatile VerifiedChain? _verifiedChain;
 
     // The newest entry that this process has written or checked. A ledger that was replaced as a whole can have a valid
@@ -791,14 +792,17 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         var (free, size) = MeasureStorage();
+        Interlocked.Increment(ref _storageHealthVersion);
         _lastStorageHealth = new StorageHealth(problem, free, size, DateTimeOffset.UtcNow);
     }
 
     private void ClearCachedStorageProblem()
     {
-        if (_lastStorageHealth?.Problem is not null)
+        var current = _lastStorageHealth;
+        if (current?.Problem is not null)
         {
-            _lastStorageHealth = null;
+            Interlocked.Increment(ref _storageHealthVersion);
+            Interlocked.CompareExchange(ref _lastStorageHealth, null, current);
         }
     }
 
@@ -814,7 +818,20 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await _probeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return Known() ?? (_lastStorageHealth = await ProbeStorageAsync(ct).ConfigureAwait(false));
+            if (Known() is { } cached)
+            {
+                return cached;
+            }
+
+            var versionBefore = Volatile.Read(ref _storageHealthVersion);
+            var probed = await ProbeStorageAsync(ct).ConfigureAwait(false);
+            if (Volatile.Read(ref _storageHealthVersion) == versionBefore)
+            {
+                _lastStorageHealth = probed;
+                return probed;
+            }
+
+            return _lastStorageHealth ?? probed;
         }
         finally
         {

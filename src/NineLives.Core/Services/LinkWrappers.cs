@@ -16,7 +16,7 @@ internal static partial class LinkWrappers
     {
         for (var layer = 0; layer < MaxLayers; layer++)
         {
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || Original(uri, url) is not { } original ||
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || Original(uri, url)?.Trim() is not { Length: > 0 } original ||
                 !Uri.TryCreate(original, UriKind.Absolute, out var target) || target.Scheme is not ("http" or "https"))
             {
                 break;

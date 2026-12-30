@@ -199,7 +199,13 @@ public sealed class Round6HardeningTests
             using var client = factory.CreateClient();
             using var analyzeReq = new HttpRequestMessage(HttpMethod.Post, "/analyze")
             {
-                Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("observables", "https://secret-internal.example/doc\n198.51.100.77")])
+                // Include >64 KiB padding BEFORE observables and an adjacent form key (&engines=virustotal) to verify
+                // full-body scanning and per-field form decoding without merging adjacent parameters into URLs.
+                Content = new FormUrlEncodedContent([
+                    new KeyValuePair<string, string>("padding", new string('A', 70_000)),
+                    new KeyValuePair<string, string>("observables", "https://secret-internal.example/doc\n198.51.100.77"),
+                    new KeyValuePair<string, string>("engines", "virustotal")
+                ])
             };
             analyzeReq.Headers.Add("X-Api-Key", "r6-insider-secret-0123456789abcdef012345");
             using var analyzeResp = await client.SendAsync(analyzeReq);
@@ -210,17 +216,25 @@ public sealed class Round6HardeningTests
             using var exportResp = await client.SendAsync(exportReq);
             Assert.Equal(HttpStatusCode.OK, exportResp.StatusCode);
 
+            using var apiResultsReq = new HttpRequestMessage(HttpMethod.Get, "/api/results/analysis-999");
+            apiResultsReq.Headers.Add("X-Api-Key", "r6-insider-secret-0123456789abcdef012345");
+            using var apiResultsResp = await client.SendAsync(apiResultsReq);
+            Assert.Equal(HttpStatusCode.OK, apiResultsResp.StatusCode);
+
             var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
             var entries = await store.GetAuditEntriesAsync(50);
 
             var analyzeAudit = Assert.Single(entries, e => e.Action == "cyberbro.live_ui.analyze");
             Assert.Equal("insider-key@automation.ninelives.local", analyzeAudit.Actor);
-            Assert.Contains("secret-internal[.]example", analyzeAudit.DetailsJson);
+            Assert.Contains("hxxps://secret-internal[.]example/doc", analyzeAudit.DetailsJson);
+            Assert.DoesNotContain("engines=virustotal", analyzeAudit.DetailsJson);
             Assert.Contains("198[.]51[.]100[.]77", analyzeAudit.DetailsJson);
 
-            var exportAudit = Assert.Single(entries, e => e.Action == "cyberbro.live_ui.export");
-            Assert.Equal("analysis-999", exportAudit.ResourceId);
-            Assert.Contains("format=csv", exportAudit.DetailsJson);
+            var exports = entries.Where(e => e.Action == "cyberbro.live_ui.export").ToList();
+            Assert.Equal(2, exports.Count);
+            Assert.All(exports, e => Assert.Equal("analysis-999", e.ResourceId));
+            Assert.Contains(exports, e => e.DetailsJson.Contains("/export/analysis-999", StringComparison.Ordinal) && e.DetailsJson.Contains("format=csv", StringComparison.Ordinal));
+            Assert.Contains(exports, e => e.DetailsJson.Contains("/api/results/analysis-999", StringComparison.Ordinal));
         }
         finally
         {
@@ -245,6 +259,13 @@ public sealed class Round6HardeningTests
     // Genuine cloaking MUST still be flagged (false => NOT expected)
     [InlineData("https://tracker.example/go", "https://landing-a.example/page", "https://landing-b.org/page", false)]
     [InlineData("https://shop.northwind-widgets.com/go", "https://shop.northwind-widgets.com/us", "https://shop.northwind-widgets.xyz/steal", false)]
+    [InlineData("https://shop.northwind-widgets.com/go", "https://shop.northwind-widgets.com/us", "https://shop.northwind-widgets.co/steal", false)]
+    [InlineData("https://portal.medicare.gov/go", "https://portal.medicare.gov/home", "https://portal.medicare.com/home", false)]
+    [InlineData("https://portal.contoso.com/go", "https://portal.contoso.com/home", "https://portal.contoso.de/steal", false)]
+    [InlineData("https://www.office365.com/go", "https://www.office365.com/home", "https://www.office365.co.uk/steal", false)]
+    [InlineData("https://contoso.sharepoint.com/doc", "https://contoso.sharepoint.com/doc", "https://attacker.sharepoint.com/doc", false)]
+    [InlineData("https://phish.example/go", "https://phish.example/decoy", "https://dev-12345.okta.com/login", false)]
+    [InlineData("https://evil.pages.dev/go", "https://evil.pages.dev/decoy", "https://login.microsoftonline.com/common/oauth2", false)]
     [InlineData("https://evil-redirector.example/go", "https://evil-landing.org/decoy", "https://login.microsoftonline.com/common/oauth2", false)]
     [InlineData("https://bit.ly/abc", "https://evil-landing.org/decoy", "https://login.microsoftonline.com/common/oauth2", false)]
     public void RepeatCheck_ExpectedDestinations_DistinguishesHonestRedirectsFromCloaking(
@@ -269,6 +290,7 @@ public sealed class Round6HardeningTests
 
     [Theory]
     [InlineData("https://nam01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fnews.northwind-widgets.com%2Fgo&data=05", "https://news.northwind-widgets.com/go")]
+    [InlineData("https://nam01.safelinks.protection.outlook.com/?url=%20https%3A%2F%2Fnews.northwind-widgets.com%2Fgo%0A", "https://news.northwind-widgets.com/go")]
     [InlineData("hxxps://nam01[.]safelinks[.]protection[.]outlook[.]com/?url=https%3A%2F%2Fnews.northwind-widgets.com%2Fgo", "https://news.northwind-widgets.com/go")]
     [InlineData("https://urldefense.com/v3/__https://news.northwind-widgets.com/go__;!!abc$ ", "https://news.northwind-widgets.com/go")]
     [InlineData("https://protect.mimecast.com/s/abc?domain=example.com", "https://protect.mimecast.com/s/abc?domain=example.com")]
