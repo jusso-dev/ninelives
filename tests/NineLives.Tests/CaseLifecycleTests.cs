@@ -1202,8 +1202,11 @@ public sealed class CaseLifecycleTests : IDisposable
                 await store.SaveCaseAsync(NewCase(huntedId, "All-staff phishing campaign", ThreatVerdict.Malicious, "evil.example", null));
                 await store.UpdateCaseAsync(huntedId, c => c with
                 {
-                    Exposure = new DefenderExposure(now, "ana@contoso.example", 30, 1, 1, false,
-                        [new DefenderSighting("Email", "LAPTOP-JANE-01", "jane.doe@contoso.example", "evil.example", 2, now, now)]),
+                    Exposure = new DefenderExposure(now, "ana@contoso.example", 30, 2, 1, false,
+                        [
+                            new DefenderSighting("Email", "LAPTOP-JANE-01", "jane.doe@contoso.example", "evil.example", 2, now, now),
+                            new DefenderSighting("Web", "LAPTOP-SIGHT-02", "sighting.only@contoso.example", "evil.example", 1, now, now)
+                        ]),
                     EmailCopies = new EmailCopies(now, "ana@contoso.example", 30, false,
                         [
                             new EmailCopy("netmsg-1", "jane.doe@contoso.example", "phish@evil.example", "All-staff notice", now, "Inbox", ["subject"], true, true),
@@ -1216,8 +1219,11 @@ public sealed class CaseLifecycleTests : IDisposable
                     Reporter = new CaseReporter("Priya Patel", true, null)
                 });
 
-                var bySightingUser = await store.QueryCasesAsync(new CaseQuery { Search = "jane.doe@contoso.example" });
-                Assert.Contains(bySightingUser.Cases, c => c.CaseId == huntedId);
+                var byUniqueSightingUser = await store.QueryCasesAsync(new CaseQuery { Search = "sighting.only@contoso.example" });
+                Assert.Contains(byUniqueSightingUser.Cases, c => c.CaseId == huntedId);
+
+                var byOverlappingUser = await store.QueryCasesAsync(new CaseQuery { Search = "jane.doe@contoso.example" });
+                Assert.Contains(byOverlappingUser.Cases, c => c.CaseId == huntedId);
 
                 var byDevice = await store.QueryCasesAsync(new CaseQuery { Search = "LAPTOP-JANE-01" });
                 Assert.Contains(byDevice.Cases, c => c.CaseId == huntedId);
@@ -1302,6 +1308,21 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(ThreatVerdict.Benign, afterIdn!.Verdict);
         Assert.DoesNotContain(afterIdn.PhishingInspections.Single().Findings, f => f.Contains("cloaking", StringComparison.OrdinalIgnoreCase));
 
+        // Unfinished redirect chain (hop 0 returned 302, hop 1 timed out leaving HttpStatusCode=302 and Unknown) must NOT falsely flag cloaking
+        var unfinishedRedirectCheck = firstCheck with
+        {
+            FinalUrl = "https://intermediate-hop.net/step",
+            RedirectChain = ["https://tracker.example/go", "https://intermediate-hop.net/step"],
+            HttpStatusCode = 302,
+            Verdict = ThreatVerdict.Unknown,
+            Findings = ["Request timed out after 10s at hop 1."],
+            InspectedAtUtc = DateTimeOffset.UtcNow.AddSeconds(8)
+        };
+        var afterUnfinished = await workflow.AddCheckToCaseAsync(caseId, principal, inspection: unfinishedRedirectCheck);
+        Assert.NotNull(afterUnfinished);
+        Assert.Equal(ThreatVerdict.Benign, afterUnfinished!.Verdict);
+        Assert.DoesNotContain(afterUnfinished.PhishingInspections.Single().Findings, f => f.Contains("cloaking", StringComparison.OrdinalIgnoreCase));
+
         // Different registrable domain on repeat check must raise Benign -> Suspicious and note cloaking
         var switchedDomainCheck = firstCheck with
         {
@@ -1314,6 +1335,19 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(ThreatVerdict.Suspicious, afterSwitch!.Verdict);
         Assert.True(afterSwitch.RiskScore >= 25);
         Assert.Contains(afterSwitch.PhishingInspections.Single().Findings, f => f.Contains("cloaking", StringComparison.OrdinalIgnoreCase));
+
+        // A third higher-risk check on the same second domain must preserve the historical cloaking finding
+        var thirdHigherRiskCheck = switchedDomainCheck with
+        {
+            RiskScore = 40,
+            Verdict = ThreatVerdict.Suspicious,
+            Findings = ["Credential harvesting hint"],
+            InspectedAtUtc = DateTimeOffset.UtcNow.AddSeconds(15)
+        };
+        var afterThird = await workflow.AddCheckToCaseAsync(caseId, principal, inspection: thirdHigherRiskCheck);
+        Assert.NotNull(afterThird);
+        Assert.Equal(40, afterThird!.RiskScore);
+        Assert.Contains(afterThird.PhishingInspections.Single().Findings, f => f.Contains("cloaking", StringComparison.OrdinalIgnoreCase));
     }
 
     public void Dispose() => _factory.Dispose();

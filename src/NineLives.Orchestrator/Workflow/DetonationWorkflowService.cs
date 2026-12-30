@@ -1290,26 +1290,55 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
     private static string PlaceOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? WellKnownDomains.PlaceOf(uri) : string.Empty;
 
+    private const string RepeatCheckHostSwitchPrefix = "A repeat check led to a different host (";
+
     private static PhishingInspectionResult KeepStronger(PhishingInspectionResult earlier, PhishingInspectionResult later)
     {
         var kept = later.RiskScore < earlier.RiskScore || (later.Verdict == ThreatVerdict.Unknown && earlier.Verdict != ThreatVerdict.Unknown)
             ? earlier
             : later;
         var other = ReferenceEquals(kept, earlier) ? later : earlier;
-        if (kept.HttpStatusCode is >= 200 and < 400 &&
-            other.HttpStatusCode is >= 200 and < 400 &&
+
+        var findings = kept.Findings.ToList();
+        foreach (var existingNote in other.Findings.Where(f => f.StartsWith(RepeatCheckHostSwitchPrefix, StringComparison.Ordinal)))
+        {
+            if (!findings.Contains(existingNote, StringComparer.Ordinal))
+            {
+                findings.Add(existingNote);
+            }
+        }
+
+        var verdict = kept.Verdict;
+        var riskScore = kept.RiskScore;
+
+        if (IsCompleteDestination(kept) &&
+            IsCompleteDestination(other) &&
             HostOf(kept.FinalUrl) is { } keptHost &&
             HostOf(other.FinalUrl) is { } otherHost &&
             !string.Equals(PhishingInspector.GetRegistrableDomain(keptHost), PhishingInspector.GetRegistrableDomain(otherHost), StringComparison.OrdinalIgnoreCase))
         {
-            var note = $"A repeat check led to a different host ('{otherHost}'), which can indicate cloaking or a changing redirect.";
-            var findings = kept.Findings.Contains(note, StringComparer.Ordinal) ? kept.Findings : [.. kept.Findings, note];
-            var riskScore = Math.Max(kept.RiskScore, kept.Verdict == ThreatVerdict.Benign ? 25 : kept.RiskScore);
-            var verdict = kept.Verdict == ThreatVerdict.Benign ? ThreatVerdict.Suspicious : kept.Verdict;
-            return kept with { Findings = findings, RiskScore = riskScore, Verdict = verdict };
+            var note = $"{RepeatCheckHostSwitchPrefix}'{otherHost}'), which can indicate cloaking or a changing redirect.";
+            if (!findings.Contains(note, StringComparer.Ordinal))
+            {
+                findings.Add(note);
+            }
+
+            if (verdict == ThreatVerdict.Benign)
+            {
+                verdict = ThreatVerdict.Suspicious;
+                riskScore = Math.Max(riskScore, 25);
+            }
         }
 
-        return kept;
+        return findings.Count == kept.Findings.Count && verdict == kept.Verdict && riskScore == kept.RiskScore
+            ? kept
+            : kept with { Findings = findings, RiskScore = riskScore, Verdict = verdict };
+
+        static bool IsCompleteDestination(PhishingInspectionResult result) =>
+            result.HttpStatusCode is >= 200 and < 300 &&
+            result.Verdict != ThreatVerdict.Unknown &&
+            result.BlockedReason is null &&
+            !result.Findings.Any(AnalysisGap.IsIn);
 
         static string? HostOf(string? url) =>
             Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IdnHost.TrimEnd('.') is { Length: > 0 } host ? host : null;

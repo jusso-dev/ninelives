@@ -38,7 +38,11 @@ public sealed class NekoChamberOrchestrator : ChamberOrchestrator
                     if link and program.startswith('[program:') and not program.startswith('[program:openbox]'):
                         programs[i] = re.sub(r'(?m)^command=.*$', lambda m: m[0] + ' ' + shlex.quote(link).replace('%', '%%'), program, count=1)
                 open(path, 'w').write(''.join(programs))
-            for path in glob.glob('/usr/lib/firefox*/distribution/policies.json') + glob.glob('/etc/chromium/policies/managed/*.json'):
+            for path in (glob.glob('/usr/lib/firefox*/distribution/policies.json')
+                         + glob.glob('/usr/lib/tor-browser*/distribution/policies.json')
+                         + glob.glob('/opt/tor-browser*/Browser/distribution/policies.json')
+                         + glob.glob('/home/neko/tor-browser*/Browser/distribution/policies.json')
+                         + glob.glob('/etc/chromium/policies/managed/*.json')):
                 content = json.load(open(path))
                 is_firefox = 'policies' in content
                 policies = content.get('policies', content)

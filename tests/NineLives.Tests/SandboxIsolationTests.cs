@@ -706,15 +706,18 @@ public sealed class SandboxIsolationTests
         }
 
         Assert.NotNull(dir);
-        var caddyfile = File.ReadAllText(Path.Combine(dir!.FullName, "deploy", "caddy", "Caddyfile"));
-        var chamberIdx = caddyfile.IndexOf("handle @chamber", StringComparison.Ordinal);
-        Assert.True(chamberIdx > 0, "Caddyfile must define handle @chamber");
-        var chamberBlock = caddyfile[chamberIdx..];
+        foreach (var fileName in new[] { "Caddyfile", "Caddyfile.homelab" })
+        {
+            var caddyfile = File.ReadAllText(Path.Combine(dir!.FullName, "deploy", "caddy", fileName));
+            var chamberIdx = caddyfile.IndexOf("handle @chamber", StringComparison.Ordinal);
+            Assert.True(chamberIdx > 0, $"{fileName} must define handle @chamber");
+            var chamberBlock = caddyfile[chamberIdx..];
 
-        Assert.DoesNotContain("allow-downloads", chamberBlock, StringComparison.Ordinal);
-        Assert.Contains("clipboard-read=()", chamberBlock, StringComparison.Ordinal);
-        Assert.Contains("clipboard-write=()", chamberBlock, StringComparison.Ordinal);
-        Assert.Contains("display-capture=()", chamberBlock, StringComparison.Ordinal);
+            Assert.DoesNotContain("allow-downloads", chamberBlock, StringComparison.Ordinal);
+            Assert.Contains("clipboard-read=()", chamberBlock, StringComparison.Ordinal);
+            Assert.Contains("clipboard-write=()", chamberBlock, StringComparison.Ordinal);
+            Assert.Contains("display-capture=()", chamberBlock, StringComparison.Ordinal);
+        }
 
         using var store = CreateFileStore("Data Source=:memory:");
         var orchestrator = new NekoChamberOrchestrator(
@@ -723,25 +726,29 @@ public sealed class SandboxIsolationTests
             store,
             new SsrfGuard(),
             NullLogger<NekoChamberOrchestrator>.Instance);
-        var spec = orchestrator.BuildHardenedContainerSpec(
-            "chm-test01",
-            "CASE-TEST",
-            NekoBrowserProfile.Firefox,
-            "https://example.com/",
-            52000,
-            52009,
-            "admin-pass",
-            "user-pass",
-            "ana@contoso.example",
-            DateTimeOffset.UtcNow.AddMinutes(30));
+        foreach (var profile in new[] { NekoBrowserProfile.Firefox, NekoBrowserProfile.Chromium, NekoBrowserProfile.TorBrowser })
+        {
+            var spec = orchestrator.BuildHardenedContainerSpec(
+                "chm-test01",
+                "CASE-TEST",
+                profile,
+                "https://example.com/",
+                52000,
+                52009,
+                "admin-pass",
+                "user-pass",
+                "ana@contoso.example",
+                DateTimeOffset.UtcNow.AddMinutes(30));
 
-        var startScript = Assert.Single(spec.Cmd!, arg => arg.Contains("policies.json", StringComparison.Ordinal));
-        Assert.Contains("PopupBlocking", startScript, StringComparison.Ordinal);
-        Assert.Contains("BlockNewRequests", startScript, StringComparison.Ordinal);
-        Assert.Contains("DownloadRestrictions", startScript, StringComparison.Ordinal);
-        Assert.Contains("DefaultPopupsSetting", startScript, StringComparison.Ordinal);
-        Assert.Contains("DefaultNotificationsSetting", startScript, StringComparison.Ordinal);
-        Assert.Contains("PasswordManagerEnabled", startScript, StringComparison.Ordinal);
+            var startScript = Assert.Single(spec.Cmd!, arg => arg.Contains("policies.json", StringComparison.Ordinal));
+            Assert.Contains("tor-browser", startScript, StringComparison.Ordinal);
+            Assert.Contains("PopupBlocking", startScript, StringComparison.Ordinal);
+            Assert.Contains("BlockNewRequests", startScript, StringComparison.Ordinal);
+            Assert.Contains("DownloadRestrictions", startScript, StringComparison.Ordinal);
+            Assert.Contains("DefaultPopupsSetting", startScript, StringComparison.Ordinal);
+            Assert.Contains("DefaultNotificationsSetting", startScript, StringComparison.Ordinal);
+            Assert.Contains("PasswordManagerEnabled", startScript, StringComparison.Ordinal);
+        }
     }
 
     private static SqliteAuditAndCaseStore CreateFileStore(string connectionString) =>

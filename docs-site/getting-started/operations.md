@@ -268,6 +268,7 @@ These steps upgrade from one published release to another, for example to `1.2.3
 gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.3 --repo jusso-dev/ninelives
 docker compose pull ninelives-api
 docker compose up -d --no-build
+docker compose up -d --no-build --no-deps --force-recreate caddy
 curl -fsS https://soar.example.com/healthz
 curl -fsS https://soar.example.com/readyz
 ```

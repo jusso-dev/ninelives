@@ -9,7 +9,7 @@ Patch release from Test Round 5 (upgrading `v1.2.1 -> v1.2.2` on air-gapped netw
 ### Before you upgrade
 
 - **Automatic start-up search-index rebuild:** On first start after upgrading to `v1.2.3`, NineLives automatically rebuilds the `case_values` search index to add Microsoft Defender sighting users/devices, Defender email-copy recipients, and reporter names so privacy / Subject Access Request searches find every case holding data about an employee. No manual migration is needed; [take a backup first](docs-site/getting-started/operations.md#backup).
-- **Updated `deploy/caddy/Caddyfile`:** Check out the `v1.2.3` tag (`git fetch --tags && git checkout v1.2.3`) before restarting Docker Compose so the stricter chamber `Content-Security-Policy` (removing `allow-downloads`) and `Permissions-Policy` (blocking host clipboard sync and screen capture) take effect.
+- **Updated `deploy/caddy/Caddyfile` (and `Caddyfile.homelab`):** Check out the `v1.2.3` tag (`git fetch --tags && git checkout v1.2.3`) and recreate Caddy (`docker compose up -d --no-build --no-deps --force-recreate caddy`) so the stricter chamber `Content-Security-Policy` (removing `allow-downloads`) and `Permissions-Policy` (blocking host clipboard sync and screen capture) take effect.
 - **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
 
 ### Security & Sandbox Hardening

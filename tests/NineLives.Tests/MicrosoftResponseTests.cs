@@ -774,7 +774,11 @@ public sealed partial class MicrosoftResponseTests
             RiskScore: 80,
             Verdict: ThreatVerdict.Malicious,
             RawInput: confidentialRaw,
-            ExtractedIocs: [new ExtractedIoc(IocType.Domain, "phish-r5-test.net", "phish-r5-test[.]net")],
+            ExtractedIocs:
+            [
+                new ExtractedIoc(IocType.Domain, "phish-r5-test.net", "phish-r5-test[.]net"),
+                new ExtractedIoc(IocType.Url, "https://phish-r5-test.net/login", "hxxps://phish-r5-test[.]net/login")
+            ],
             PhishingInspections: [],
             ArtifactAnalyses: [],
             CyberbroReport: null,
@@ -830,7 +834,11 @@ public sealed partial class MicrosoftResponseTests
                 WriteBackToSentinel: false),
             NineLivesJsonContext.Default.SentinelIncidentWebhookPayload);
         Assert.Equal(HttpStatusCode.OK, ingestResp.StatusCode);
-        AssertNoCaseLeak(await ingestResp.Content.ReadAsStringAsync());
+        var ingestJson = await ingestResp.Content.ReadAsStringAsync();
+        using var ingestDoc = JsonDocument.Parse(ingestJson);
+        Assert.True(ingestDoc.RootElement.GetProperty("existing").GetBoolean());
+        Assert.Equal(victim.CaseId, ingestDoc.RootElement.GetProperty("case").GetProperty("caseId").GetString());
+        AssertNoCaseLeak(ingestJson);
     }
 
     /// <summary>Entra ID, Microsoft Graph and the Defender for Endpoint API, as documented.</summary>
