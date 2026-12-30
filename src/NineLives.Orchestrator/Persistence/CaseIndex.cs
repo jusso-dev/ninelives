@@ -49,6 +49,11 @@ internal static class CaseIndex
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'), json_extract(a.value, '$.email.recipients'))) e WHERE e.value <> '';
 
         INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT DISTINCT new.case_id, 4, lower(iif(length(rt.value) > 700, substr(rt.value, 1, 350) || ' … ' || substr(rt.value, -350), rt.value)),
+            iif(lower(rt.value) = rt.value AND length(rt.value) <= 700, '', iif(length(rt.value) > 700, substr(rt.value, 1, 350) || ' … ' || substr(rt.value, -350), rt.value))
+        FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.replyTo'))) rt WHERE rt.value <> '';
+
+        INSERT INTO case_values (case_id, kind, value, shown)
         SELECT new.case_id, 8, lower(p.value), iif(lower(p.value) = p.value, '', p.value)
         FROM {source}json_each(new.payload_json, '$.exposure.sightings') s, json_each(json_array(json_extract(s.value, '$.user'), json_extract(s.value, '$.device'))) p WHERE p.value <> ''
         UNION
@@ -72,9 +77,9 @@ internal static class CaseIndex
         FROM {source}json_each(json_array(json_extract(new.payload_json, '$.resolution.comment'), json_extract(new.payload_json, '$.reporter.message'))) n WHERE n.value <> '';
 
         INSERT INTO case_values (case_id, kind, value, shown)
-        SELECT DISTINCT new.case_id, 7, 'email ' || a.key || ':' || f.key, lower(f.value)
+        SELECT DISTINCT new.case_id, 7, 'email ' || a.key, lower(f.value)
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a,
-             json_each(json_array(json_extract(a.value, '$.email.text'), json_extract(a.value, '$.email.replyTo'))) f
+             json_each(json_array(json_extract(a.value, '$.email.text'))) f
         WHERE f.value <> '';
 
         INSERT INTO case_values (case_id, kind, value, shown)
@@ -327,6 +332,118 @@ internal static class CaseIndex
             foreach (var half in cases.Chunk((cases.Length + 1) / 2))
             {
                 await FillRemovedEmailsAsync(connection, half, logger, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    // Pre-v1.2.4 Benign calendar invitations (.ics) with HTTP/HTTPS URLs and no recorded link inspections, indexed in their own
+    // tiny table so every queue refresh and System check is O(1) without scanning cases or reparsing payload_json.
+    private const string UncheckedIcsRows = """
+        INSERT OR REPLACE INTO case_unchecked_ics (case_id)
+        SELECT new.case_id
+        FROM {source}
+        WHERE new.verdict = 'Benign'
+          AND CASE WHEN json_valid(new.payload_json) THEN
+              coalesce(json_array_length(new.payload_json, '$.phishingInspections'), 0) = 0
+              AND EXISTS (
+                  SELECT 1 FROM json_each(new.payload_json, '$.artifactAnalyses') a
+                  WHERE json_extract(a.value, '$.detectedFileType') = 'Calendar Invitation'
+                     OR lower(coalesce(json_extract(a.value, '$.fileName'), '')) LIKE '%.ics'
+              )
+              AND EXISTS (
+                  SELECT 1 FROM json_each(new.payload_json, '$.extractedIocs') i
+                  WHERE json_extract(i.value, '$.type') = 'Url'
+                    AND (lower(coalesce(json_extract(i.value, '$.value'), '')) LIKE 'http://%'
+                      OR lower(coalesce(json_extract(i.value, '$.value'), '')) LIKE 'https://%')
+              )
+          ELSE 0 END;
+        """;
+
+    /// <summary>Creates and fills the unchecked pre-v1.2.4 calendar-invitation index.</summary>
+    public static async Task EnsureUncheckedIcsIndexCreatedAsync(SqliteConnection connection, ILogger logger, CancellationToken ct)
+    {
+        var added = UncheckedIcsRows.Replace("{source}", "(SELECT new.case_id, new.verdict, new.payload_json) AS new", StringComparison.Ordinal);
+        await using (var check = connection.CreateCommand())
+        {
+            check.CommandText = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'case_unchecked_ics_added' AND instr(sql, $added) > 0);";
+            check.Parameters.AddWithValue("$added", added);
+            if (Convert.ToInt64(await check.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture) == 1)
+            {
+                return;
+            }
+        }
+
+        await RunAsync(connection, """
+            BEGIN IMMEDIATE;
+            DROP TRIGGER IF EXISTS case_unchecked_ics_added;
+            DROP TRIGGER IF EXISTS case_unchecked_ics_changed;
+            DROP TRIGGER IF EXISTS case_unchecked_ics_removed;
+            DROP TABLE IF EXISTS case_unchecked_ics;
+            CREATE TABLE case_unchecked_ics (
+                case_id TEXT PRIMARY KEY
+            ) WITHOUT ROWID;
+            COMMIT;
+            """, ct).ConfigureAwait(false);
+
+        var cases = new List<string>();
+        await using (var list = connection.CreateCommand())
+        {
+            list.CommandText = "SELECT case_id FROM cases WHERE verdict = 'Benign' ORDER BY case_id;";
+            await using var reader = await list.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                cases.Add(reader.GetString(0));
+            }
+        }
+
+        foreach (var part in cases.Chunk(CasesAtOnce))
+        {
+            await FillUncheckedIcsAsync(connection, part, logger, ct).ConfigureAwait(false);
+        }
+
+        await RunAsync(connection, $"""
+            BEGIN IMMEDIATE;
+            CREATE TRIGGER case_unchecked_ics_changed AFTER UPDATE ON cases
+            WHEN old.verdict IS NOT new.verdict
+              OR json_extract(old.payload_json, '$.phishingInspections') IS NOT json_extract(new.payload_json, '$.phishingInspections')
+              OR json_extract(old.payload_json, '$.artifactAnalyses') IS NOT json_extract(new.payload_json, '$.artifactAnalyses')
+              OR json_extract(old.payload_json, '$.extractedIocs') IS NOT json_extract(new.payload_json, '$.extractedIocs')
+            BEGIN DELETE FROM case_unchecked_ics WHERE case_id = old.case_id; {added} END;
+            CREATE TRIGGER case_unchecked_ics_removed AFTER DELETE ON cases
+            BEGIN DELETE FROM case_unchecked_ics WHERE case_id = old.case_id; END;
+            CREATE TRIGGER case_unchecked_ics_added AFTER INSERT ON cases
+            WHEN new.verdict = 'Benign'
+            BEGIN {added} END;
+            COMMIT;
+            """, ct).ConfigureAwait(false);
+    }
+
+    private static async Task FillUncheckedIcsAsync(SqliteConnection connection, string[] cases, ILogger logger, CancellationToken ct)
+    {
+        const int damaged = 11;
+        const int error = 1;
+        try
+        {
+            await using var transaction = connection.BeginTransaction(deferred: false);
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = UncheckedIcsRows.Replace("{source}", "(SELECT case_id, verdict, payload_json FROM cases WHERE case_id BETWEEN $first AND $last) AS new", StringComparison.Ordinal);
+            cmd.Parameters.AddWithValue("$first", cases[0]);
+            cmd.Parameters.AddWithValue("$last", cases[^1]);
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is damaged or error)
+        {
+            if (cases.Length == 1)
+            {
+                logger.LogError(ex, "Case {CaseId} is damaged in the database, so it could not be checked for unvisited calendar links. Restore a backup.", cases[0]);
+                return;
+            }
+
+            foreach (var half in cases.Chunk((cases.Length + 1) / 2))
+            {
+                await FillUncheckedIcsAsync(connection, half, logger, ct).ConfigureAwait(false);
             }
         }
     }

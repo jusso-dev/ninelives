@@ -22,23 +22,6 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         $"'{nameof(ChamberStatus.Provisioning)}', '{nameof(ChamberStatus.Running)}', " +
         $"'{nameof(ChamberStatus.Quarantined)}', '{nameof(ChamberStatus.Terminating)}'";
 
-    // Pre-v1.2.4 calendar invitations (.ics) were judged Benign without opening their URLs; detect them reliably after upgrade.
-    private const string UncheckedCalendarInviteSql = """
-        verdict = 'Benign'
-        AND CASE WHEN json_valid(payload_json) THEN
-            coalesce(json_array_length(payload_json, '$.phishingInspections'), 0) = 0
-            AND EXISTS (
-                SELECT 1 FROM json_each(payload_json, '$.artifactAnalyses') a
-                WHERE json_extract(a.value, '$.detectedFileType') = 'Calendar Invitation'
-                   OR lower(coalesce(json_extract(a.value, '$.fileName'), '')) LIKE '%.ics'
-            )
-            AND EXISTS (
-                SELECT 1 FROM json_each(payload_json, '$.extractedIocs') i
-                WHERE json_extract(i.value, '$.type') = 'Url'
-            )
-        ELSE 0 END
-        """;
-
     // Tampering with old entries is found within this time; new entries are verified on every check.
     private static readonly TimeSpan FullVerificationInterval = TimeSpan.FromMinutes(15);
     private const int VerificationBatchSize = 1000;
@@ -277,6 +260,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await CaseIndex.EnsureCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await CaseIndex.EnsureRemovedEmailsIndexCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
+            await CaseIndex.EnsureUncheckedIcsIndexCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await BackfillCampaignKeysAsync(connection, ct).ConfigureAwait(false);
             await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
             await LoadNewestTimeAsync(connection, ct).ConfigureAwait(false);
@@ -1616,7 +1600,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private static async Task<long> CountUncheckedCalendarInvitesAsync(SqliteConnection connection, CancellationToken ct)
     {
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = $"SELECT COUNT(*) FROM cases WHERE {UncheckedCalendarInviteSql};";
+        cmd.CommandText = "SELECT COUNT(*) FROM case_unchecked_ics;";
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
     }
 
@@ -2004,7 +1988,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
         if (query.NeedsCalendarLinkRecheck)
         {
-            filters.Add($"({UncheckedCalendarInviteSql})");
+            filters.Add("case_id IN (SELECT case_id FROM case_unchecked_ics)");
         }
 
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -2322,7 +2306,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
 
             cases = query.IsExport ? cases : await WithOpenReportsAsync(connection, cases, ct).ConfigureAwait(false);
-            var uncheckedCalendarInvites = query.IsExport ? 0L : await CountUncheckedCalendarInvitesAsync(connection, ct).ConfigureAwait(false);
+            var uncheckedCalendarInvites = query.IsExport || query.OnePerEmail ? 0L : await CountUncheckedCalendarInvitesAsync(connection, ct).ConfigureAwait(false);
             var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
             return new CaseQueueResponse(cases, total, verdictCounts)
             {

@@ -521,11 +521,6 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"The file contains more encoded text than is decoded, so something in it {AnalysisGap.Marker}.");
         }
 
-        if (budget.IsOutOfTime && !findings.Any(AnalysisGap.IsIn))
-        {
-            findings.Add($"The analysis of {safeFileName} ran out of time before finishing, so something in it {AnalysisGap.Marker}. Re-upload when the server is less busy, split large archives, or inspect it in a sandbox.");
-        }
-
         if (hasMoreIndicators)
         {
             findings.Add($"The file contains more indicators than are kept (at most {IndicatorLimits.MaxPerType:N0} of each type and {IndicatorLimits.MaxPerUpload:N0} for each upload), so some {AnalysisGap.Marker}.");
@@ -565,6 +560,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         }
 
         findings.AddRange(contained.Findings);
+        if (budget.IsOutOfTime && !findings.Any(AnalysisGap.IsIn))
+        {
+            findings.Add($"The analysis of {safeFileName} ran out of time before finishing, so something in it {AnalysisGap.Marker}. Re-upload when the server is less busy, split large archives, or inspect it in a sandbox.");
+        }
+
         riskScore = Math.Clamp(contained.Results.Select(c => c.RiskScore).Append(riskScore).Max(), 0, 100);
 
         return new StaticArtifactAnalysisResult(

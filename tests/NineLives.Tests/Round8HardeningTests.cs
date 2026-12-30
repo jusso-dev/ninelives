@@ -358,8 +358,13 @@ public sealed class Round8HardeningTests
                         RemovedAtUtc = now,
                         RemovedBy = "admin@contoso.example"
                     },
+                    new EmailCopy("nmid-expired", "old-recipient@contoso.example", "clinic-portal@external-phish.example", "Appointment Confirmation", now.AddDays(-35), "Inbox", [EmailMatch.Message], true, true)
+                    {
+                        RemovedAtUtc = now.AddDays(-35),
+                        RemovedBy = "admin@contoso.example"
+                    },
                     new EmailCopy("nmid-untouched", "bystander@contoso.example", "clinic-portal@external-phish.example", "Appointment Confirmation", now, "Inbox", [EmailMatch.Message], true, true)
-                ]),
+                ], NotSearched: [new DefenderSkippedIndicator("Appointment Confirmation", "Subject skipped")]),
                 DefenderBlocks =
                 [
                     new DefenderIndicatorBlock("https://external-phish.example/portal/login", IocType.Url, true, "ind-r8-1", "Block", now.AddDays(30), "admin@contoso.example", now)
@@ -402,12 +407,20 @@ public sealed class Round8HardeningTests
                 Assert.Null(a.Email.SenderAddress);
                 Assert.Null(a.Email.Fingerprint);
             });
-            // Non-removed mailbox copy is dropped; removed copy is kept (with Sender/Subject scrubbed) so Defender can still return it
+            // Non-removed and expired (>30-day) mailbox copies are dropped; only the within-30-day removed copy is kept (with Sender/Subject/NotSearched scrubbed)
             Assert.NotNull(redacted.EmailCopies);
-            var keptCopy = Assert.Single(redacted.EmailCopies!.Copies);
+            Assert.Null(redacted.EmailCopies!.NotSearched);
+            var keptCopy = Assert.Single(redacted.EmailCopies.Copies);
             Assert.Equal("nmid-removed", keptCopy.NetworkMessageId);
             Assert.Equal("[Redacted]", keptCopy.Sender);
             Assert.Equal("[Redacted]", keptCopy.Subject);
+
+            // Full serialized case JSON and ArtifactAnalyses[].Findings must not leak sender, subject, Reply-To, MessageId, or expired copy
+            var redactedJson = JsonSerializer.Serialize(redacted, NineLivesJsonContext.Default.InvestigationCase);
+            foreach (var leaked in new[] { "clinic-portal@external-phish.example", "Appointment Confirmation", "cardiology-desk@clinic-support.example", "health-r8@external-phish.example", "44912", "bystander@contoso.example", "old-recipient@contoso.example", "LAPTOP-SJ01" })
+            {
+                Assert.DoesNotContain(leaked, redactedJson, StringComparison.OrdinalIgnoreCase);
+            }
 
             // Threat evidence, active Defender block, and running chamber are preserved intact
             Assert.Equal(CaseStatus.Open, redacted.Status);

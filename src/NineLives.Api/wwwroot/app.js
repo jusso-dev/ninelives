@@ -260,6 +260,7 @@
   function addressOf(name) {
     if (name === "overview") return "/";
     const set = Object.entries(FILTERS[name] || {}).map(([key, [id, usual]]) => [key, readFilterValue(el(id)), usual]).filter(([, value, usual]) => value !== usual);
+    if (name === "cases" && needsRecheckFilter) set.push(["needsRecheck", needsRecheckFilter, ""]);
     const query = new URLSearchParams(set.map(([key, value]) => [key, value])).toString();
     return `/#${WORKSPACES[name].section}${query ? `?${query}` : ""}`;
   }
@@ -276,6 +277,19 @@
     const values = new Map([...new URLSearchParams(query || "")].map(([key, value]) => [OTHER_NAMES[key] || key, value]));
     let isChanged = false;
     const ignored = new Set(values.keys());
+    if (name === "cases") {
+      const wantedRecheck = values.get("needsRecheck") || "";
+      if (wantedRecheck === "" || wantedRecheck === "ics") {
+        ignored.delete("needsRecheck");
+        if (needsRecheckFilter !== wantedRecheck) {
+          needsRecheckFilter = wantedRecheck;
+          isChanged = true;
+        }
+      } else if (needsRecheckFilter !== "") {
+        needsRecheckFilter = "";
+        isChanged = true;
+      }
+    }
     for (const [key, [id, usual]] of Object.entries(FILTERS[name] || {})) {
       const control = el(id);
       const before = readFilterValue(control);
@@ -1787,7 +1801,7 @@
     }
 
     const hasHttpUrl = (caseData.extractedIocs || []).some((ioc) => ioc.type === "Url" && /^https?:\/\//i.test(ioc.value || ""));
-    if (hasHttpUrl && hasPerm("inspect:url") && hasPerm("cases:update")) {
+    if (hasHttpUrl && hasPerm("inspect:url")) {
       const actions = document.createElement("div");
       actions.className = "btn-group";
       const recheckBtn = createButton("Re-check Links", "btn-secondary", async () => {
@@ -1796,7 +1810,7 @@
         try {
           const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/recheck-links`, { method: "POST" });
           wasCaseChanged = true;
-          renderCaseDrawerContent(updated);
+          showUpdatedCase(updated, "caseDrawerTitle");
           showToast(`Links re-checked: ${updated.verdict}.`, updated.verdict === "Malicious" || updated.verdict === "Suspicious" ? "warn" : "ok");
           await Promise.all([loadCases(), loadAudit(), ...(currentWorkspace === "overview" ? [loadOverview()] : [])]);
         } catch (err) {
@@ -1855,7 +1869,7 @@
           body: JSON.stringify({ reason: reason.value })
         });
         wasCaseChanged = true;
-        renderCaseDrawerContent(updated);
+        showUpdatedCase(updated, "caseDrawerTitle");
         showToast(`Personal details removed from ${caseData.caseId}.`, "ok");
         await Promise.all([loadCases(), loadAudit(), ...(currentWorkspace === "overview" ? [loadOverview()] : [])]);
       } catch (err) {
@@ -4945,7 +4959,7 @@
       }
       if (c.reporterMessage) titleTd.appendChild(createReporterMessage(c)).id = `said-${c.caseId}`;
       if (c.matchedIndicator || c.matchedFile) titleTd.appendChild(createCellNote(`Contains ${shorten(fromMatch(c.matchedIndicator ? defang(c.matchedIndicator) : c.matchedFile))}`));
-      else if (c.isMatchedInNote) titleTd.appendChild(createCellNote("Found in a note"));
+      else if (c.isMatchedInNote) titleTd.appendChild(createCellNote("Found in text or note"));
       if (c.lastNote && (el("caseStatusFilter").value === "changed" || isCampaignRow)) titleTd.appendChild(createCellNote(`Latest note: ${defangText(c.lastNote)}`));
       else if (c.lastNote && isClosed) titleTd.appendChild(createCellNote(defangText(c.lastNote)));
 
@@ -5081,7 +5095,7 @@
       text.textContent = count > 0
         ? `Showing ${count} calendar invitation${count === 1 ? "" : "s"} from before v1.2.4 judged Benign without opening ${count === 1 ? "its" : "their"} links. Open each case and select Re-check Links.`
         : "All pre-v1.2.4 calendar invitations have been re-checked.";
-      btn.textContent = "Show All Cases";
+      btn.textContent = "Show Active Cases";
       setVisible("uncheckedIcsNotice", true);
       return;
     }

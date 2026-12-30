@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
@@ -13,7 +14,7 @@ using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Workflow;
 
-public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDisposable
+public sealed partial class DetonationWorkflowService : IDetonationWorkflowService, IDisposable
 {
     private const int MaxUrlsToInspect = 10;
     private const int MaxTitleLength = 500;
@@ -1160,6 +1161,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
     }
 
+    [GeneratedRegex(@"[a-zA-Z0-9._%+\-]+@(?:[a-zA-Z0-9\-]+\.)+[a-zA-Z]{2,}", RegexOptions.CultureInvariant)]
+    private static partial Regex EmailAddressRegex();
+
     public async Task<InvestigationCase?> RedactCasePersonalDataAsync(string caseId, string reason, AuditActor actor, CancellationToken ct = default)
     {
         const int maxReasonLength = 500;
@@ -1177,20 +1181,82 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 caseId,
                 c =>
                 {
+                    var returnWindowCutoff = DateTimeOffset.UtcNow.AddDays(-30);
                     var removedCopies = c.EmailCopies?.Copies
-                        .Where(copy => copy.IsRemoved)
+                        .Where(copy => copy.IsRemoved && copy.RemovedAtUtc > returnWindowCutoff)
                         .Select(copy => copy with { Sender = "[Redacted]", Subject = "[Redacted]" })
                         .ToList();
                     keptRemovedEmails = removedCopies?.Count ?? 0;
 
                     var redactedCopies = keptRemovedEmails > 0 && c.EmailCopies is not null
-                        ? c.EmailCopies with { Copies = removedCopies! }
+                        ? c.EmailCopies with { Copies = removedCopies!, NotSearched = null, ErrorMessage = null }
                         : null;
+
+                    // Collect personal strings from reporter & email metadata so Findings, Reasons, and MatchedIndicators cannot leak them.
+                    var personalValues = new List<string>();
+                    static void Collect(List<string> list, string? value)
+                    {
+                        var trimmed = value?.Trim();
+                        if (trimmed is { Length: >= 2 })
+                        {
+                            list.Add(trimmed);
+                        }
+                    }
+
+                    Collect(personalValues, c.Reporter?.Name);
+                    Collect(personalValues, c.Reporter?.Address);
+                    Collect(personalValues, c.Reporter?.Message);
+                    foreach (var a in c.ArtifactAnalyses)
+                    {
+                        if (a.Email is { } em)
+                        {
+                            Collect(personalValues, em.From);
+                            Collect(personalValues, em.SenderAddress);
+                            Collect(personalValues, em.ReplyTo);
+                            Collect(personalValues, em.Subject);
+                            Collect(personalValues, em.Recipients);
+                            Collect(personalValues, em.MessageId);
+                            Collect(personalValues, em.Forwarded?.Sender);
+                            Collect(personalValues, em.Forwarded?.Subject);
+                        }
+                    }
+
+                    // Longest first so full "Display Name <addr>" is scrubbed before shorter substrings.
+                    var orderedPersonal = personalValues
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .OrderByDescending(v => v.Length)
+                        .ToList();
+
+                    string ScrubText(string text)
+                    {
+                        var result = text;
+                        if (result.StartsWith("Email from ", StringComparison.Ordinal))
+                        {
+                            var checksIndex = result.IndexOf(". Sender checks:", StringComparison.Ordinal);
+                            result = checksIndex >= 0
+                                ? $"Email from [Redacted], subject \"[Redacted]\"{result[checksIndex..]}"
+                                : "Email from [Redacted], subject \"[Redacted]\".";
+                        }
+
+                        foreach (var value in orderedPersonal)
+                        {
+                            result = result.Replace(value, "[Redacted]", StringComparison.OrdinalIgnoreCase);
+                        }
+
+                        return EmailAddressRegex().Replace(result, "[Redacted]");
+                    }
 
                     var redactedArtifacts = c.ArtifactAnalyses
                         .Select(a => a with
                         {
                             CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
+                            Findings = [.. a.Findings.Select(ScrubText)],
+                            Reasons = a.Reasons is null ? null : [.. a.Reasons.Select(r => r with { Text = ScrubText(r.Text) })],
+                            MatchedRules = [.. a.MatchedRules.Select(rule => rule with
+                            {
+                                MatchedIndicators = [.. rule.MatchedIndicators.Select(ScrubText)]
+                            })],
+                            QrCodes = null,
                             Email = a.Email is null ? null : a.Email with
                             {
                                 From = "[Redacted]",
@@ -1198,6 +1264,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                                 Subject = "[Redacted]",
                                 Text = null,
                                 Fingerprint = null,
+                                MessageId = null,
                                 SenderAddress = null,
                                 Recipients = null,
                                 Forwarded = null
@@ -1296,6 +1363,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             caseId,
             c =>
             {
+                previousVerdict = c.Verdict;
                 var updated = WithEvidence(c, [], inspections, lookup: null);
                 if (c.Verdict == ThreatVerdict.Unknown && updated.Verdict == ThreatVerdict.Benign && HasUnopenedLinks(updated))
                 {

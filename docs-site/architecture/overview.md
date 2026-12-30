@@ -94,14 +94,14 @@ networks:
       com.docker.network.bridge.enable_icc: "false"
 ```
 
-Recreate the network (`docker compose down && docker compose up -d`), then add these two `DOCKER-USER` allow rules above the `INPUT`/`DOCKER-USER` block (before `DOCKER-ISOLATION-STAGE-1` / `DOCKER` drops ICC):
+Recreate the network (`docker compose down && docker compose up -d`), run the base `INPUT` and `DOCKER-USER` commands above first, and **then** run these three `DOCKER-USER` allow rules so `iptables -I` places them at the top of `DOCKER-USER` with `-j ACCEPT` (above both the base `-j RETURN` rules and Docker's own `enable_icc: "false"` `DROP` rule):
 
 ```bash
 caddy_ip="$(address ninelives-caddy)"
 proxy_ip="$(address ninelives-egress-proxy)"
-iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -s "$caddy_ip" -p tcp --dport 8080 -j RETURN
-iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -d "$proxy_ip" -p tcp --dport 3128 -j RETURN
+iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -s "$caddy_ip" -p tcp --dport 8080 -j ACCEPT
+iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -d "$proxy_ip" -p tcp --dport 3128 -j ACCEPT
 ```
 
 Verify that a chamber still opens via Caddy and reaches the internet through Squid, while a direct TCP connection from one chamber to another chamber's `10.219.3.x:8080` times out.

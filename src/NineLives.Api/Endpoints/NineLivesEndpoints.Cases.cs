@@ -57,7 +57,7 @@ public static partial class NineLivesEndpoints
             };
     }
 
-    private static IResult UnknownFilter() => Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Unknown status, verdict, classification, sort or time. Write a time as 2026-12-31 or 2026-12-31T08:00:00Z."));
+    private static IResult UnknownFilter() => Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Unknown status, verdict, classification, needsRecheck, sort or time. Write a time as 2026-12-31 or 2026-12-31T08:00:00Z."));
 
     /// <summary>Without a time zone, it is in UTC, like every time in an answer.</summary>
     private static bool TryParseTime(string? value, out DateTimeOffset? time)
@@ -334,8 +334,7 @@ public static partial class NineLivesEndpoints
         // Re-checks unchecked (or all) HTTP/HTTPS links on an existing case while preserving its status and first decision.
         app.MapPost("/api/v1/cases/{caseId}/recheck-links", async (HttpContext http, string caseId, IDetonationWorkflowService workflow, CancellationToken ct) =>
         {
-            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl)
-                || RequirePermission(http, out principal, out errorResult, NineLivesPermissions.CasesUpdate))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl))
             {
                 return errorResult!;
             }
