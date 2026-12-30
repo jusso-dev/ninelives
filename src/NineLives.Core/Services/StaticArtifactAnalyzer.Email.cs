@@ -128,6 +128,14 @@ public sealed partial class StaticArtifactAnalyzer
                 "The email asks its reader to scan a code. Its address opens on a phone, outside the protection of the computer.", [asksToScan.Value.Trim()]));
         }
 
+        if (email.HasDirectionOverride || email.Attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name)))
+        {
+            matches.Add(new YaraRuleMatch(
+                "NL-MAIL-017", "Email_Uses_Direction_Override", "High",
+                "The email uses hidden Unicode text-direction override characters to disguise a sender name, subject, link, or attachment name.",
+                ["Unicode BiDi override/isolate"]));
+        }
+
         // The texts of the links are behind the others there, and here, they are where they stand
         var (readings, cutWord) = email.Html.Length > 0 ? steps.Run(() => HtmlReader.ReadInOrder(email.Html, Lures.MaxText), ([], null)) : ([], null);
         string[] inOrder = [.. readings.Select(reading => $"{email.Subject}\n{reading}")];
@@ -146,7 +154,11 @@ public sealed partial class StaticArtifactAnalyzer
             unclear.Add($"The attached email names a sender in your organisation. Whoever attached it can have written that, so a forged one {AnalysisGap.Marker}.");
         }
 
-        var findings = new List<string> { $"Email from {email.All("From")}, subject \"{email.Subject}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length == 0 ? "none recorded" : isTrusted ? authentication : $"{authentication}, which whoever attached the email can have written")}." };
+        const int maxFindingSubject = 180;
+        var summarySubject = email.Subject.Length > maxFindingSubject
+            ? $"{email.Subject[..maxFindingSubject]}… ({email.Subject.Length} chars)"
+            : email.Subject;
+        var findings = new List<string> { $"Email from {email.All("From")}, subject \"{summarySubject}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length == 0 ? "none recorded" : isTrusted ? authentication : $"{authentication}, which whoever attached the email can have written")}." };
         findings.AddRange(matches.Select(Describe));
         if (named.Where(m => matches.TrueForAll(known => known.RuleId != m.RuleId)).SelectMany(m => m.MatchedIndicators).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList() is { Count: > 0 } mentioned)
         {

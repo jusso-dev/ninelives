@@ -34,6 +34,7 @@ services:
 | `ApiKeys` | `[]` | Keys for scripts and playbooks: `{ Name, Secret, Roles: ["SoarAutomation"], Permissions: [] }`. With `Permissions`, a key can do only these of what its role allows. [How to add one](/getting-started/operations#a-second-api-key). |
 | `RateLimitRequestsPerMinute` | `120` | Requests per minute for each API key, and for each address without a sign-in. A person who is signed in has three times as many, because each open tab of the console asks for new lists by itself. |
 | `MaxSampleSizeBytes` | `26214400` (25 MiB) | Maximum file size accepted by `POST /api/v1/artifacts/analyze`. To raise it, also raise `max_size` in the Caddyfile to at least one and a half times this size, and give the container at least 60 times this size as memory. All other requests are limited to 8 MB, or 1 MB without credentials. |
+| `AllowedOutboundWebPorts` | `[]` | Extra public TCP web ports (beyond `80`, `443`, `8080`, and `8443`) that link inspection and detonation chambers may open (set in `docker-compose.override.yml` under `ninelives-api.environment` as `Security__AllowedOutboundWebPorts__0: "8444"`). Private/internal IPs, DNS rebinding, and well-known non-web service ports (`22`, `25`, `2375`, `3306`, `6379`, `10250`, etc.) remain strictly blocked. See [Allowing an extra outbound web port](/getting-started/operations#allowing-an-extra-outbound-web-port). |
 
 ## `Saml2` (`Saml2Options`)
 

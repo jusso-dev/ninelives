@@ -26,6 +26,8 @@ The ledger says who did what, when and from where: every sign-in, every change o
 
 **Download CSV** saves the entries that match the filters as a table. The name of the file ends with the number of the entry that the download has left in the ledger, and there are the filters and who has saved it. A table is for reading. To prove that nothing was changed, use **Export CEF** or `audit.jsonl`, which `scripts/verify-ledger.py` can check. Every role for people can do both.
 
+**Checking that a CEF export is complete:** `GET /api/v1/audit/export/cef?complete=true` sets `X-NineLives-Last-Sequence-Id` in the response headers before streaming begins and ends with its own `audit.export` entry bearing that sequence number (`cn1=<id>`). If an administrator ends your session (`End Sessions`) while the file is still downloading, NineLives appends `# INCOMPLETE: NineLives stopped this export at sequence <N> of <M> because the session ended.` and aborts the stream so a partially saved file can never be mistaken for a complete ledger.
+
 **Verify Ledger** checks every entry at once. The line above the table says when that was done last.
 
 ## What the chain proves, and what it does not

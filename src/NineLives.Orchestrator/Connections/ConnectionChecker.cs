@@ -23,7 +23,8 @@ public sealed class ConnectionChecker(
     IOptions<SentinelOptions> sentinelOptions,
     IOptions<DefenderOptions> defenderOptions,
     IOptions<KasmOptions> kasmOptions,
-    IOptions<CyberbroOptions> cyberbroOptions)
+    IOptions<CyberbroOptions> cyberbroOptions,
+    ConnectionMonitor? monitor = null)
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
@@ -53,10 +54,10 @@ public sealed class ConnectionChecker(
             checks.Add(RunAsync(ConnectionMonitor.Cyberbro, CheckCyberbroAsync, ct));
         }
 
-        var (proxyUri, proxyWarning) = OutboundProxy.InspectEnvironment();
+        var (proxyUri, proxyAuth, proxyWarning) = OutboundProxy.InspectEnvironmentForCheck();
         if ((proxyUri is not null || proxyWarning is not null) && IsWanted(ConnectionMonitor.OutboundProxy))
         {
-            checks.Add(RunAsync(ConnectionMonitor.OutboundProxy, token => CheckOutboundProxyAsync(proxyUri, proxyWarning, token), ct));
+            checks.Add(RunAsync(ConnectionMonitor.OutboundProxy, token => CheckOutboundProxyAsync(proxyUri, proxyAuth, proxyWarning, monitor, token), ct));
         }
 
         return await Task.WhenAll(checks).ConfigureAwait(false);
@@ -129,30 +130,116 @@ public sealed class ConnectionChecker(
         return response.IsSuccessStatusCode ? null : $"Cyberbro answered HTTP {(int)response.StatusCode}.";
     }
 
-    private static async Task<string?> CheckOutboundProxyAsync(Uri? proxyUri, string? warning, CancellationToken ct)
+    internal static async Task<string?> CheckOutboundProxyAsync(Uri? proxyUri, string? basicAuthHeader, string? warning, ConnectionMonitor? monitor, CancellationToken ct)
     {
+        var proxyHost = proxyUri is not null ? OutboundProxy.DisplayUrl(proxyUri) : "env";
         if (proxyUri is null)
         {
+            if (warning is not null)
+            {
+                monitor?.Failed(ConnectionMonitor.OutboundProxy, proxyHost, warning, isOutage: false);
+            }
+
             return warning;
         }
 
-        var display = OutboundProxy.DisplayUrl(proxyUri);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         using var tcp = new TcpClient();
         try
         {
             await tcp.ConnectAsync(proxyUri.IdnHost, proxyUri.Port, timeout.Token).ConfigureAwait(false);
-            return warning;
+
+            // Send a minimal proxy request to the RFC 2606 .invalid host over HTTP (or TLS for https:// proxies) so we
+            // detect proxies that close immediately without an HTTP answer or refuse requests with HTTP 407 sign-in required.
+            Stream transport = tcp.GetStream();
+            System.Net.Security.SslStream? tls = null;
+            try
+            {
+                if (proxyUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                {
+                    tls = new System.Net.Security.SslStream(transport, leaveInnerStreamOpen: false);
+                    await tls.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions { TargetHost = proxyUri.IdnHost }, timeout.Token).ConfigureAwait(false);
+                    transport = tls;
+                }
+
+                var authLine = basicAuthHeader is not null ? $"Proxy-Authorization: {basicAuthHeader}\r\n" : string.Empty;
+                var probe = System.Text.Encoding.ASCII.GetBytes($"HEAD http://invalid.invalid/ HTTP/1.1\r\nHost: invalid.invalid\r\n{authLine}Connection: close\r\n\r\n");
+                await transport.WriteAsync(probe, timeout.Token).ConfigureAwait(false);
+                await transport.FlushAsync(timeout.Token).ConfigureAwait(false);
+
+                var statusLine = await ReadStatusLineAsync(transport, timeout.Token).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(statusLine))
+                {
+                    var eofProblem = $"Outbound proxy {proxyHost} closed the connection without an HTTP response.";
+                    monitor?.Failed(ConnectionMonitor.OutboundProxy, proxyHost, eofProblem, isOutage: true);
+                    return eofProblem;
+                }
+
+                var parts = statusLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && parts[0].StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase) && parts[1] == "407")
+                {
+                    var authProblem = $"Outbound proxy {proxyHost} requires sign-in (HTTP 407). Add credentials to OUTBOUND_PROXY_URL or allow NineLives without proxy authentication.";
+                    monitor?.Failed(ConnectionMonitor.OutboundProxy, proxyHost, authProblem, isOutage: false);
+                    return authProblem;
+                }
+            }
+            finally
+            {
+                if (tls is not null)
+                {
+                    await tls.DisposeAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    await transport.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+
+            if (warning is not null)
+            {
+                monitor?.Failed(ConnectionMonitor.OutboundProxy, proxyHost, warning, isOutage: false);
+                return warning;
+            }
+
+            monitor?.Succeeded(ConnectionMonitor.OutboundProxy, proxyHost);
+            return null;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return $"Outbound proxy {display} did not answer within 5 seconds.";
+            var problem = $"Outbound proxy {proxyHost} did not answer within 5 seconds.";
+            monitor?.Failed(ConnectionMonitor.OutboundProxy, proxyHost, problem, isOutage: true);
+            return problem;
         }
-        catch (SocketException ex)
+        catch (Exception ex) when (ex is SocketException or IOException or System.Security.Authentication.AuthenticationException)
         {
-            return $"No connection to outbound proxy {display}: {ex.Message}";
+            var problem = $"No connection to outbound proxy {proxyHost}: {ex.Message}";
+            monitor?.Failed(ConnectionMonitor.OutboundProxy, proxyHost, problem, isOutage: true);
+            return problem;
         }
+    }
+
+    private static async Task<string> ReadStatusLineAsync(Stream stream, CancellationToken ct)
+    {
+        var buffer = new byte[512];
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+            var lf = Array.IndexOf(buffer, (byte)'\n', 0, total);
+            if (lf >= 0)
+            {
+                return System.Text.Encoding.ASCII.GetString(buffer, 0, lf).TrimEnd('\r');
+            }
+        }
+
+        return total > 0 ? System.Text.Encoding.ASCII.GetString(buffer, 0, total).TrimEnd('\r', '\n') : string.Empty;
     }
 
     /// <summary>Null when the token is not one that can be read, because then it says nothing.</summary>

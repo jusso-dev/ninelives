@@ -61,7 +61,7 @@ public sealed class EmailAnalysisTests
         Assert.Equal((ThreatVerdict.Malicious, "Email Message"), (result.Verdict, result.DetectedFileType));
         Assert.Equal(("Your account is limited", "ana@contoso.com"), (result.Email!.Subject.Trim(), result.Email.Recipients));
         Assert.Equal("spf=fail dkim=none dmarc=fail", result.Email.Authentication);
-        Assert.Equal(["NL-MAIL-001", "NL-MAIL-004", "NL-MAIL-003", "NL-MAIL-005"], result.MatchedRules.Select(r => r.RuleId));
+        Assert.Equal(["NL-MAIL-001", "NL-MAIL-004", "NL-MAIL-003", "NL-MAIL-005", "NL-MAIL-017"], result.MatchedRules.Select(r => r.RuleId));
         Assert.Contains("www.paypal.com opens paypal-login.invalid", result.MatchedRules[2].MatchedIndicators);
 
         var values = result.CarvedIocs.Select(i => i.Value).ToList();

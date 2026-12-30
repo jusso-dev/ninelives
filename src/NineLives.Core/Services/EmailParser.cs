@@ -18,6 +18,7 @@ internal sealed record EmailAttachment(string Name, byte[] Content, ParsedEmail?
 /// <param name="ReminderSound">The file that Outlook plays when the message arrives.</param>
 /// <param name="IsContradictory">A part is described in two ways, of which every mail program picks another one.</param>
 /// <param name="HasUnrecognizedEncoding">A part or header named a transfer encoding or character set that is not recognised here.</param>
+/// <param name="HasDirectionOverride">A header or attachment name contained Unicode bidirectional override/isolate characters used to spoof text direction.</param>
 internal sealed record ParsedEmail(
     IReadOnlyList<(string Name, string Value)> Headers,
     string PlainText,
@@ -28,7 +29,8 @@ internal sealed record ParsedEmail(
     OfficeContents? RichText = null,
     string? ReminderSound = null,
     bool IsContradictory = false,
-    bool HasUnrecognizedEncoding = false)
+    bool HasUnrecognizedEncoding = false,
+    bool HasDirectionOverride = false)
 {
     public string Header(string name) =>
         Headers.FirstOrDefault(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value ?? string.Empty;
@@ -96,22 +98,33 @@ internal static partial class EmailParser
 
         var parts = new Parts(maxParts, raw.Length);
         var headers = ReadPart(raw, start, raw.Length, depth: 0, parts);
+        var decodedHeaders = headers.Select(h => (h.Name, Raw: DecodeWords(h.Value, parts))).ToList();
+        var rawHtml = parts.Html.ToString();
+        var hasDirectionOverride = decodedHeaders.Any(h => CaseExplainer.HasDirectionOverride(h.Raw))
+            || parts.Attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name))
+            || CaseExplainer.HasDirectionOverride(parts.PlainText.ToString())
+            || CaseExplainer.HasDirectionOverride(rawHtml)
+            || (rawHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasDirectionOverride(System.Net.WebUtility.HtmlDecode(rawHtml)));
         return new ParsedEmail(
-            headers.Select(h => (h.Name, OnOneLine(DecodeWords(h.Value, parts)))).ToList(),
-            parts.PlainText.ToString(), parts.Html.ToString(), parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep, parts.Unread, IsContradictory: parts.IsContradictory, HasUnrecognizedEncoding: parts.HasUnrecognizedEncoding);
+            decodedHeaders.Select(h => (h.Name, OnOneLine(h.Raw))).ToList(),
+            parts.PlainText.ToString(), rawHtml, parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep, parts.Unread, IsContradictory: parts.IsContradictory, HasUnrecognizedEncoding: parts.HasUnrecognizedEncoding, HasDirectionOverride: hasDirectionOverride);
     }
 
     /// <summary>Reads headers that were already decoded to text, as Outlook stores them.</summary>
-    internal static List<(string Name, string Value)> ReadHeaderText(string text) => ReadHeaderText(text, out _);
+    internal static List<(string Name, string Value)> ReadHeaderText(string text) => ReadHeaderText(text, out _, out _);
 
-    internal static List<(string Name, string Value)> ReadHeaderText(string text, out bool hasUnrecognizedEncoding)
+    internal static List<(string Name, string Value)> ReadHeaderText(string text, out bool hasUnrecognizedEncoding) =>
+        ReadHeaderText(text, out hasUnrecognizedEncoding, out _);
+
+    internal static List<(string Name, string Value)> ReadHeaderText(string text, out bool hasUnrecognizedEncoding, out bool hasDirectionOverride)
     {
         var unrecognized = false;
-        var result = ReadHeaders(text, 0, text.Length, out _)
-            .Select(h => (h.Name, OnOneLine(h.Value.Contains("=?", StringComparison.Ordinal) ? DecodeWords(h.Value, ref unrecognized) : h.Value)))
+        var decoded = ReadHeaders(text, 0, text.Length, out _)
+            .Select(h => (h.Name, Raw: h.Value.Contains("=?", StringComparison.Ordinal) ? DecodeWords(h.Value, ref unrecognized) : h.Value))
             .ToList();
         hasUnrecognizedEncoding = unrecognized;
-        return result;
+        hasDirectionOverride = decoded.Any(h => CaseExplainer.HasDirectionOverride(h.Raw));
+        return decoded.Select(h => (h.Name, OnOneLine(h.Raw))).ToList();
     }
 
     /// <summary>

@@ -149,7 +149,8 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         var now = DateTimeOffset.UtcNow;
         var caseId = GenerateCaseId(now);
         var actor = ResolveActor(principal);
-        var title = string.IsNullOrWhiteSpace(request.Title) ? "Manual Threat Triage" : request.Title.Trim();
+        var cleanedTitle = string.IsNullOrWhiteSpace(request.Title) ? string.Empty : CaseExplainer.WithoutInvisible(request.Title).Trim();
+        var title = string.IsNullOrWhiteSpace(cleanedTitle) ? "Manual Threat Triage" : cleanedTitle;
 
         var investigationCase = WithEvidence(new InvestigationCase(
             CaseId: caseId,
@@ -586,7 +587,12 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
     public async Task<AssignedCases> AssignCasesAsync(AssignCasesRequest request, AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim();
+        var comment = string.IsNullOrWhiteSpace(request.Comment) ? null : CaseExplainer.WithoutInvisible(request.Comment).Trim();
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            comment = null;
+        }
+
         var update = new UpdateCaseRequest(AssignedTo: request.AssignedTo ?? string.Empty, Comment: comment);
         // Validate assignee and handover note upfront so an invalid input never leaves the batch partially assigned.
         _ = ValidateUpdate(update, comment);
@@ -620,7 +626,12 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(principal);
 
-        var comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim();
+        var comment = string.IsNullOrWhiteSpace(request.Comment) ? null : CaseExplainer.WithoutInvisible(request.Comment).Trim();
+        if (string.IsNullOrWhiteSpace(comment))
+        {
+            comment = null;
+        }
+
         var severity = ValidateUpdate(request, comment);
         var actor = ResolveActor(principal);
         var changes = new Dictionary<string, string>();

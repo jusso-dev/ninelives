@@ -1220,6 +1220,37 @@
       if (verdict && (verdict !== caseData.verdict || riskScore !== caseData.riskScore)) {
         section.append(createParagraph(`The verdict was ${verdict} then, with a risk of ${riskScore}. Evidence has been added since.`, "response-notice response-notice-warn"));
       }
+      const firstDiffers = caseData.firstResolution
+        && (caseData.firstResolution.closedAtUtc !== closedAtUtc
+          || caseData.firstResolution.classification !== classification
+          || caseData.firstResolution.closedBy !== closedBy);
+      if (firstDiffers) {
+        const first = caseData.firstResolution;
+        const label = CLASSIFICATION_LABELS[first.classification]?.toLowerCase() || first.classification;
+        const verdictText = first.verdict
+          ? ` (verdict ${first.verdict}${typeof first.riskScore === "number" ? `, risk ${first.riskScore}/100` : ""})`
+          : "";
+        const firstNote = first.comment ? ` — ${first.comment}` : "";
+        const heading = caseData.reopenCount > 0 ? "Earlier decision before reopening" : "Earlier decision";
+        section.append(createParagraph(
+          `${heading}: closed as ${label} by ${first.closedBy} on ${formatUtcTimestamp(first.closedAtUtc)}${verdictText}${firstNote}`,
+          "response-notice response-notice-warn"
+        ));
+      }
+      sections.push(section);
+    } else if (caseData.firstResolution) {
+      const first = caseData.firstResolution;
+      const section = createDrawerSection("Earlier decision", "caseEarlierResolutionHeading");
+      section.dataset.testid = "case-earlier-resolution";
+      const label = CLASSIFICATION_LABELS[first.classification]?.toLowerCase() || first.classification;
+      const verdictText = first.verdict
+        ? ` · verdict ${first.verdict}${typeof first.riskScore === "number" ? `, risk ${first.riskScore}/100` : ""}`
+        : "";
+      section.append(
+        createParagraph(`First closed as ${label} before reopening`, "resolution"),
+        createParagraph(first.comment || "", "activity-comment"),
+        createParagraph(`${first.closedBy}, ${formatUtcTimestamp(first.closedAtUtc)}${verdictText}`, "cell-sub")
+      );
       sections.push(section);
     }
     if (!hasPerm("cases:update")) return sections;
@@ -4024,7 +4055,7 @@
         action: "token", label: "Open Chamber", busy: "Opening…", style: "btn-secondary", testId: "open-chamber-btn",
         done: (token) => {
           window.open(token.accessUrl, "_blank", "noopener,noreferrer");
-          return [`${ch.chamberId} opens in a new tab.`, "ok"];
+          return [`${ch.chamberId} opens in a new tab. Never enter real credentials or MFA codes inside it.`, "ok"];
         },
         failed: "The chamber was not opened"
       }));
@@ -5367,9 +5398,10 @@
   function markSeen(changes) {
     const seen = readSeen();
     for (const { caseId, atUtc } of changes) seen[caseId] = atUtc;
-    // Only what the list can still show
+    // Keep seen markers across the full 90-day lookback window so reloading at 14 days never resets 15–90 day cases.
+    const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
     const listed = new Set(caseChanges.map((change) => change.caseId));
-    const kept = Object.entries(seen).filter(([caseId]) => listed.has(caseId));
+    const kept = Object.entries(seen).filter(([caseId, atUtc]) => listed.has(caseId) || (Number.isFinite(Date.parse(atUtc)) && Date.parse(atUtc) >= cutoff));
     try { window.localStorage.setItem(seenKey(), JSON.stringify(Object.fromEntries(kept))); } catch { /* Then they are shown again */ }
     renderChanges();
   }
@@ -5378,8 +5410,9 @@
   async function loadChanges() {
     if (!hasPerm("cases:update")) return;
     const reader = currentPrincipal;
+    const days = Number(el("changesDaysSelect")?.value || "14") || 14;
     try {
-      const changes = await apiFetch("/api/v1/cases/changes");
+      const changes = await apiFetch(`/api/v1/cases/changes?days=${encodeURIComponent(String(days))}`);
       if (reader !== currentPrincipal) return;
       caseChanges = changes;
       renderChanges();
@@ -5388,15 +5421,18 @@
 
   function renderChanges() {
     const shown = 6;
+    const days = Number(el("changesDaysSelect")?.value || "14") || 14;
     const seen = readSeen();
     const news = caseChanges.filter(({ caseId, atUtc }) => !(Date.parse(seen[caseId]) >= Date.parse(atUtc)));
-    setVisible("changesCard", news.length > 0);
+    // Keep the card visible for analysts so the 14/30/60/90-day lookback selector is reachable even after a quiet fortnight.
+    setVisible("changesCard", hasPerm("cases:update"));
+    setVisible("changesSeenBtn", news.length > 0);
     setVisible("navChangesCount", news.length > 0);
     // The server names the newest ones
     const count = caseChanges.length >= MAX_CHANGES ? `${news.length}+` : String(news.length);
     setText("changesCount", count);
     el("navChangesCount").replaceChildren(count, Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: " changed by others" }));
-    fillOverviewList("changesList", news.slice(0, shown), createChangeRow, "");
+    fillOverviewList("changesList", news.slice(0, shown), createChangeRow, `No unseen colleague changes in the last ${days} days.`);
   }
 
   function createChangeRow(change) {
@@ -6211,14 +6247,23 @@
       ...(typeof freeBytes === "number" ? [["Disk", `${formatBytes(freeBytes)} free, the database has ${formatBytes(databaseBytes)}`]] : []),
       ...system.settings.map((setting) => [setting.name, setting.value])
     ];
-    el("settingsBody").replaceChildren(...facts.map(([name, value]) => {
-      const tr = document.createElement("tr");
-      const th = document.createElement("th");
-      th.scope = "row";
-      th.textContent = name;
-      tr.append(th, Object.assign(document.createElement("td"), { textContent: value }));
-      return tr;
-    }));
+    const renderSettingRows = (tbodyId, rows) => {
+      el(tbodyId).replaceChildren(...rows.map(([name, value]) => {
+        const tr = document.createElement("tr");
+        const th = document.createElement("th");
+        th.scope = "row";
+        th.textContent = name;
+        tr.append(th, Object.assign(document.createElement("td"), { textContent: value }));
+        return tr;
+      }));
+    };
+    renderSettingRows("settingsBody", facts);
+    const jobs = Array.isArray(system.jobs) ? system.jobs : [];
+    setVisible("jobsDeck", jobs.length > 0);
+    renderSettingRows("jobsBody", jobs.map((job) => [job.name, job.value]));
+    const secrets = Array.isArray(system.secrets) ? system.secrets : [];
+    setVisible("secretsDeck", secrets.length > 0);
+    renderSettingRows("secretsBody", secrets.map((secret) => [secret.name, secret.value]));
     return true;
   }
 
@@ -6907,6 +6952,7 @@
     }
   }
 
+  el("changesDaysSelect")?.addEventListener("change", () => loadChanges());
   el("verifyAuditBtn")?.addEventListener("click", () => loadAudit(true));
   el("checkConnectionsBtn").addEventListener("click", async (evt) => {
     const button = evt.currentTarget;

@@ -250,33 +250,63 @@ public static partial class NineLivesEndpoints
             detailsJson: SerializeDetails("entries", "all"),
             ct: ct);
 
+        http.Response.Headers["X-NineLives-Last-Sequence-Id"] = end.SequenceId.ToString(CultureInfo.InvariantCulture);
+
         return Results.Stream(
             async output =>
             {
-                await using var writer = new StreamWriter(output, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
-                for (long after = 0; after < end.SequenceId;)
+                var writer = new StreamWriter(output, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
+                var aborted = false;
+                try
                 {
-                    // Stop streaming immediately if an administrator ended this user's sessions mid-download.
-                    if (IsSessionEnded(principal, sessions))
+                    async Task AbortIncompleteAsync(long sequenceWritten)
                     {
+                        aborted = true;
+                        try
+                        {
+                            await writer.WriteLineAsync($"# INCOMPLETE: NineLives stopped this export at sequence {sequenceWritten.ToString(CultureInfo.InvariantCulture)} of {end.SequenceId.ToString(CultureInfo.InvariantCulture)} because the session ended.");
+                            await writer.FlushAsync(CancellationToken.None);
+                        }
+                        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+                        {
+                            // Client already disconnected before the incomplete marker could be written.
+                        }
+
                         http.Abort();
-                        return;
                     }
 
-                    var entries = await store.GetAuditEntriesAsync(1000, after, ct);
-                    if (IsSessionEnded(principal, sessions))
+                    for (long after = 0; after < end.SequenceId;)
                     {
-                        http.Abort();
-                        return;
-                    }
+                        // Stop streaming immediately if an administrator ended this user's sessions mid-download.
+                        // Write a clear non-CEF trailer before aborting so any partially saved file is unmistakably incomplete.
+                        if (IsSessionEnded(principal, sessions))
+                        {
+                            await AbortIncompleteAsync(after);
+                            return;
+                        }
 
-                    foreach (var entry in entries.Where(e => e.SequenceId <= end.SequenceId))
+                        var entries = await store.GetAuditEntriesAsync(1000, after, ct);
+                        if (IsSessionEnded(principal, sessions))
+                        {
+                            await AbortIncompleteAsync(after);
+                            return;
+                        }
+
+                        foreach (var entry in entries.Where(e => e.SequenceId <= end.SequenceId))
+                        {
+                            await writer.WriteLineAsync(hashChain.FormatAsCef(entry));
+                        }
+
+                        await writer.FlushAsync(ct);
+                        after = entries.Count > 0 ? entries[^1].SequenceId : end.SequenceId;
+                    }
+                }
+                finally
+                {
+                    if (!aborted)
                     {
-                        await writer.WriteLineAsync(hashChain.FormatAsCef(entry));
+                        await writer.DisposeAsync();
                     }
-
-                    await writer.FlushAsync(ct);
-                    after = entries.Count > 0 ? entries[^1].SequenceId : end.SequenceId;
                 }
             },
             "text/plain; charset=utf-8",

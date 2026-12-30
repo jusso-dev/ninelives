@@ -48,7 +48,7 @@ internal static class OutlookMessage
             return new ParsedEmail([], string.Empty, string.Empty, [], IsIncomplete: true);
         }
 
-        var headers = EmailParser.ReadHeaderText(Text(message, TransportHeaders), out var hasUnrecognizedEncoding);
+        var headers = EmailParser.ReadHeaderText(Text(message, TransportHeaders), out var hasUnrecognizedEncoding, out var hasDirectionOverride);
         void AddMissing(string name, string value)
         {
             if (value.Length > 0 && !headers.Any(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
@@ -137,7 +137,15 @@ internal static class OutlookMessage
             }
         }
 
-        return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread, rich, FindSound(message, reminderSound), HasUnrecognizedEncoding: hasUnrecognizedEncoding);
+        hasDirectionOverride |=
+            CaseExplainer.HasDirectionOverride(Text(message, SenderName))
+            || CaseExplainer.HasDirectionOverride(Text(message, Subject))
+            || CaseExplainer.HasDirectionOverride(text)
+            || CaseExplainer.HasDirectionOverride(html)
+            || (html.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasDirectionOverride(System.Net.WebUtility.HtmlDecode(html)))
+            || attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name));
+
+        return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread, rich, FindSound(message, reminderSound), HasUnrecognizedEncoding: hasUnrecognizedEncoding, HasDirectionOverride: hasDirectionOverride);
     }
 
     /// <summary>True when the attachment says that its content is in the message, and not where its path leads.</summary>

@@ -130,7 +130,7 @@ public sealed partial class IocExtractor : IIocExtractor
 
     public string CompleteLink(string link)
     {
-        var refanged = Refang(link.Trim());
+        var refanged = Refang(CaseExplainer.WithoutInvisible(link).Trim());
         var completed = HostInFront().IsMatch(refanged) ? $"https://{refanged}" : refanged;
         return LinkWrappers.Unwrap(completed);
     }
@@ -179,6 +179,7 @@ public sealed partial class IocExtractor : IIocExtractor
 
         bool AddUrl(string url, int layer = 0)
         {
+            url = CaseExplainer.WithoutInvisible(url).Trim();
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(uri.Host))
             {
                 return false;

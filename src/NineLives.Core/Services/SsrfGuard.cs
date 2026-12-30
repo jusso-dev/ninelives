@@ -8,16 +8,73 @@ namespace NineLives.Core.Services;
 
 public sealed class SsrfGuard : ISsrfGuard
 {
+    public static readonly IReadOnlyList<int> StandardWebPorts = [80, 443, 8080, 8443];
+
+    // Well-known non-web infrastructure / management / database / mail ports that must never be opened by web inspection
+    // even if an administrator tries to add them to Security:AllowedOutboundWebPorts.
+    private static readonly HashSet<int> ForbiddenInfrastructurePorts =
+    [
+        20, 21, 22, 23, 25, 53, 69, 110, 111, 135, 137, 138, 139, 143, 161, 162, 389, 445, 465, 514, 587, 636, 993, 995,
+        1433, 1521, 2049, 2375, 2376, 2379, 2380, 3306, 3389, 5432, 5900, 6379, 6443, 9200, 9300, 10250, 11211, 27017
+    ];
+
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _dnsResolver;
+    private readonly HashSet<int> _allowedPorts;
+    private readonly string _allowedPortsDisplay;
 
     public SsrfGuard()
-        : this(static (host, ct) => Dns.GetHostAddressesAsync(host, ct))
+        : this(static (host, ct) => Dns.GetHostAddressesAsync(host, ct), null)
     {
     }
 
-    internal SsrfGuard(Func<string, CancellationToken, Task<IPAddress[]>> dnsResolver)
+    public SsrfGuard(IEnumerable<int>? allowedAdditionalPorts)
+        : this(static (host, ct) => Dns.GetHostAddressesAsync(host, ct), allowedAdditionalPorts)
+    {
+    }
+
+    internal SsrfGuard(Func<string, CancellationToken, Task<IPAddress[]>> dnsResolver, IEnumerable<int>? allowedAdditionalPorts = null)
     {
         _dnsResolver = dnsResolver ?? throw new ArgumentNullException(nameof(dnsResolver));
+        var (extra, _) = NormalizeAdditionalPorts(allowedAdditionalPorts);
+        _allowedPorts = [.. StandardWebPorts, .. extra];
+        var orderedPorts = _allowedPorts.OrderBy(p => p).Select(p => p.ToString(CultureInfo.InvariantCulture)).ToArray();
+        _allowedPortsDisplay = orderedPorts.Length > 1
+            ? $"{string.Join(", ", orderedPorts[..^1])}, and {orderedPorts[^1]}"
+            : string.Join(", ", orderedPorts);
+    }
+
+    public static (IReadOnlyList<int> Allowed, IReadOnlyList<string> Warnings) NormalizeAdditionalPorts(IEnumerable<int>? configured)
+    {
+        if (configured is null)
+        {
+            return ([], []);
+        }
+
+        var allowed = new SortedSet<int>();
+        var warnings = new List<string>();
+        foreach (var port in configured)
+        {
+            if (port is < 1 or > 65535)
+            {
+                warnings.Add($"Security:AllowedOutboundWebPorts ignores invalid port {port.ToString(CultureInfo.InvariantCulture)} (must be between 1 and 65535).");
+                continue;
+            }
+
+            if (port is 80 or 443 or 8080 or 8443)
+            {
+                continue;
+            }
+
+            if (ForbiddenInfrastructurePorts.Contains(port))
+            {
+                warnings.Add($"Security:AllowedOutboundWebPorts ignores non-web service port {port.ToString(CultureInfo.InvariantCulture)}.");
+                continue;
+            }
+
+            allowed.Add(port);
+        }
+
+        return ([.. allowed], warnings);
     }
 
     public bool IsBlockedIpAddress(IPAddress address)
@@ -63,9 +120,10 @@ public sealed class SsrfGuard : ISsrfGuard
 
         if (!IsAllowedWebPort(uri.Port))
         {
+            var portText = uri.Port.ToString(CultureInfo.InvariantCulture);
             return new SsrfValidationResult(
                 false,
-                $"Port {uri.Port.ToString(CultureInfo.InvariantCulture)} is blocked by SSRF policy. Only web ports 80, 443, 8080, and 8443 are permitted.",
+                $"Port {portText} is blocked by SSRF policy (allowed web ports: {_allowedPortsDisplay}). The link was not opened — look up its domain or IP in Threat Intelligence, ask a PlatformAdmin to allow port {portText} via Security:AllowedOutboundWebPorts if legitimate, or inspect it in an isolated browser outside NineLives.",
                 []);
         }
 
@@ -156,7 +214,7 @@ public sealed class SsrfGuard : ISsrfGuard
         return new SsrfValidationResult(true, null, resolvedStrings);
     }
 
-    private static bool IsAllowedWebPort(int port) => port is 80 or 443 or 8080 or 8443;
+    private bool IsAllowedWebPort(int port) => _allowedPorts.Contains(port);
 
     private static bool IsBlockedHostname(string normalizedHost)
     {

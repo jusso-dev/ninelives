@@ -313,7 +313,9 @@ public sealed record SystemStatusResponse(
     IReadOnlyList<string> Warnings,
     StorageHealth Storage,
     IReadOnlyList<SystemSetting> Settings,
-    IReadOnlyList<CaseSource> Sources);
+    IReadOnlyList<CaseSource> Sources,
+    IReadOnlyList<SystemSetting>? Jobs = null,
+    IReadOnlyList<SystemSetting>? Secrets = null);
 
 /// <summary>Something other than a person that can get in. No secrets.</summary>
 /// <param name="LimitedTo">The only permissions that it has of its roles, or the only address that it opens. Empty when nothing limits it.</param>

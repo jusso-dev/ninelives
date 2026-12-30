@@ -70,12 +70,31 @@ never_direct allow all
 
 Then `docker compose restart egress-proxy`. Compose does not notice that a file has changed, and Squid would go on asking directly.
 
-NineLives validates `OUTBOUND_PROXY_URL` at start-up (warning in **System → Settings to correct** if it is missing `http://`/`https://` or points to container loopback), displays the sanitized proxy address under **System → Settings**, and probes TCP reachability to it when you click **System → Check Connections**.
+NineLives validates `OUTBOUND_PROXY_URL` at start-up (warning in **System → Settings to correct** if it is missing `http://`/`https://` or points to container loopback), runs a non-blocking initial proxy probe without delaying console start-up, displays the sanitized proxy address under **System → Settings in force**, and checks both TCP reachability and `HTTP 407 Proxy Authentication Required` challenges whenever you click **System → Check Connections** or the 2-minute background connection watch retries a failing proxy. A transient proxy outage clears automatically on the next 2-minute watch tick once the proxy answers again; an `HTTP 407` sign-in refusal stays flagged until you include credentials in `OUTBOUND_PROXY_URL` (or allow NineLives without proxy authentication) and re-check or let the watch retry.
 
 - **The proxy has to refuse addresses inside your network.** NineLives checks where a name leads before it opens a link, but the proxy looks the name up again and could get another answer.
 - **NineLives needs a DNS server that knows public names,** because it does not open a link whose address it cannot check. Such a link is Unknown.
 - **Give Caddy [a certificate of your own](/getting-started/quickstart#a-certificate-of-your-own).** It does not ask Let's Encrypt through the proxy.
 - A proxy that opens TLS connections replaces their certificates, so NineLives has to [trust its certificate authority](/getting-started/quickstart#trusting-the-certificate-of-kasm), as it does with that of Kasm. It cannot judge the certificate of a site any more.
+
+## Allowing an extra outbound web port
+
+By default, link inspection (`POST /api/v1/inspect/url`) and detonation chamber targets only open standard web ports: **`80`, `443`, `8080`, and `8443`**. Any other port is refused (`Suspicious`, listed under **Not Checked**) so a crafted link cannot probe non-web TCP services.
+
+If your organisation receives legitimate mail pointing to an external web portal on another public port (for example `:8444` or `:9443`), a `PlatformAdmin` can allow it in `docker-compose.override.yml` (default empty; `docker-compose.yml` does not map indexed list keys from `.env`):
+
+```yaml
+services:
+  ninelives-api:
+    environment:
+      Security__AllowedOutboundWebPorts__0: "8444"
+```
+
+Recreate `ninelives-api` (`docker compose up -d --no-build`) so the new list takes effect, and verify **System → Settings in force → Allowed outbound web ports**.
+
+- **Private/internal IPs and DNS rebinding stay blocked** on every configured port.
+- **Well-known non-web service ports** (`20`, `21`, `22`, `23`, `25`, `53`, `69`, `110`, `111`, `135`, `137`–`139`, `143`, `161`, `162`, `389`, `445`, `465`, `514`, `587`, `636`, `993`, `995`, `1433`, `1521`, `2049`, `2375`, `2376`, `2379`, `2380`, `3306`, `3389`, `5432`, `5900`, `6379`, `6443`, `9200`, `9300`, `10250`, `11211`, `27017`) and out-of-range values are always ignored with a warning in **System → Settings to correct**.
+- If you run legacy Neko chambers (`KASM_ENABLED=false`) behind `deploy/squid/squid.conf`, also add the port to `acl Safe_ports port …` in `squid.conf` and restart `egress-proxy`.
 
 ## Monitoring
 

@@ -25,6 +25,14 @@ For analysts who also look at suspicious pages as their visitors do, in a dispos
 
 The history of the case, its report and the audit ledger say who has started, opened and burned which browser, and when.
 
+## Sandbox evasion and credential traps
+
+The **Detonation chambers** view displays a permanent safety reminder before you open any browser:
+
+- **Never enter real passwords, session cookies, or MFA codes inside a chamber.** A malicious page inside the chamber can capture every keystroke, even if it displays a convincing Microsoft Entra, Okta, or NineLives "session expired" prompt. If you need to test whether a form submits credentials, enter obviously fake test data only (such as `test-user@example.invalid` / `not-a-real-password`).
+- **A harmless page inside a chamber does not prove a link is safe.** Phishing kits often detect datacenter egress IPs, fresh browser profiles, time zones, or automated browsers and serve a benign decoy page (or redirect to a legitimate website) while serving the real credential harvester only to residential or targeted corporate visitors. Always weigh the email headers, sender authentication, lookalike domain, and Threat Intelligence alongside what the chamber displays.
+- **Non-standard ports (`80`, `443`, `8080`, `8443` by default):** Chambers refuse URLs on non-standard TCP ports unless a [PlatformAdmin](/roles/platform-admin) explicitly adds that public port via `Security:AllowedOutboundWebPorts` (see [Links and text](/actions/phishing-triage#what-ninelives-does-not-open)).
+
 ## When a chamber will not start
 
 - **All places are taken:** There are only a few places, five unless you change `Kasm:MaxConcurrentChambers`. The message says who has them and when the next one ends.

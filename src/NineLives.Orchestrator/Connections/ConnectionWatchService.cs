@@ -9,13 +9,28 @@ namespace NineLives.Orchestrator.Connections;
 /// </summary>
 public sealed class ConnectionWatchService(ConnectionMonitor monitor, ConnectionChecker checker, TimeProvider clock, ILogger<ConnectionWatchService> logger) : BackgroundService
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
-    private static readonly string[] Watched = [ConnectionMonitor.Entra, ConnectionMonitor.Sentinel, ConnectionMonitor.Defender, ConnectionMonitor.Kasm, ConnectionMonitor.Cyberbro];
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(2);
+    private static readonly string[] Watched = [ConnectionMonitor.Entra, ConnectionMonitor.Sentinel, ConnectionMonitor.Defender, ConnectionMonitor.Kasm, ConnectionMonitor.Cyberbro, ConnectionMonitor.OutboundProxy];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
         {
+            // Probe a configured outbound proxy shortly after startup without blocking the console from serving requests,
+            // so a broken or 407-requiring proxy is visible on System right away and clears automatically when it recovers.
+            var (proxyUri, proxyWarning) = NineLives.Core.Services.OutboundProxy.InspectEnvironment();
+            if (proxyUri is not null || proxyWarning is not null)
+            {
+                try
+                {
+                    await checker.CheckAsync(stoppingToken, [ConnectionMonitor.OutboundProxy]).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Initial outbound proxy check failed.");
+                }
+            }
+
             while (true)
             {
                 await Task.Delay(Interval, clock, stoppingToken).ConfigureAwait(false);

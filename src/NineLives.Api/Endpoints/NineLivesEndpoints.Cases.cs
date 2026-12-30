@@ -254,11 +254,20 @@ public static partial class NineLivesEndpoints
             .RequirePermission(NineLivesPermissions.CasesRead);
 
         // Otherwise somebody learns by chance that their case has a new owner or their decision was corrected
-        app.MapGet("/api/v1/cases/changes", async (HttpContext http, IAuditAndCaseStore store, CancellationToken ct) =>
+        app.MapGet("/api/v1/cases/changes", async (HttpContext http, int? days, IAuditAndCaseStore store, CancellationToken ct) =>
         {
-            const int days = 14;
-            return RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
-                : Results.Ok(await store.GetChangesByOthersAsync(principal!.Email, DateTimeOffset.UtcNow.AddDays(-days), ct));
+            const int defaultDays = 14;
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (RefuseUnlessInRange("days", days, 1, 90) is { } refusal)
+            {
+                return refusal;
+            }
+
+            return Results.Ok(await store.GetChangesByOthersAsync(principal!.Email, DateTimeOffset.UtcNow.AddDays(-(days ?? defaultDays)), ct));
         }).RequirePermission(NineLivesPermissions.CasesRead);
 
         // Who can be given a case. A name with a typing error belongs to nobody, and the case would be in no one's list.
@@ -587,9 +596,12 @@ public static partial class NineLivesEndpoints
                 AuditActor.From(principal!, http.GetClientIp()), "case.export.report", "InvestigationCase", caseId, "Success",
                 new() { ["verdict"] = found.Verdict.ToString(), ["status"] = found.Status.ToString(), ["activityCount"] = (found.Activity?.Count ?? 0).ToString(CultureInfo.InvariantCulture), ["notes"] = notes is false ? "left out" : "included" }));
             var ledger = notes is not false && principal!.HasPermission(NineLivesPermissions.AuditRead) ? (await store.SearchAuditAsync(new AuditQuery(CaseId: caseId, IsExport: true), ct)).Entries.Reverse().ToList() : [];
+            var otherCampaignReports = !string.IsNullOrWhiteSpace(found.CampaignKey)
+                ? await store.CountCampaignSiblingsAsync(found.CampaignKey, found.CaseId, ct)
+                : 0;
             http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
             return Results.File(
-                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl, ledger), withNotes: notes is not false),
+                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl, ledger), withNotes: notes is not false, otherCampaignReports: otherCampaignReports),
                 "text/html; charset=utf-8",
                 $"{found.CaseId}-report.html");
         }).RequirePermission(NineLivesPermissions.CasesRead);

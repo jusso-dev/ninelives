@@ -188,7 +188,7 @@ builder.Services.AddHttpClient(CaseNotificationService.ClientName, client =>
 // Core analysis & cryptography services
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IIocExtractor, IocExtractor>();
-builder.Services.AddSingleton<ISsrfGuard, SsrfGuard>();
+builder.Services.AddSingleton<ISsrfGuard>(services => new SsrfGuard(services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value.AllowedOutboundWebPorts));
 builder.Services.AddSingleton<IIndicatorPolicy, IndicatorPolicy>();
 builder.Services.AddSingleton<IPhishingInspector>(services => new PhishingInspector(
     services.GetRequiredService<ISsrfGuard>(), services.GetRequiredService<IStaticArtifactAnalyzer>(), services.GetRequiredService<IOptions<DefenderOptions>>().Value.ProtectedDomains));

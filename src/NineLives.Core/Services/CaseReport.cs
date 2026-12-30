@@ -24,7 +24,8 @@ public static class CaseReport
     private static readonly HtmlEncoder Encoder = HtmlEncoder.Create(UnicodeRanges.All);
 
     /// <param name="withNotes">False for readers outside the team: without the history, and without what people have written.</param>
-    public static byte[] Write(InvestigationCase investigationCase, CaseReportOrigin origin, bool withNotes = true)
+    /// <param name="otherCampaignReports">How many other cases in NineLives hold reports of the same email.</param>
+    public static byte[] Write(InvestigationCase investigationCase, CaseReportOrigin origin, bool withNotes = true, int otherCampaignReports = 0)
     {
         ArgumentNullException.ThrowIfNull(investigationCase);
         ArgumentNullException.ThrowIfNull(origin);
@@ -49,7 +50,7 @@ public static class CaseReport
         WriteEmails(page, investigationCase);
         WriteExplanation(page, investigationCase.Verdict, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
         WriteExposure(page, investigationCase.Exposure);
-        WriteCopies(page, investigationCase.EmailCopies);
+        WriteCopies(page, investigationCase.EmailCopies, otherCampaignReports);
         WriteMeasures(page, investigationCase, withNotes, origin.Entry.TimestampUtc);
         WriteEvidence(page, investigationCase);
         if (withNotes)
@@ -83,10 +84,17 @@ public static class CaseReport
             }),
             ("Created", $"{Time(c.CreatedAtUtc)}, {c.CreatedBy}"),
             ("Assigned to", c.AssignedTo),
+            ("First closed", c.FirstResolution is { } first && first != c.Resolution ? $"{Time(first.ClosedAtUtc)}, {first.ClosedBy} ({first.Classification}{DescribeVerdictAtClose(first)})" : null),
+            ("Reopened", c.ReopenCount is > 0 and var reopens ? $"{reopens.ToString(CultureInfo.InvariantCulture)} {(reopens == 1 ? "time" : "times")}" : null),
             ("Closed", c.Resolution is { } closed ? $"{Time(closed.ClosedAtUtc)}, {closed.ClosedBy}" : null)
         ]);
         page.Append("</header>\n");
     }
+
+    private static string DescribeVerdictAtClose(CaseResolution res) =>
+        res.Verdict is { } v
+            ? res.RiskScore is { } s ? $", automated verdict {v} {s.ToString(CultureInfo.InvariantCulture)}/100" : $", automated verdict {v}"
+            : string.Empty;
 
     private static string Describe(CaseClassification classification) => classification switch
     {
@@ -100,11 +108,22 @@ public static class CaseReport
     {
         if (c.Resolution is not { } resolution)
         {
+            if (c.FirstResolution is { } earlierOpen)
+            {
+                Heading(page, "Earlier decision before reopening");
+                Paragraph(page, $"First closed on {Time(earlierOpen.ClosedAtUtc)} by {earlierOpen.ClosedBy} as {earlierOpen.Classification}{DescribeVerdictAtClose(earlierOpen)}: {earlierOpen.Comment}");
+            }
+
             return;
         }
 
         Heading(page, "Conclusion of the analyst");
         page.Append("<p class=\"text\">").Append(Text(resolution.Comment)).Append("</p>\n");
+        if (c.FirstResolution is { } first && first != resolution)
+        {
+            var label = c.ReopenCount is > 0 ? "Earlier decision before reopening" : "Earlier decision";
+            Paragraph(page, $"{label}: closed on {Time(first.ClosedAtUtc)} by {first.ClosedBy} as {first.Classification}{DescribeVerdictAtClose(first)} — {first.Comment}");
+        }
         if (resolution.MaliciousIndicators is { } bad && (bad.Count > 0 || resolution.HasNamedIndicators))
         {
             Paragraph(page, bad.Count == 0 ? "None of the indicators was named as malicious." : $"{(resolution.HasNamedIndicators ? "Named as malicious" : "Malicious, as the checks have found")}: {string.Join(", ", bad.Select(CaseExplainer.Defang))}.");
@@ -182,14 +201,24 @@ public static class CaseReport
         }
     }
 
-    private static void WriteCopies(StringBuilder page, EmailCopies? copies)
+    private static void WriteCopies(StringBuilder page, EmailCopies? copies, int otherCampaignReports)
     {
-        if (copies is null)
+        if (copies is null && otherCampaignReports <= 0)
         {
             return;
         }
 
         Heading(page, "Who got the email");
+        if (otherCampaignReports > 0)
+        {
+            Paragraph(page, $"{otherCampaignReports.ToString(CultureInfo.InvariantCulture)} other {(otherCampaignReports == 1 ? "report" : "reports")} of this same email {(otherCampaignReports == 1 ? "is" : "are")} also recorded in NineLives.");
+        }
+
+        if (copies is null)
+        {
+            return;
+        }
+
         Paragraph(page, $"{copies.Summarise()} Searched on {Time(copies.SearchedAtUtc)}.");
         var delivered = copies.Delivered()
             .Concat(copies.Copies.Where(c => !c.IsCertain && (c.RemovedAtUtc is not null || c.ReturnedAtUtc is not null)))
@@ -263,7 +292,7 @@ public static class CaseReport
             WriteTable(page, ["Address", "Led to", "Verdict", "What was found"], c.PhishingInspections.Select(i => (IReadOnlyList<string?>)
             [
                 CaseExplainer.Defang(i.OriginalUrl), i.FinalUrl is null || i.FinalUrl == i.OriginalUrl ? null : CaseExplainer.Defang(i.FinalUrl),
-                i.HttpStatusCode == 0 ? "No answer" : i.Verdict.ToString(), string.Join("\n", i.Findings)
+                !string.IsNullOrWhiteSpace(i.BlockedReason) ? "Not opened" : i.HttpStatusCode == 0 ? "No answer" : i.Verdict.ToString(), string.Join("\n", i.Findings)
             ]).ToList(), "links");
         }
 

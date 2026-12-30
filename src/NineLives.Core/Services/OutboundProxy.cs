@@ -80,4 +80,33 @@ public sealed class OutboundProxy(IWebProxy proxy) : IWebProxy
 
         return (clean, null);
     }
+
+    /// <summary>
+    /// Returns the sanitized proxy URI, an optional Basic <c>Proxy-Authorization</c> header value derived from embedded
+    /// credentials (never logged or returned to callers), and any configuration warning.
+    /// </summary>
+    public static (Uri? ProxyUri, string? BasicAuthHeader, string? Warning) InspectEnvironmentForCheck(Func<string, string?>? getEnv = null)
+    {
+        getEnv ??= Environment.GetEnvironmentVariable;
+        var (clean, warning) = InspectEnvironment(getEnv);
+        if (clean is null)
+        {
+            return (null, null, warning);
+        }
+
+        var raw = EnvVarNames
+            .Select(getEnv)
+            .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))
+            ?.Trim();
+        string? basicAuth = null;
+        if (!string.IsNullOrWhiteSpace(raw) && Uri.TryCreate(raw, UriKind.Absolute, out var parsed) && parsed.UserInfo.Length > 0)
+        {
+            var sep = parsed.UserInfo.IndexOf(':');
+            var user = Uri.UnescapeDataString(sep >= 0 ? parsed.UserInfo[..sep] : parsed.UserInfo);
+            var pass = sep >= 0 ? Uri.UnescapeDataString(parsed.UserInfo[(sep + 1)..]) : string.Empty;
+            basicAuth = "Basic " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{user}:{pass}"));
+        }
+
+        return (clean, basicAuth, warning);
+    }
 }

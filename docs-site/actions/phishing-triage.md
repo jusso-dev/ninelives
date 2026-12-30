@@ -41,15 +41,27 @@ Links, domains, IP addresses, email addresses, hashes (MD5, SHA-1, SHA-256) and 
 
 ## What NineLives does not open
 
-A link must not lead NineLives into your own network, whoever has sent it. Before each request, and again after each redirect, it looks at where the name leads, and refuses private, local and reserved addresses.
+A link must not lead NineLives into your own network or touch non-web services, whoever has sent it. Before each request, and again after each redirect, it checks both the TCP port and where the hostname resolves, refusing private, local, reserved addresses, and non-web ports.
+
+By default, NineLives only opens standard web ports: **`80`, `443`, `8080`, and `8443`**. Both initial links and redirect hops (for example, a normal `:443` tracker redirecting to `:8444`) are refused if their port is outside that list.
 
 | Link | Result |
 | :--- | :--- |
 | To an address inside a network, such as `10.1.1.1`, `intranet` or `files.local`, or to your own domains in `Defender__ProtectedDomains` | **Unknown.** Emails in an organisation lead to its own servers every day. |
-| A redirect into a private network, or a link to the service of a cloud that gives out passwords | Counts as an attack. |
+| A redirect into a private network, or a link to the service of a cloud that gives out passwords | **Suspicious** (+40 points) and listed under **Not Checked**. Counts as an attack. |
+| To a non-standard TCP port on a public host (for example `:8444`, `:3000`, `:22`, `:2375`) — or any redirect from `:80`/`:443` to a non-standard port | **Suspicious** (+40 points, never `Benign` and never auto-closed). Listed under **Not Checked** with the blocked port and safe next steps. Direct links to internal-network hosts (such as `http://10.0.0.1:22/`) remain **Unknown** (`0`) unless a redirect leads there or targets cloud metadata. |
 | To a host that no longer exists | Says so. Phishing sites are often gone within hours. |
 
+**How to inspect a blocked non-standard port safely:**
+1. Look up the domain or IP in **Threat Intelligence** (`Enrich`) and search **Defender** exposure without opening the port.
+2. If the port belongs to a legitimate external web portal your users receive mail from, a [PlatformAdmin](/roles/platform-admin) can add it with `Security__AllowedOutboundWebPorts__0=8444` (see [Operate it](/getting-started/operations#allowing-an-extra-outbound-web-port)). Private/internal IPs, DNS rebinding, and non-web service ports (`22`, `25`, `2375`, `3306`, `6379`, `10250`, etc.) remain strictly blocked even when extra web ports are configured.
+3. For a suspicious phishing link on an unapproved port, inspect it in a separate isolated browser outside NineLives — do not assume the email is harmless just because the page was not fetched.
+
 A refused link that somebody has entered is in the audit ledger as `phishing.inspect.blocked_ssrf`, and Sentinel can [alert on it](/integrations/sentinel-soar). One that has arrived in an email or an incident is there only when it counts as an attack. The entry names whoever brought the email in, who has not entered the link.
+
+::: info Misleading email formatting and direction-override characters
+Attackers sometimes disguise file names, sender names, subjects, or links using hidden Unicode right-to-left override/isolate characters (such as `U+202E` RLO so `Invoice_\u202efdp.exe` appears as `Invoice_exe.pdf`) or pad subjects to hundreds of characters to push real alerts out of sight. NineLives strips invisible direction characters from case titles, comments, and extracted URLs, truncates overlong subjects in summary findings, and raises **`NL-MAIL-017` (`Email_Uses_Direction_Override`, High, `T1036.002`)** whenever an `.eml` or `.msg` email uses directional override/isolate characters (including HTML numeric entities) so it can never be scored `Benign`.
+:::
 
 ## How a link is judged
 

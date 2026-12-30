@@ -41,6 +41,8 @@ public static class StartupConfigurationValidator
         var warnings = new List<string>();
 
         ValidateSecurity(security, errors, warnings);
+        var (_, portWarnings) = Core.Services.SsrfGuard.NormalizeAdditionalPorts(security.AllowedOutboundWebPorts);
+        warnings.AddRange(portWarnings);
         ValidateSaml(saml, security, errors, warnings);
 
         CheckSharedSecret("Sentinel:WebhookHmacSecret", sentinel.WebhookHmacSecret, errors, warnings);

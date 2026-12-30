@@ -258,7 +258,15 @@
             <section class="deck deck-flush hidden" aria-labelledby="changesHeading" id="changesCard">
               <header class="deck-title-bar">
                 <h3 id="changesHeading">Changed by others <span class="count" id="changesCount"></span></h3>
-                <button class="btn btn-ghost btn-sm" type="button" id="changesSeenBtn">Mark All as Seen</button>
+                <span class="btn-group">
+                  <select id="changesDaysSelect" class="filter-select" aria-label="Lookback period for colleague changes">
+                    <option value="14">Last 14 days</option>
+                    <option value="30">Last 30 days</option>
+                    <option value="60">Last 60 days</option>
+                    <option value="90">Last 90 days</option>
+                  </select>
+                  <button class="btn btn-ghost btn-sm" type="button" id="changesSeenBtn">Mark All as Seen</button>
+                </span>
               </header>
               <ul class="case-list" id="changesList" data-testid="changes-list"></ul>
             </section>
@@ -520,6 +528,7 @@
             </form>
           </div>
 
+          <p class="deck-note" id="chambersSafetyNote" data-testid="chambers-safety-note">Never enter real passwords or MFA codes inside a chamber — pages can read everything you type, even if they imitate Microsoft Entra or NineLives. Some phishing pages detect sandboxes and show a harmless decoy, so a clean page does not prove a link is safe.</p>
           <p class="response-notice response-notice-warn hidden" id="chambersNotice" role="alert"></p>
 
           <div class="table-wrap" tabindex="0" role="region" aria-label="Detonation chambers">
@@ -903,6 +912,28 @@
             <div class="table-wrap" tabindex="0" role="region" aria-label="Table of settings">
               <table class="settings-table">
                 <tbody id="settingsBody" data-testid="settings-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="deck deck-flush hidden" aria-labelledby="jobsHeading" id="jobsDeck">
+            <header class="deck-title-bar">
+              <h3 id="jobsHeading">Background jobs</h3>
+            </header>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Scheduled background jobs">
+              <table class="settings-table">
+                <tbody id="jobsBody" data-testid="jobs-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="deck deck-flush hidden" aria-labelledby="secretsHeading" id="secretsDeck">
+            <header class="deck-title-bar">
+              <h3 id="secretsHeading">Secrets and credentials</h3>
+            </header>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Configured secrets inventory">
+              <table class="settings-table">
+                <tbody id="secretsBody" data-testid="secrets-body"></tbody>
               </table>
             </div>
           </section>

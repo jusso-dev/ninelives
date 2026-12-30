@@ -59,6 +59,12 @@ public sealed class NineLivesSecurityOptions
     public long MaxSampleSizeBytes { get; set; } = DefaultMaxSampleSizeBytes;
 
     public long EffectiveMaxSampleSizeBytes => MaxSampleSizeBytes > 0 ? MaxSampleSizeBytes : DefaultMaxSampleSizeBytes;
+
+    /// <summary>
+    /// Additional public TCP web ports (beyond 80, 443, 8080, 8443) that link inspection and detonation chambers may open.
+    /// Private/internal IP, loopback, link-local, metadata, and DNS rebinding blocks always remain enforced.
+    /// </summary>
+    public List<int> AllowedOutboundWebPorts { get; set; } = [];
 }
 
 public sealed class ScopedApiKeyConfig

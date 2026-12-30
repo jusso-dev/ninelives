@@ -28,7 +28,7 @@ public static partial class NineLivesEndpoints
                 : warnings.All;
 
             return Results.Ok(new SystemStatusResponse(
-                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor, warnings), allWarnings, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
+                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor, warnings), allWarnings, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct), DescribeJobs(settings, shipper), DescribeSecrets(settings)));
         }).RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Asks each service once, and only reads (plus re-runs the Neko firewall probe in parallel when legacy Neko is active)
@@ -48,20 +48,6 @@ public static partial class NineLivesEndpoints
             }
 
             var results = new List<ConnectionCheck>(await serviceCheckTask);
-            var (proxyUri, _) = OutboundProxy.InspectEnvironment();
-            var proxyCheck = results.FirstOrDefault(r => r.Name == ConnectionMonitor.OutboundProxy);
-            if (proxyCheck is not null)
-            {
-                var proxyHost = proxyUri is not null ? OutboundProxy.DisplayUrl(proxyUri) : "env";
-                if (proxyCheck.Problem is null)
-                {
-                    monitor.Succeeded(ConnectionMonitor.OutboundProxy, proxyHost);
-                }
-                else
-                {
-                    monitor.Failed(ConnectionMonitor.OutboundProxy, proxyHost, proxyCheck.Problem, isOutage: true);
-                }
-            }
 
             if (firewallTask is not null)
             {
@@ -148,10 +134,13 @@ public static partial class NineLivesEndpoints
             : proxyWarning is not null
                 ? "Invalid (check warnings)"
                 : "Direct (no proxy)";
+        var (extraPorts, _) = SsrfGuard.NormalizeAdditionalPorts(security.AllowedOutboundWebPorts);
+        var allPorts = SsrfGuard.StandardWebPorts.Concat(extraPorts).OrderBy(p => p).Select(p => p.ToString(CultureInfo.InvariantCulture));
         return
         [
             new("Your domains", domains.Count > 0 ? string.Join(", ", domains) : "None are set"),
             new("Outbound proxy", outboundProxyValue),
+            new("Allowed outbound web ports", string.Join(", ", allPorts)),
             new("Closed cases", storage.DeleteClosedCasesAfterDays > 0 ? $"Deleted {Count(storage.DeleteClosedCasesAfterDays, "day")} after the last change" : "Kept for ever"),
             new("Copy of the ledger in Sentinel", !shipper.CanShipAudit ? "Off" : waiting == 0 ? "Up to date" : $"{Count(waiting, "entry").Replace("entrys", "entries", StringComparison.Ordinal)} waiting"),
             new("Sessions", admins == everybody ? $"End after {Duration(everybody)}" : $"End after {Duration(everybody)}, those of administrators after {Duration(admins)}"),
@@ -162,6 +151,52 @@ public static partial class NineLivesEndpoints
             new("Quarantined chambers", hold > 0 ? $"Kept for {Count(hold, "hour")}" : "End when their own time is over"),
             new("Largest file", $"{(security.EffectiveMaxSampleSizeBytes / (1024.0 * 1024)).ToString("0.#", CultureInfo.InvariantCulture)} MiB"),
             new("Requests", security.RateLimitRequestsPerMinute > 0 ? $"At most {security.RateLimitRequestsPerMinute.ToString(CultureInfo.InvariantCulture)} a minute for each API key, and three times as many for each person" : "Not limited")
+        ];
+    }
+
+    /// <summary>Internal background tasks running in NineLives so an administrator taking over knows every scheduled job.</summary>
+    private static IReadOnlyList<SystemSetting> DescribeJobs(SettingsInForce settings, ISentinelSoarClient shipper) =>
+    [
+        new("Chamber expiry & teardown reaper", "Every 30 seconds — burns expired or terminating chambers and expires quarantine holds"),
+        new("Connection recovery watch", "Every 2 minutes — retries failing external connections (including outbound proxy) until they recover"),
+        new("Audit ledger integrity watch", "Every 5 minutes (full chain every 15 minutes) — verifies the SHA-256 audit hash chain and database disk space"),
+        new("Closed-case retention sweep", settings.Storage.DeleteClosedCasesAfterDays > 0
+            ? $"Every 6 hours — deletes closed cases untouched for {settings.Storage.DeleteClosedCasesAfterDays.ToString(CultureInfo.InvariantCulture)} days"
+            : "Idle — closed cases are kept forever (Storage:DeleteClosedCasesAfterDays is 0)"),
+        new("Sentinel audit ledger shipping", shipper.CanShipAudit
+            ? "Every 1 minute (backoff up to 15 minutes on errors) — ships new audit ledger entries to the Sentinel Data Collection Rule"
+            : "Off — Sentinel DCR endpoint or immutable ID is not configured"),
+        new("Microsoft Teams alert queue", settings.Notifications.Address is not null
+            ? "Active — sends case alerts to the configured Teams workflow webhook"
+            : "Off — NOTIFICATIONS_WEBHOOK_URL is not configured")
+    ];
+
+    /// <summary>Inventory of which secrets and credentials are configured (presence only — never values).</summary>
+    private static IReadOnlyList<SystemSetting> DescribeSecrets(SettingsInForce settings)
+    {
+        var (security, saml, kasm, sentinel, defender, notifications) =
+            (settings.Security, settings.Saml, settings.Kasm, settings.Sentinel, settings.Defender, settings.Notifications);
+        static string Status(bool isSet, string envHint) => isSet ? $"Configured ({envHint})" : $"Not set ({envHint})";
+        var activeApiKeys = security.ApiKeys.Count(k => !string.IsNullOrWhiteSpace(k.Secret));
+        return
+        [
+            new("Session & chamber encryption key", Status(!string.IsNullOrWhiteSpace(security.SessionEncryptionKeyBase64), "SECURITY_SESSION_ENCRYPTION_KEY_BASE64")),
+            new("API keys", activeApiKeys > 0
+                ? $"{activeApiKeys.ToString(CultureInfo.InvariantCulture)} configured (SOAR_API_KEY_SECRET / Security__ApiKeys__*) — see Access control -> Keys and tokens"
+                : "None configured (SOAR_API_KEY_SECRET / Security__ApiKeys__0__Secret)"),
+            new("SAML IdP signing certificate(s)", Status(IdpCertificates.LastExpiryUtc(saml.IdpSigningCertificatesPem) is not null, "SAML2_IDP_SIGNING_CERT_PEM / SAML2_IDP_SIGNING_CERT_PEM_NEXT")),
+            new("Metrics bearer token", Status(!string.IsNullOrWhiteSpace(security.MetricsToken), "SECURITY_METRICS_TOKEN")),
+            new("Firewall block-list token", Status(!string.IsNullOrWhiteSpace(security.BlockListToken), "SECURITY_BLOCK_LIST_TOKEN")),
+            new("Kasm API credentials", kasm.Enabled
+                ? Status(!string.IsNullOrWhiteSpace(kasm.ApiKey) && !string.IsNullOrWhiteSpace(kasm.ApiKeySecret), "KASM_API_KEY / KASM_API_KEY_SECRET")
+                : "Not used (KASM_ENABLED=false)"),
+            new("Azure Entra / Sentinel / Defender auth", !(sentinel.Enabled || defender.Enabled)
+                ? "Not used (Sentinel and Defender off)"
+                : sentinel.UseManagedIdentity
+                    ? "Managed Identity (SENTINEL_USE_MANAGED_IDENTITY=true)"
+                    : Status(!string.IsNullOrWhiteSpace(sentinel.ClientSecret), "SENTINEL_CLIENT_SECRET")),
+            new("Sentinel webhook HMAC secret", Status(!string.IsNullOrWhiteSpace(sentinel.WebhookHmacSecret), "SENTINEL_WEBHOOK_HMAC_SECRET")),
+            new("Microsoft Teams workflow webhook", Status(notifications.Address is not null, "NOTIFICATIONS_WEBHOOK_URL"))
         ];
     }
 }

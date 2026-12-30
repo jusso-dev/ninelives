@@ -78,8 +78,8 @@ public sealed class SandboxIsolationTests
         Assert.Equal(ChamberStatus.Running, (await store.GetChamberAsync(ch3.ChamberId))!.Status);
         Assert.Equal(ChamberStatus.Quarantined, (await store.GetChamberAsync(ch4.ChamberId))!.Status);
 
-        // Chamber authorize now rejects lee's old tokens for burned chambers AND even for still-running ch3
-        Assert.Equal(HttpStatusCode.Forbidden, (await anon.GetAsync($"/api/v1/chambers/{ch1.ChamberId}/authorize?token={Uri.EscapeDataString(ch1Token)}")).StatusCode);
+        // Chamber authorize now rejects lee's old tokens before checking chamber status (uniform 401 SessionEnded, no status oracle)
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync($"/api/v1/chambers/{ch1.ChamberId}/authorize?token={Uri.EscapeDataString(ch1Token)}")).StatusCode);
         using var ch3Auth = await anon.GetAsync($"/api/v1/chambers/{ch3.ChamberId}/authorize?token={Uri.EscapeDataString(leeCh3Token)}");
         Assert.Equal(HttpStatusCode.Unauthorized, ch3Auth.StatusCode);
         Assert.Contains("SessionEnded", await ch3Auth.Content.ReadAsStringAsync(), StringComparison.Ordinal);

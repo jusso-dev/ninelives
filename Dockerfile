@@ -6,7 +6,7 @@
 
 # --- Stage 1: Native AOT Compilation ---
 FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute-aot AS build
-ARG VERSION=1.2.9-dev
+ARG VERSION=1.2.10-dev
 WORKDIR /src
 
 # Copy solution/build metadata and project files first for optimal layer caching

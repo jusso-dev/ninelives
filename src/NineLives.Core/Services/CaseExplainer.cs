@@ -130,9 +130,17 @@ public static partial class CaseExplainer
             gaps.Add(links == 1 ? "The link was not opened." : opened == 0 ? $"None of the {links} links was opened." : $"{links - opened} of {links} links were not opened.");
         }
 
-        if (inspections.Count(i => i.HttpStatusCode == 0) is > 0 and var unreachable)
+        if (inspections.Count(i => i.HttpStatusCode == 0 && i.BlockedReason is null) is > 0 and var unreachable)
         {
             gaps.Add($"{Count(unreachable, "link")} did not answer, so the page itself was not seen.");
+        }
+
+        // Surface SSRF-blocked links (including direct non-standard ports and redirects from :80/:443 to odd ports or internal hosts)
+        // explicitly in "Not checked" so an analyst never mistakes an uninspected link for a clean one. Skip any inspection
+        // that already emits an AnalysisGap finding below (e.g. internal-network links) to avoid duplicate bullets.
+        foreach (var blocked in inspections.Where(i => !string.IsNullOrWhiteSpace(i.BlockedReason) && !i.Findings.Any(AnalysisGap.IsIn)))
+        {
+            gaps.Add($"{Defang(blocked.OriginalUrl)}: not opened — {blocked.BlockedReason}");
         }
 
         gaps.AddRange(inspections.SelectMany(i => i.Findings
@@ -159,7 +167,25 @@ public static partial class CaseExplainer
     /// <summary>The same for every address in a longer text, which is otherwise left as it is. Many programs also know links without "https://".</summary>
     /// <summary>Without what turns the direction of a text around or cannot be seen. Lines stay.</summary>
     public static string WithoutInvisible(string text) =>
-        string.Concat(text.Where(ch => ch == '\n' || !(char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B' or '\u200E' or '\u200F')));
+        string.Concat(text.Where(ch => ch == '\n' || !(char.IsControl(ch) || ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069') or '\u200B' or '\u200E' or '\u200F' or '\u061C')));
+
+    public static bool HasDirectionOverride(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        foreach (var ch in text)
+        {
+            if (ch is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069'))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public static string DefangText(string text) => Address().Replace(text, match => Defang(match.Value));
 
