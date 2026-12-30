@@ -59,7 +59,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     private readonly ConcurrentDictionary<string, DateTimeOffset> _revokedSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _endedPeople = new(StringComparer.OrdinalIgnoreCase);
     private volatile AuditVerificationResult? _lastVerification;
-    private volatile StorageHealth? _lastStorageHealth;
+    private readonly Lock _storageHealthGate = new();
+    private StorageHealth? _lastStorageHealth;
     private long _storageHealthVersion;
     private volatile VerifiedChain? _verifiedChain;
 
@@ -792,23 +793,36 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         var (free, size) = MeasureStorage();
-        Interlocked.Increment(ref _storageHealthVersion);
-        _lastStorageHealth = new StorageHealth(problem, free, size, DateTimeOffset.UtcNow);
+        var health = new StorageHealth(problem, free, size, DateTimeOffset.UtcNow);
+        lock (_storageHealthGate)
+        {
+            _storageHealthVersion++;
+            _lastStorageHealth = health;
+        }
     }
 
     private void ClearCachedStorageProblem()
     {
-        var current = _lastStorageHealth;
-        if (current?.Problem is not null)
+        lock (_storageHealthGate)
         {
-            Interlocked.Increment(ref _storageHealthVersion);
-            Interlocked.CompareExchange(ref _lastStorageHealth, null, current);
+            if (_lastStorageHealth?.Problem is not null)
+            {
+                _storageHealthVersion++;
+                _lastStorageHealth = null;
+            }
         }
     }
 
     public async Task<StorageHealth> GetStorageHealthAsync(TimeSpan maxAge, CancellationToken ct = default)
     {
-        StorageHealth? Known() => _lastStorageHealth is { } known && DateTimeOffset.UtcNow - known.CheckedAtUtc < maxAge ? known : null;
+        StorageHealth? Known()
+        {
+            lock (_storageHealthGate)
+            {
+                return _lastStorageHealth is { } known && DateTimeOffset.UtcNow - known.CheckedAtUtc < maxAge ? known : null;
+            }
+        }
+
         if (Known() is { } recent)
         {
             return recent;
@@ -818,20 +832,28 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await _probeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (Known() is { } cached)
+            long versionBefore;
+            lock (_storageHealthGate)
             {
-                return cached;
+                if (_lastStorageHealth is { } cached && DateTimeOffset.UtcNow - cached.CheckedAtUtc < maxAge)
+                {
+                    return cached;
+                }
+
+                versionBefore = _storageHealthVersion;
             }
 
-            var versionBefore = Volatile.Read(ref _storageHealthVersion);
             var probed = await ProbeStorageAsync(ct).ConfigureAwait(false);
-            if (Volatile.Read(ref _storageHealthVersion) == versionBefore)
+            lock (_storageHealthGate)
             {
-                _lastStorageHealth = probed;
-                return probed;
-            }
+                if (_storageHealthVersion == versionBefore)
+                {
+                    _lastStorageHealth = probed;
+                    return probed;
+                }
 
-            return _lastStorageHealth ?? probed;
+                return _lastStorageHealth ?? probed;
+            }
         }
         finally
         {
@@ -1003,6 +1025,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             """;
         cmd.Parameters.AddWithValue("$sequence_id", sequenceId);
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        ClearCachedStorageProblem();
     }
 
     public async Task<bool> RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default)

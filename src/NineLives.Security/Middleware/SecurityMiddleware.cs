@@ -773,7 +773,7 @@ public sealed class CsrfOriginValidationMiddleware
             (request.Path.StartsWithSegments("/api/v1/chambers", StringComparison.OrdinalIgnoreCase) && request.Path.Value!.EndsWith("/authorize", StringComparison.OrdinalIgnoreCase));
         var isVisit = request.Headers["Sec-Fetch-Mode"].ToString().Trim().Equals("navigate", StringComparison.OrdinalIgnoreCase) &&
             request.Headers["Sec-Fetch-Dest"].ToString().Trim().Equals("document", StringComparison.OrdinalIgnoreCase);
-        return isForVisitors ? !isVisit : request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
+        return isForVisitors ? !isVisit : request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) || request.Path.StartsWithSegments("/export", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsUnsafeMethod(string method) =>

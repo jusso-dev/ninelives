@@ -199,11 +199,11 @@ public sealed class Round6HardeningTests
             using var client = factory.CreateClient();
             using var analyzeReq = new HttpRequestMessage(HttpMethod.Post, "/analyze")
             {
-                // Include >64 KiB padding BEFORE observables and an adjacent form key (&engines=virustotal) to verify
-                // full-body scanning and per-field form decoding without merging adjacent parameters into URLs.
+                // Include >64 KiB padding BEFORE observables, URL secret query param + fragment, and an adjacent form key
+                // (&engines=virustotal) to verify full-body scanning, URL secret redaction, and per-field form decoding.
                 Content = new FormUrlEncodedContent([
                     new KeyValuePair<string, string>("padding", new string('A', 70_000)),
-                    new KeyValuePair<string, string>("observables", "https://secret-internal.example/doc\n198.51.100.77"),
+                    new KeyValuePair<string, string>("observables", "https://user:pass@secret-internal.example/doc?access_token=topsecret123#frag\n198.51.100.77"),
                     new KeyValuePair<string, string>("engines", "virustotal")
                 ])
             };
@@ -227,6 +227,9 @@ public sealed class Round6HardeningTests
             var analyzeAudit = Assert.Single(entries, e => e.Action == "cyberbro.live_ui.analyze");
             Assert.Equal("insider-key@automation.ninelives.local", analyzeAudit.Actor);
             Assert.Contains("hxxps://secret-internal[.]example/doc", analyzeAudit.DetailsJson);
+            Assert.DoesNotContain("topsecret123", analyzeAudit.DetailsJson);
+            Assert.DoesNotContain("user:pass", analyzeAudit.DetailsJson);
+            Assert.DoesNotContain("#frag", analyzeAudit.DetailsJson);
             Assert.DoesNotContain("engines=virustotal", analyzeAudit.DetailsJson);
             Assert.Contains("198[.]51[.]100[.]77", analyzeAudit.DetailsJson);
 
@@ -235,6 +238,69 @@ public sealed class Round6HardeningTests
             Assert.All(exports, e => Assert.Equal("analysis-999", e.ResourceId));
             Assert.Contains(exports, e => e.DetailsJson.Contains("/export/analysis-999", StringComparison.Ordinal) && e.DetailsJson.Contains("format=csv", StringComparison.Ordinal));
             Assert.Contains(exports, e => e.DetailsJson.Contains("/api/results/analysis-999", StringComparison.Ordinal));
+        }
+        finally
+        {
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+            {
+                if (File.Exists(dbPath + suffix)) File.Delete(dbPath + suffix);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CyberbroLiveProxy_ForeignFrameExportRejected_AndUpstreamFailureRecordsFailedOutcome()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"ninelives-r6-cb-fail-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Storage:SqliteConnectionString"] = $"Data Source={dbPath};Cache=Shared",
+                    ["Storage:AuditLogExportPath"] = string.Empty,
+                    ["Security:SessionEncryptionKeyBase64"] = ValidSessionKey,
+                    ["Security:RequireHttpsCookies"] = "false",
+                    ["Security:EnableDevBootstrapAuth"] = "true",
+                    ["Saml2:Enabled"] = "false",
+                    ["Kasm:Enabled"] = "false",
+                    ["Neko:DryRunMode"] = "true",
+                    ["Cyberbro:Enabled"] = "true",
+                    ["Cyberbro:BaseUrl"] = "http://127.0.0.1:1"
+                }));
+            });
+
+            using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+            using var loginReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/dev-login")
+            {
+                Content = new StringContent("{\"email\":\"ana@contoso.example\",\"displayName\":\"Ana\",\"roles\":[\"SocAnalyst\"]}", Encoding.UTF8, "application/json")
+            };
+            loginReq.Headers.Add("X-Requested-With", "NineLives");
+            using var loginResp = await client.SendAsync(loginReq);
+            Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
+
+            // A sibling-origin hidden iframe request to /export/* must be rejected 403 without writing an export audit entry.
+            using var foreignFrameReq = new HttpRequestMessage(HttpMethod.Get, "/export/analysis-999");
+            foreignFrameReq.Headers.Add("Sec-Fetch-Site", "same-site");
+            foreignFrameReq.Headers.Add("Sec-Fetch-Dest", "iframe");
+            using var foreignFrameResp = await client.SendAsync(foreignFrameReq);
+            Assert.Equal(HttpStatusCode.Forbidden, foreignFrameResp.StatusCode);
+
+            var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+            Assert.DoesNotContain(await store.GetAuditEntriesAsync(50), e => e.Action == "cyberbro.live_ui.export");
+
+            // When Cyberbro is enabled but unreachable, POST /analyze returns 502 and records outcome=Failed (not Success).
+            using var failedAnalyzeReq = new HttpRequestMessage(HttpMethod.Post, "/analyze")
+            {
+                Content = new FormUrlEncodedContent([new KeyValuePair<string, string>("observables", "198.51.100.88")])
+            };
+            failedAnalyzeReq.Headers.Add("X-Requested-With", "NineLives");
+            using var failedAnalyzeResp = await client.SendAsync(failedAnalyzeReq);
+            Assert.Equal(HttpStatusCode.BadGateway, failedAnalyzeResp.StatusCode);
+
+            var failedAudit = Assert.Single(await store.GetAuditEntriesAsync(50), e => e.Action == "cyberbro.live_ui.analyze");
+            Assert.Equal("Failed", failedAudit.Outcome);
         }
         finally
         {
@@ -264,6 +330,7 @@ public sealed class Round6HardeningTests
     [InlineData("https://portal.contoso.com/go", "https://portal.contoso.com/home", "https://portal.contoso.de/steal", false)]
     [InlineData("https://www.office365.com/go", "https://www.office365.com/home", "https://www.office365.co.uk/steal", false)]
     [InlineData("https://contoso.sharepoint.com/doc", "https://contoso.sharepoint.com/doc", "https://attacker.sharepoint.com/doc", false)]
+    [InlineData("https://contoso.sharepoint.com/doc", "https://contoso.sharepoint.com/doc", "https://attacker.blob.core.windows.net/page", false)]
     [InlineData("https://phish.example/go", "https://phish.example/decoy", "https://dev-12345.okta.com/login", false)]
     [InlineData("https://evil.pages.dev/go", "https://evil.pages.dev/decoy", "https://login.microsoftonline.com/common/oauth2", false)]
     [InlineData("https://evil-redirector.example/go", "https://evil-landing.org/decoy", "https://login.microsoftonline.com/common/oauth2", false)]

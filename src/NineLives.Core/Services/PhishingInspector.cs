@@ -97,7 +97,12 @@ public sealed class PhishingInspector : IPhishingInspector
             return WellKnownDomains.HaveSameOwner(host, other);
         }
 
-        if (BrandImpersonation.HaveSameBrand(root, otherRoot))
+        // Only treat two different registrable domains as the same brand when neither host is a customer-controlled
+        // site or multi-tenant hoster (e.g. contoso.sharepoint.com vs attacker.blob.core.windows.net are both on
+        // Microsoft domains but belong to different tenants).
+        if (!IsCustomerOrSharedHost(host) &&
+            !IsCustomerOrSharedHost(other) &&
+            BrandImpersonation.HaveSameBrand(root, otherRoot))
         {
             return true;
         }
@@ -118,12 +123,8 @@ public sealed class PhishingInspector : IPhishingInspector
 
         // Same non-brand vendor across .com and national ccTLDs (e.g. vendor.com <-> vendor.co.uk or vendor.de),
         // excluding hosters, shorteners, carriers, suspicious TLDs, and short generic labels.
-        if (!WellKnownDomains.SendsOn(host) &&
-            !WellKnownDomains.SendsOn(other) &&
-            !WellKnownDomains.HoldsWorkOfOthers(host) &&
-            !WellKnownDomains.HoldsWorkOfOthers(other) &&
-            !WellKnownDomains.IsSiteOfCustomer(host) &&
-            !WellKnownDomains.IsSiteOfCustomer(other) &&
+        if (!IsCustomerOrSharedHost(host) &&
+            !IsCustomerOrSharedHost(other) &&
             SplitRegistrableDomain(root) is { Label.Length: >= 4 } first &&
             SplitRegistrableDomain(otherRoot) is { Label.Length: >= 4 } second &&
             string.Equals(first.Label, second.Label, StringComparison.OrdinalIgnoreCase) &&
@@ -135,6 +136,11 @@ public sealed class PhishingInspector : IPhishingInspector
 
         return false;
     }
+
+    private static bool IsCustomerOrSharedHost(string host) =>
+        WellKnownDomains.SendsOn(host) ||
+        WellKnownDomains.HoldsWorkOfOthers(host) ||
+        WellKnownDomains.IsSiteOfCustomer(host);
 
     private static bool IsEligibleSsoOrigin(string host)
     {

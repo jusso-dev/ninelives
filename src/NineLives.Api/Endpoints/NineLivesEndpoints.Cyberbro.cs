@@ -5,6 +5,7 @@ using NineLives.Core.Configuration;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
+using NineLives.Core.Services;
 using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
 
@@ -110,35 +111,50 @@ public static partial class NineLivesEndpoints
             postBody = ms.ToArray();
         }
 
+        List<string>? auditDetails = null;
         if (auditAction is not null)
         {
-            var details = new List<string> { "enabled", opts.Enabled ? "true" : "false" };
+            auditDetails = ["enabled", opts.Enabled ? "true" : "false"];
             if (postBody is not null)
             {
-                details.Add("bodyBytes");
-                details.Add(postBody.Length.ToString(CultureInfo.InvariantCulture));
-                // Scan the entire buffered payload (already capped by RequestBodyLimitMiddleware) so padding cannot hide observables.
+                auditDetails.Add("bodyBytes");
+                auditDetails.Add(postBody.Length.ToString(CultureInfo.InvariantCulture));
+                // Scan the entire buffered payload (already capped by RequestBodyLimitMiddleware) so padding cannot hide observables,
+                // and strip URL userinfo, fragments, and secret query values before recording in the permanent ledger.
                 var text = ExtractAnalyzedText(postBody, http.Request.ContentType);
-                var iocs = iocExtractor.Extract(text).Take(50).Select(i => i.DefangedValue).ToList();
+                var iocs = iocExtractor.Extract(text).Take(50)
+                    .Select(i => i.Type == IocType.Url ? iocExtractor.Defang(Redactor.Sanitize(SentLink.Of(i.Value))) : i.DefangedValue)
+                    .ToList();
                 if (iocs.Count > 0)
                 {
-                    details.Add("indicators");
-                    details.Add(string.Join(", ", iocs));
+                    auditDetails.Add("indicators");
+                    auditDetails.Add(string.Join(", ", iocs));
                 }
             }
 
             if (string.Equals(auditAction, "cyberbro.live_ui.export", StringComparison.Ordinal))
             {
-                details.Add("path");
-                details.Add(Redactor.Sanitize(upstreamPath));
+                auditDetails.Add("path");
+                auditDetails.Add(Redactor.Sanitize(upstreamPath));
                 if (http.Request.QueryString.HasValue)
                 {
-                    details.Add("query");
-                    details.Add(Redactor.Sanitize(http.Request.QueryString.Value));
+                    auditDetails.Add("query");
+                    auditDetails.Add(Redactor.Sanitize(http.Request.QueryString.Value));
                 }
             }
+        }
 
-            await store.AppendAuditAsync(
+        Task RecordAuditAsync(string outcome, int? upstreamStatus = null)
+        {
+            if (auditAction is null || auditDetails is null)
+            {
+                return Task.CompletedTask;
+            }
+
+            var details = upstreamStatus is { } status
+                ? [.. auditDetails, "statusCode", status.ToString(CultureInfo.InvariantCulture)]
+                : auditDetails.ToArray();
+            return store.AppendAuditAsync(
                 actor: principal!.Email,
                 actorRole: principal.RoleNames,
                 authMethod: principal.AuthMethod,
@@ -146,13 +162,14 @@ public static partial class NineLivesEndpoints
                 action: auditAction,
                 resourceType: "ThreatIntel",
                 resourceId: auditResourceId,
-                outcome: opts.Enabled ? "Success" : "Degraded",
-                detailsJson: SerializeDetails([.. details]),
-                ct: ct);
+                outcome: outcome,
+                detailsJson: SerializeDetails(details),
+                ct: CancellationToken.None);
         }
 
         if (!opts.Enabled)
         {
+            await RecordAuditAsync("Degraded");
             const string offlineHtml = """
                 <!DOCTYPE html>
                 <html lang="en">
@@ -172,6 +189,11 @@ public static partial class NineLivesEndpoints
             return Results.Text(offlineHtml, "text/html; charset=utf-8");
         }
 
+        if (string.Equals(auditAction, "cyberbro.live_ui.open", StringComparison.Ordinal))
+        {
+            await RecordAuditAsync("Success");
+        }
+
         var query = http.Request.QueryString.HasValue ? http.Request.QueryString.Value : string.Empty;
         var targetUri = $"{upstreamPath}{query}";
 
@@ -188,6 +210,8 @@ public static partial class NineLivesEndpoints
             upstreamRequest.Content = bodyContent;
         }
 
+        var auditUpstreamOutcome = auditAction is not null && !string.Equals(auditAction, "cyberbro.live_ui.open", StringComparison.Ordinal);
+
         try
         {
             var client = httpClientFactory.CreateClient("cyberbro-proxy");
@@ -195,6 +219,13 @@ public static partial class NineLivesEndpoints
                 upstreamRequest,
                 HttpCompletionOption.ResponseHeadersRead,
                 ct);
+
+            if (auditUpstreamOutcome)
+            {
+                var status = (int)upstreamResponse.StatusCode;
+                // Cyberbro /analyze can redirect (3xx) to /results/{id} on success; only 4xx/5xx are failures.
+                await RecordAuditAsync(status < 400 ? "Success" : "Failed", status);
+            }
 
             http.Response.StatusCode = (int)upstreamResponse.StatusCode;
 
@@ -230,6 +261,11 @@ public static partial class NineLivesEndpoints
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
+            if (auditUpstreamOutcome)
+            {
+                await RecordAuditAsync("Failed");
+            }
+
             return Refuse(StatusCodes.Status502BadGateway, new ErrorResponse("ThreatIntelUnavailable", $"Unable to reach internal threat intel service: {Redactor.Sanitize(ex.Message)}"));
         }
     }

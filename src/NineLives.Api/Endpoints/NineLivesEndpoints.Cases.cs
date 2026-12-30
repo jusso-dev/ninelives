@@ -13,6 +13,7 @@ using NineLives.Core.Serialization;
 using NineLives.Core.Services;
 using NineLives.Orchestrator.Export;
 using NineLives.Orchestrator.Workflow;
+using NineLives.Security.Logging;
 using NineLives.Security.Middleware;
 
 namespace NineLives.Api.Endpoints;
@@ -567,7 +568,7 @@ public static partial class NineLivesEndpoints
                 "Url",
                 request.CaseId ?? "standalone",
                 result.BlockedReason is not null ? "Denied" : "Success",
-                new() { ["url"] = request.Url, ["verdict"] = result.Verdict.ToString(), ["riskScore"] = result.RiskScore.ToString(CultureInfo.InvariantCulture) });
+                new() { ["url"] = Redactor.Sanitize(SentLink.Of(request.Url)), ["verdict"] = result.Verdict.ToString(), ["riskScore"] = result.RiskScore.ToString(CultureInfo.InvariantCulture) });
             if (string.IsNullOrWhiteSpace(request.CaseId) || await workflow.AddCheckToCaseAsync(request.CaseId, principal!, inspection: result, entry: entry) is null)
             {
                 await store.AppendAuditAsync(entry);
@@ -607,8 +608,9 @@ public static partial class NineLivesEndpoints
                 {
                     ["malicious"] = report.MaliciousEngineCount.ToString(CultureInfo.InvariantCulture),
                     ["caseId"] = request.CaseId ?? "standalone",
-                    // Services outside the organisation know these now
-                    ["indicators"] = string.Join(' ', report.SubmittedIndicators.Take(maxNamed)),
+                    // Services outside the organisation know these now; drop URL credentials/fragments and redact token params
+                    ["indicators"] = string.Join(' ', report.SubmittedIndicators.Take(maxNamed).Select(v =>
+                        Uri.TryCreate(v, UriKind.Absolute, out _) ? Redactor.Sanitize(SentLink.Of(v)) : v)),
                     ["indicatorCount"] = report.SubmittedIndicators.Count.ToString(CultureInfo.InvariantCulture)
                 });
             if (string.IsNullOrWhiteSpace(request.CaseId) || await workflow.AddCheckToCaseAsync(request.CaseId, principal!, lookup: report, entry: entry) is null)
