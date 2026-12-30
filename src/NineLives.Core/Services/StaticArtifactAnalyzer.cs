@@ -320,7 +320,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             ArchiveFiles.Read(office.Files, budget), (files, type) => files.Concat(ArchiveFiles.Read(type, safeFileName, content, budget)));
 
         var contained = steps.Run(() => AnalyzeContents(detectedType, safeFileName, containedFiles, depth, budget), ([], [], string.Empty));
-        var hidden = steps.Run(() => EncodedText.Decode(plainCode.Text.Length > 0 ? plainCode.Text : code), new HiddenText(string.Empty, true));
+        var hidden = steps.Run(() => EncodedText.Decode(plainCode.Text.Length > 0 ? plainCode.Text : code, () => budget.IsOutOfTime), new HiddenText(string.Empty, true));
         var hiddenIocs = steps.Run(() => _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []);
         List<ExtractedIoc> Extract(string text, bool isProgramCode = false) => steps.Run(() => _iocExtractor.Extract(text, isProgramCode).ToList(), []);
         var shownLinks = Extract(pdf.Shown).Where(ioc => ioc.Type == IocType.Url && !ioc.Value.Contains(PdfShownText.Unknown, StringComparison.Ordinal)).Select(ioc => ioc.Value).ToHashSet(StringComparer.Ordinal);
@@ -695,13 +695,13 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         foreach (var file in UntilError(files))
         {
             listing.Append(file.Name.Length > 0 ? ArchiveInspector.Entry(file.Name) : string.Empty);
-            var isTooDeep = depth >= MaxNesting && file.Problem == ArchiveProblem.None;
-            if (file.Problem != ArchiveProblem.None || isTooDeep)
+            var isOverLimit = (depth >= MaxNesting || budget.IsOutOfTime) && file.Problem == ArchiveProblem.None;
+            if (file.Problem != ArchiveProblem.None || isOverLimit)
             {
-                problems.Add(isTooDeep ? file with { Problem = ArchiveProblem.Limit } : file);
+                problems.Add(isOverLimit ? file with { Problem = ArchiveProblem.Limit } : file);
             }
 
-            if (file.Content is not null && !isTooDeep)
+            if (file.Content is not null && !isOverLimit && depth < MaxNesting && !budget.IsOutOfTime)
             {
                 results.Add(Analyze(file.Name, file.Content, depth + 1, budget) with { ContainedIn = fileName });
             }

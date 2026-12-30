@@ -830,7 +830,7 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.StartsWith("ninelives-cases-", response.Content.Headers.ContentDisposition!.FileName!.Trim('"'));
         Assert.Equal(Encoding.UTF8.Preamble.ToArray(), bytes[..3]);
         Assert.Equal(2, lines.Length);
-        Assert.StartsWith("CASE-1,\"'=HYPERLINK(\"\"https://evil.example\"\",\"\"Übersicht\"\")\",", lines[1]);
+        Assert.StartsWith("CASE-1,\"'=HYPERLINK(\"\"hxxps://evil[.]example\"\",\"\"Übersicht\"\")\",", lines[1]);
         Assert.Contains(",TruePositive,", lines[1]);
         Assert.Contains(",2026-12-01 10:30:00,ana@corp.local,Benign,2.5,", lines[1]);
         Assert.Contains(await Store.GetAuditEntriesAsync(50, 0), e => e.Action == "case.export" && e.Actor == "lead@corp.local");

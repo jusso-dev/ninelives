@@ -62,19 +62,24 @@ public sealed class PhishingInspector : IPhishingInspector
         }
 
         // Honest SSO sign-in redirect: both checks are benign, the original URL is on an ordinary site (never a
-        // hoster/shortener/suspicious TLD), one check landed on that original site, and the other redirected to a
-        // fixed single-host identity provider (e.g. login.microsoftonline.com when a session expired).
+        // hoster/shortener/suspicious TLD/brand lookalike), one check landed on that original site, and the other
+        // redirected to a fixed single-host identity provider (e.g. login.microsoftonline.com when a session expired)
+        // without detouring through an unrelated host or carrying an external callback URL (e.g. redirect_uri=evil).
         if (kept.Verdict == ThreatVerdict.Benign &&
             other.Verdict == ThreatVerdict.Benign &&
             HostOf(kept.OriginalUrl) is { } originalHost &&
-            IsEligibleSsoOrigin(originalHost))
+            IsEligibleSsoOrigin(originalHost, ownDomains))
         {
-            if (IsTrustedSignInHost(keptHost) && AreSameSiteOrOwner(otherHost, originalHost, ownDomains))
+            if (IsTrustedSignInHost(keptHost) &&
+                AreSameSiteOrOwner(otherHost, originalHost, ownDomains) &&
+                IsSafeSignInRedirect(kept, originalHost, ownDomains))
             {
                 return true;
             }
 
-            if (IsTrustedSignInHost(otherHost) && AreSameSiteOrOwner(keptHost, originalHost, ownDomains))
+            if (IsTrustedSignInHost(otherHost) &&
+                AreSameSiteOrOwner(keptHost, originalHost, ownDomains) &&
+                IsSafeSignInRedirect(other, originalHost, ownDomains))
             {
                 return true;
             }
@@ -114,9 +119,15 @@ public sealed class PhishingInspector : IPhishingInspector
             return true;
         }
 
-        // Never fall through to the regional-TLD heuristic for known brands (whose unowned ccTLDs are explicitly excluded
-        // in BrandImpersonation) or for the organisation's own domains (which would accept an attacker-registered ccTLD).
-        if (hostIsOwn || otherIsOwn || BrandImpersonation.IsOfKnownBrand(root) || BrandImpersonation.IsOfKnownBrand(otherRoot))
+        // Never fall through to the regional-TLD heuristic for known brands, brand lookalikes/typos, unowned brand
+        // ccTLDs (e.g. docusign.eu <-> docusign.cn, micros0ft.com <-> micros0ft.de), or the organisation's own name
+        // under unowned ccTLDs (e.g. contoso.co.uk <-> contoso.de when only contoso.com is protected).
+        if (hostIsOwn ||
+            otherIsOwn ||
+            BrandImpersonation.IsOfKnownBrand(root) ||
+            BrandImpersonation.IsOfKnownBrand(otherRoot) ||
+            MatchesBrandOrOrganisationImpersonation(host, root, ownDomains) ||
+            MatchesBrandOrOrganisationImpersonation(other, otherRoot, ownDomains))
         {
             return false;
         }
@@ -137,12 +148,148 @@ public sealed class PhishingInspector : IPhishingInspector
         return false;
     }
 
+    private static bool MatchesBrandOrOrganisationImpersonation(string host, string registrableDomain, IReadOnlyCollection<string>? ownDomains)
+    {
+        var brands = ownDomains is { Count: > 0 } ? BrandImpersonation.WithNamesOf(ownDomains) : null;
+        var unicodeHost = host.Contains("xn--", StringComparison.OrdinalIgnoreCase) ? ToUnicodeHost(new IdnMapping(), host) : host;
+        var unicodeRoot = registrableDomain.Contains("xn--", StringComparison.OrdinalIgnoreCase) ? ToUnicodeHost(new IdnMapping(), registrableDomain) : registrableDomain;
+        return BrandImpersonation.Find(unicodeHost, unicodeRoot, string.Empty, brands).Match != BrandMatch.None;
+    }
+
+    private static readonly FrozenSet<string> SignInRedirectParameters = FrozenSet.ToFrozenSet(
+    [
+        "redirect_uri", "redirect_url", "redirect", "redir", "returnurl", "return_url", "return",
+        "returl", "starturl", "post_logout_redirect_uri",
+        "continue", "wreply", "relaystate", "next", "url", "target", "goto", "r", "ru", "u", "callback"
+    ], StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsSafeSignInRedirect(PhishingInspectionResult signInCheck, string originalHost, IReadOnlyCollection<string>? ownDomains)
+    {
+        // Every hop in the redirect chain must stay on the original site/owner or a fixed trusted sign-in host,
+        // AND no intermediate hop (such as an OAuth authorize hop before an opaque login context redirect) may
+        // carry an external callback parameter.
+        foreach (var hop in signInCheck.RedirectChain)
+        {
+            if (Uri.TryCreate(hop, UriKind.Absolute, out var hopUri))
+            {
+                var hopHost = hopUri.IdnHost.TrimEnd('.');
+                if (hopHost.Length > 0 &&
+                    !IsTrustedSignInHost(hopHost) &&
+                    !AreSameSiteOrOwner(hopHost, originalHost, ownDomains))
+                {
+                    return false;
+                }
+
+                if (!AreCallbackParametersSafe(hopUri, originalHost, ownDomains, depth: 0))
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (!Uri.TryCreate(signInCheck.FinalUrl, UriKind.Absolute, out var finalUri))
+        {
+            return false;
+        }
+
+        return AreCallbackParametersSafe(finalUri, originalHost, ownDomains, depth: 0);
+    }
+
+    private static bool AreCallbackParametersSafe(Uri uri, string originalHost, IReadOnlyCollection<string>? ownDomains, int depth)
+    {
+        if (depth > 2)
+        {
+            return false;
+        }
+
+        foreach (var querySource in new[] { uri.Query, uri.Fragment })
+        {
+            if (string.IsNullOrEmpty(querySource))
+            {
+                continue;
+            }
+
+            var trimmed = querySource.TrimStart('?', '#');
+            var qIndex = trimmed.IndexOf('?');
+            var eqIndex = trimmed.IndexOf('=');
+            // Only strip a hash-route prefix (e.g. #/route?redirect_uri=...) when '?' appears before any '=';
+            // otherwise '?' belongs inside a callback parameter value (e.g. #redirect_uri=https://evil.org/p?a=1).
+            if (querySource[0] == '#' && qIndex >= 0 && (eqIndex < 0 || qIndex < eqIndex))
+            {
+                trimmed = trimmed[(qIndex + 1)..];
+            }
+
+            foreach (var part in trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var eq = part.IndexOf('=');
+                if (eq <= 0)
+                {
+                    continue;
+                }
+
+                var key = Uri.UnescapeDataString(part[..eq]).Trim();
+                if (!SignInRedirectParameters.Contains(key))
+                {
+                    continue;
+                }
+
+                var rawValue = part[(eq + 1)..].Replace('+', ' ');
+                var decoded = rawValue;
+                for (var i = 0; i < 4; i++)
+                {
+                    try
+                    {
+                        var next = Uri.UnescapeDataString(decoded);
+                        if (string.Equals(next, decoded, StringComparison.Ordinal))
+                        {
+                            break;
+                        }
+
+                        decoded = next;
+                    }
+                    catch (UriFormatException)
+                    {
+                        break;
+                    }
+                }
+
+                decoded = decoded.Trim();
+                if (decoded.StartsWith("//", StringComparison.Ordinal))
+                {
+                    decoded = "https:" + decoded;
+                }
+
+                if (Uri.TryCreate(decoded, UriKind.Absolute, out var callbackUri))
+                {
+                    if (callbackUri.Scheme is not ("http" or "https"))
+                    {
+                        return false;
+                    }
+
+                    var callbackHost = callbackUri.IdnHost.TrimEnd('.');
+                    if (callbackHost.Length == 0 ||
+                        (!IsTrustedSignInHost(callbackHost) && !AreSameSiteOrOwner(callbackHost, originalHost, ownDomains)))
+                    {
+                        return false;
+                    }
+
+                    if (!AreCallbackParametersSafe(callbackUri, originalHost, ownDomains, depth + 1))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
     private static bool IsCustomerOrSharedHost(string host) =>
         WellKnownDomains.SendsOn(host) ||
         WellKnownDomains.HoldsWorkOfOthers(host) ||
         WellKnownDomains.IsSiteOfCustomer(host);
 
-    private static bool IsEligibleSsoOrigin(string host)
+    private static bool IsEligibleSsoOrigin(string host, IReadOnlyCollection<string>? ownDomains)
     {
         if (WellKnownDomains.SendsOn(host) ||
             WellKnownDomains.HoldsWorkOfOthers(host) ||
@@ -153,6 +300,11 @@ public sealed class PhishingInspector : IPhishingInspector
 
         var root = GetRegistrableDomain(host);
         if (PublicSuffixes.IsOfHoster(root))
+        {
+            return false;
+        }
+
+        if (MatchesBrandOrOrganisationImpersonation(host, root, ownDomains))
         {
             return false;
         }

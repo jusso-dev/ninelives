@@ -579,7 +579,7 @@ internal static class ArchiveFiles
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
-                if (!budget.Take(read))
+                if (!budget.Take(read) || budget.IsOutOfTime)
                 {
                     // The beginning alone would get a hash that nobody knows
                     return new ArchivedFile(name, null, ArchiveProblem.Limit);

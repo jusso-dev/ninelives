@@ -697,9 +697,19 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     next = next.WithActivity(actor, $"Named {(named.Count == 1 ? "1 indicator" : $"{named.Count} indicators")} as malicious: {string.Join(", ", named.Select(i => i.DefangedValue))}");
                 }
 
+                // If the case was already closed and its classification changed (e.g. FalsePositive -> TruePositive),
+                // any earlier reply told the reporter the old decision, so clear ReporterAnswer unless explicitly set.
+                var classificationChanged = current.Status == CaseStatus.Closed &&
+                    current.Resolution is { } previousResolution &&
+                    previousResolution.Classification != classification;
+                var updatedReporterAnswer = request.IsReporterAnswered is null && classificationChanged
+                    ? null
+                    : next.ReporterAnswer;
+
                 return (next with
                 {
                     Status = CaseStatus.Closed,
+                    ReporterAnswer = updatedReporterAnswer,
 
                     // Closing it a second time replaces the decision without opening the case
                     FirstResolution = current.FirstResolution ?? current.Resolution,
@@ -717,15 +727,19 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             {
                 changes["status"] = status.ToString();
                 changes["previousStatus"] = current.Status.ToString();
-                var summary = current.Status == CaseStatus.Closed ? "Reopened the case"
+                var isReopening = current.Status == CaseStatus.Closed;
+                var summary = isReopening ? "Reopened the case"
                     : status == CaseStatus.InProgress ? "Started the investigation"
                     : "Returned the case to the queue";
                 return (next with
                 {
                     Status = status,
                     Resolution = null,
+                    // Reopening a closed case means any prior answer to the reporter may no longer match the outcome
+                    // (the earlier "Answered the reporter" activity entry remains preserved in the timeline).
+                    ReporterAnswer = isReopening && request.IsReporterAnswered is null ? null : next.ReporterAnswer,
                     FirstResolution = current.FirstResolution ?? current.Resolution,
-                    ReopenCount = current.Status == CaseStatus.Closed ? (current.ReopenCount ?? 0) + 1 : current.ReopenCount
+                    ReopenCount = isReopening ? (current.ReopenCount ?? 0) + 1 : current.ReopenCount
                 }).WithActivity(actor, summary, comment);
             }
 

@@ -2,6 +2,29 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.5 (2026-12-30)
+
+Patch release from Test Round 7 (regression audit of `v1.2.4`'s cloaking exemptions, pre-upgrade `.ics` cases, audited Cyberbro live-proxy routes, and `/readyz` under short storage hiccups; real-user 60-report shift handover, 2-day-later false-positive reversal, and monthly team-lead reporting in Playwright Chromium; and adversarial hostile-mail availability, output injection, colleague-targeting, and insider tampering tests against published `v1.2.4`).
+
+### Before you upgrade
+
+- **Pre-`v1.2.4` calendar invitation (`.ics`) cases:** Cases created in `v1.2.3` or earlier from `.ics` calendar invitations keep their stored `Benign` verdict after upgrading (their `Not checked` list says `The link was not opened.`). To re-check them after upgrading, search `.ics` in **Cases** (with status **All**), open any `Benign` `.ics` case whose **Not checked** list notes an unvisited link, and click **Inspect** on its indicator (or call `POST /api/v1/inspect/url` with `caseId`).
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+
+### Security & Detection Hardening
+
+- **Closed brand-lookalike, unowned-ccTLD, and SSO-detour bypasses in repeat-check cloaking exemptions.** `PhishingInspector.AreExpectedRepeatDestinations` now checks `BrandImpersonation.Find` (including `Defender:ProtectedDomains` names and punycode IDN hosts) before applying the regional-TLD fallback—blocking lookalike pairs (`micros0ft.com` ↔ `micros0ft.de`, `xn--pypal-4ve.com` ↔ `xn--pypal-4ve.de`), unowned brand ccTLD pairs (`docusign.eu` ↔ `docusign.cn`), and unowned organisation ccTLD pairs (`contoso.co.uk` ↔ `contoso.de`). It also rejects SSO sign-in redirects whose origin impersonates a known brand or protected domain, whose redirect chain detours through an unrelated host, or whose query or fragment callback parameters (`redirect_uri`, `continue`, `returnUrl`, `retURL`, `startURL`, `post_logout_redirect_uri`, `wreply`, `RelayState`, etc.) on any hop point to an unrelated external domain.
+- **Eliminated a 23-second plain-text / 46-second nested-ZIP CPU stall that could starve SOC triage.** Replaced `EncodedText.HexText()`'s backtracking regex (`[0-9A-Fa-f]{130,2000000}`) with a single-pass `O(N)` span scan and enforced `AnalysisBudget.IsOutOfTime` (failing closed with an `AnalysisGap` whenever triggered) across `EncodedText.Decode`, `ArchiveFiles.ReadContent`, and `StaticArtifactAnalyzer.AnalyzeContents`. A 10 MB uniform hex-character file and four concurrent 11 KB nested ZIP bombs now complete in under a second instead of stalling concurrent honest triage for ~46 seconds.
+- **Audit redactor now redacts bare `token=`, `sig=`, `jwt=`, and `auth_token=` query secrets.** `Redactor.KeyValueSecretRegex()` now matches bare `token`, `sig` (e.g. Azure SAS signatures), `jwt`, and `auth_token` parameters alongside `access_token`/`password`/`secret`, preventing query-token leakage in `cyberbro.live_ui.analyze` and other audit entries while preserving host, path, and non-secret parameters.
+- **Confirmed colleagues take priority as grouped campaign representatives and unverified senders are clearly labeled.** `SqliteAuditAndCaseStore.QueryCasesAsync` (`groupCampaigns=true`) now prefers verified reporters (`isReporterConfirmed: true`) when choosing a campaign group's representative row (so an unverified report cannot hijack a confirmed wave's representative slot), and the console appends `(unverified sender)` next to unverified reporters inside grouped queue rows.
+- **Cases CSV export defangs untrusted URLs in titles, notes, reporter names, and reporter messages.** `GET /api/v1/cases/export.csv` now applies `CaseExplainer.DefangText` to `Title`, `Last note`, `Reported by`, and `Message of the reporter` alongside RFC 4180 formula escaping so spreadsheet clients (Excel, Google Sheets) cannot auto-linkify attacker URLs.
+
+### Fixed
+
+- **Reopening or overturning a closed case clears stale reporter-answered status and drafts a correction reply.** Reopening a closed case (`Closed` → `Open`/`InProgress`) or directly re-closing it with a different classification (`FalsePositive` → `TruePositive`) now clears `ReporterAnswer` (while preserving the earlier `Answered the reporter` entry in case history) so analysts see that the reporter needs a follow-up. `ReporterReply.For` now generates an `Update on your report:` draft noting that the finding has changed whenever the reporter had previously been answered before a decision reversal.
+- **Bulk campaign handovers no longer flood `Changed by others`.** `SqliteAuditAndCaseStore.GetChangesByOthersAsync` (`GET /api/v1/cases/changes`) now collapses multiple changes sharing the same `campaignKey`, actor, and summary (such as assigning 60 identical reports with a handover note) into a single entry (e.g. `Added a handover note (60 identical reports)`), preventing a wave handover from pushing unrelated colleague changes past the 50-item cap.
+- **Monthly management reports now surface reopened and overturned analyst decisions.** `PeriodReport` (`GET /api/v1/reports/period`) and `PeriodTotals` (`before`) now include `reopened` and `changedDecision` counts, and **Reports** notes them alongside automated verdict accuracy so team leads can report both automated and reversed analyst verdicts.
+
 ## 1.2.4 (2026-12-30)
 
 Patch release from Test Round 6 (upgrading `v1.2.2 -> v1.2.3` with scoped API keys, 3,000-case search-index rebuild and mid-backfill `SIGKILL` recovery, repeat-check honest redirect sweep, Day-1 analyst browser workflow, lawyer/police evidence verification, Friday-night full-disk recovery, and adversarial phishing/oracle/lowest-rights/audit-hiding testing against published `v1.2.3`).

@@ -208,12 +208,13 @@ public static partial class NineLivesEndpoints
                 "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Verdict when closed", "Hours until closed", "Last note", "Reported by", "Message of the reporter",
                 "First look (UTC)", "Hours until first look", "First closed (UTC)", "First closed by", "First classification", "Times reopened", "Rules"
             ];
+            static string? Defang(string? value) => string.IsNullOrEmpty(value) ? value : CaseExplainer.DefangText(value);
             return Results.File(
                 CsvTable.Write(found.Cases.Select(c => (IReadOnlyList<string?>)
                 [
-                    c.CaseId, c.Title, c.Source, c.SentinelIncidentNumber?.ToString(CultureInfo.InvariantCulture), c.Severity, c.Status.ToString(), c.Verdict.ToString(),
+                    c.CaseId, Defang(c.Title), c.Source, c.SentinelIncidentNumber?.ToString(CultureInfo.InvariantCulture), c.Severity, c.Status.ToString(), c.Verdict.ToString(),
                     c.RiskScore.ToString(CultureInfo.InvariantCulture), c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy, c.VerdictWhenClosed?.ToString(),
-                    Hours(c.CreatedAtUtc, c.FirstClosedAtUtc), c.LastNote, c.IsReporterConfirmed is false ? $"{c.ReportedBy}{StaticArtifactAnalyzer.NotConfirmed}" : c.ReportedBy, c.ReporterMessage,
+                    Hours(c.CreatedAtUtc, c.FirstClosedAtUtc), Defang(c.LastNote), c.IsReporterConfirmed is false ? $"{Defang(c.ReportedBy)}{StaticArtifactAnalyzer.NotConfirmed}" : Defang(c.ReportedBy), Defang(c.ReporterMessage),
                     Time(c.FirstLookUtc), Hours(c.CreatedAtUtc, c.FirstLookUtc), Time(c.FirstClosedAtUtc), c.FirstClosedBy, c.FirstClassification?.ToString(), c.ReopenCount?.ToString(CultureInfo.InvariantCulture), c.Rules
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",

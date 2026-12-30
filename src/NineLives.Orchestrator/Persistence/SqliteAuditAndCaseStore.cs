@@ -2157,6 +2157,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     WITH ranked AS (
                         SELECT case_id,
                                ({campaignBucketSql}) AS campaign_bucket,
+                               coalesce(json_extract(payload_json, '$.reporter.isConfirmed'), 0) AS is_confirmed_reporter,
                                ROW_NUMBER() OVER (ORDER BY {order}) AS place
                         FROM cases {where}
                     ),
@@ -2164,7 +2165,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                         SELECT case_id,
                                campaign_bucket,
                                place,
-                               ROW_NUMBER() OVER (PARTITION BY campaign_bucket ORDER BY place) AS place_in_bucket,
+                               ROW_NUMBER() OVER (PARTITION BY campaign_bucket ORDER BY is_confirmed_reporter DESC, place) AS place_in_bucket,
+                               MIN(place) OVER (PARTITION BY campaign_bucket) AS group_place,
                                COUNT(*) OVER (PARTITION BY campaign_bucket) AS campaign_count
                         FROM ranked
                     )
@@ -2175,7 +2177,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     FROM grouped
                     JOIN cases ON cases.case_id = grouped.case_id
                     WHERE grouped.place_in_bucket = 1
-                    ORDER BY grouped.place
+                    ORDER BY grouped.group_place
                     LIMIT {pageLimit} OFFSET {pageOffset};
                     """
                 : $"""
@@ -2510,7 +2512,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = """
-            SELECT case_id, json_extract(payload_json, '$.title'), json_extract(payload_json, '$.assignedTo'), json_extract(payload_json, '$.activity')
+            SELECT case_id, json_extract(payload_json, '$.title'), json_extract(payload_json, '$.assignedTo'), json_extract(payload_json, '$.activity'), json_extract(payload_json, '$.campaignKey')
             FROM cases
             WHERE updated_at_utc >= $since
               AND (json_extract(payload_json, '$.assignedTo') = $person COLLATE NOCASE
@@ -2519,18 +2521,32 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             """;
         cmd.Parameters.AddWithValue("$person", person);
         cmd.Parameters.AddWithValue("$since", sinceUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
-        var changes = new List<CaseChange>();
+        var rawChanges = new List<(CaseChange Change, string? CampaignKey)>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             if (!reader.IsDBNull(3) && JsonSerializer.Deserialize(reader.GetString(3), NineLivesJsonContext.Default.IReadOnlyListCaseActivity) is { } activity &&
                 CaseChange.For(person, reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), activity) is { } change && change.AtUtc >= sinceUtc)
             {
-                changes.Add(change);
+                rawChanges.Add((change, reader.IsDBNull(4) ? null : reader.GetString(4)));
             }
         }
 
-        return [.. changes.OrderByDescending(c => c.AtUtc).ThenBy(c => c.CaseId, StringComparer.Ordinal).Take(maxCases)];
+        // Collapse bulk campaign actions (e.g. assigning 60 identical reports with a shared handover note) into a
+        // single feed item so a phishing wave handover never crowds out unrelated colleague changes.
+        var collapsed = new List<CaseChange>();
+        foreach (var group in rawChanges.GroupBy(item => item.CampaignKey is { Length: > 0 } key
+            ? (Key: key, Actor: item.Change.Actor.ToLowerInvariant(), Summary: item.Change.Summary)
+            : (Key: $"c:{item.Change.CaseId}", Actor: item.Change.Actor.ToLowerInvariant(), Summary: item.Change.Summary)))
+        {
+            var ordered = group.OrderByDescending(i => i.Change.AtUtc).ThenBy(i => i.Change.CaseId, StringComparer.Ordinal).ToList();
+            var latest = ordered[0].Change;
+            collapsed.Add(ordered.Count > 1
+                ? latest with { Summary = $"{latest.Summary} ({ordered.Count} identical reports)" }
+                : latest);
+        }
+
+        return [.. collapsed.OrderByDescending(c => c.AtUtc).ThenBy(c => c.CaseId, StringComparer.Ordinal).Take(maxCases)];
     }
 
     public async Task<IReadOnlyList<string>> GetPeopleAsync(CancellationToken ct = default)

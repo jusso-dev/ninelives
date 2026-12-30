@@ -38,7 +38,7 @@ public static partial class NineLivesEndpoints
             var previous = PeriodReport.Of(earlier.Cases, start - length, start);
             return Results.Ok(PeriodReport.Of(cases.Cases, start, stop) with
             {
-                Before = isEarlierComplete ? new PeriodTotals(previous.Received, previous.Outcomes.TruePositive, previous.HoursToFirstLook, previous.HoursToClose) : null,
+                Before = isEarlierComplete ? new PeriodTotals(previous.Received, previous.Outcomes.TruePositive, previous.HoursToFirstLook, previous.HoursToClose, previous.Reopened, previous.ChangedDecision) : null,
                 CasesAreDeletedAfterDays = deletedAfter
             });
 

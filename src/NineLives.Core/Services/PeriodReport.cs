@@ -23,6 +23,12 @@ public sealed record PeriodReport(
     /// <summary>Reports whose sender is not certain. They are cases like all others, but not in what is said about reporters and their emails.</summary>
     public int UnverifiedReports { get; init; }
 
+    /// <summary>Cases from this period that were closed and later reopened at least once.</summary>
+    public int Reopened { get; init; }
+
+    /// <summary>Cases from this period whose current classification differs from their first closing classification.</summary>
+    public int ChangedDecision { get; init; }
+
     /// <param name="cases">Those that were created in the period, with the rules that matched.</param>
     public static PeriodReport Of(IReadOnlyList<CaseSummary> cases, DateTimeOffset fromUtc, DateTimeOffset beforeUtc)
     {
@@ -49,7 +55,9 @@ public sealed record PeriodReport(
             [.. rules.Select(g => OutcomesOf.From(g.Key, g)).OrderByDescending(r => r.Outcomes.FalsePositive).ThenByDescending(r => r.Received).ThenBy(r => r.Name, StringComparer.Ordinal).Take(MaxRows)],
             Rank(emails))
         {
-            UnverifiedReports = cases.Count(c => c.ReportedBy is not null && c.IsReporterConfirmed is false)
+            UnverifiedReports = cases.Count(c => c.ReportedBy is not null && c.IsReporterConfirmed is false),
+            Reopened = cases.Count(c => (c.ReopenCount ?? 0) > 0),
+            ChangedDecision = cases.Count(c => c.FirstClassification is not null && c.Classification is not null && c.FirstClassification != c.Classification)
         };
     }
 
@@ -88,4 +96,4 @@ public sealed record OutcomesOf(string Name, int Received, OutcomeCounts Outcome
 /// <param name="Day">In UTC, such as 2026-12-31.</param>
 public sealed record PeriodDay(string Day, int Received, int TruePositive);
 
-public sealed record PeriodTotals(int Received, int TruePositive, double? HoursToFirstLook, double? HoursToClose);
+public sealed record PeriodTotals(int Received, int TruePositive, double? HoursToFirstLook, double? HoursToClose, int Reopened = 0, int ChangedDecision = 0);

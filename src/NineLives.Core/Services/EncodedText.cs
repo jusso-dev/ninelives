@@ -29,20 +29,26 @@ internal static partial class EncodedText
     private static readonly SearchValues<char> Base64Signs = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
 
     /// <summary>Text can be encoded several times.</summary>
-    public static HiddenText Decode(string text)
+    public static HiddenText Decode(string text, Func<bool>? isOutOfTime = null)
     {
         var all = new StringBuilder();
         var isComplete = true;
         for (var layer = 0; text.Length > 0 && all.Length < MaxOutput; layer++)
         {
+            if (isOutOfTime?.Invoke() is true)
+            {
+                isComplete = false;
+                break;
+            }
+
             var decoded = new StringBuilder();
             JoinPieces(text, decoded);
             text = Concatenation().Replace(text, string.Empty);
-            DecodeBase64(text, decoded, ref isComplete);
-            DecodeWrappedBase64(text, decoded, ref isComplete);
+            DecodeBase64(text, decoded, ref isComplete, isOutOfTime);
+            DecodeWrappedBase64(text, decoded, ref isComplete, isOutOfTime);
             DecodeEscapes(text, decoded);
             DecodeCharacterCodes(text, decoded);
-            DecodeNumbers(text, decoded);
+            DecodeNumbers(text, decoded, ref isComplete, isOutOfTime);
             DecodeBackwards(text, decoded);
             text = decoded.ToString();
             if (layer == MaxLayers)
@@ -129,12 +135,17 @@ internal static partial class EncodedText
     /// A page as a list of numbers. Often one is added to each of them or combined with it, which the first sign of the page
     /// gives away.
     /// </summary>
-    private static void DecodeNumbers(string text, StringBuilder decoded)
+    private static void DecodeNumbers(string text, StringBuilder decoded, ref bool isComplete, Func<bool>? isOutOfTime)
     {
         const string firstSigns = "<dvfwl(!\n ";
         const int probeLength = 400;
         foreach (Match list in NumberList().Matches(text))
         {
+            if (isOutOfTime?.Invoke() is true)
+            {
+                isComplete = false;
+                return;
+            }
             var isHex = list.Value.Contains('x', StringComparison.OrdinalIgnoreCase);
             var numbers = new List<int>();
             foreach (var number in list.Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -162,12 +173,58 @@ internal static partial class EncodedText
             }
         }
 
-        foreach (Match digits in HexText().Matches(text))
+        // Linear O(N) scan for standalone hex runs (130..2,000,000 hex digits bounded by non-base64 chars).
+        // Avoids regex backtracking on multi-megabyte uniform runs such as 4 MB of 'A' characters.
+        const int minHexLength = 130;
+        const int maxHexLength = 2_000_000;
+        const int checkStride = 4096;
+        var span = text.AsSpan();
+        var idx = 0;
+        var nextCheck = checkStride;
+        while (idx < span.Length && decoded.Length < MaxOutput)
         {
-            var value = Encoding.UTF8.GetString(Convert.FromHexString(digits.Value.AsSpan(0, digits.Length / 2 * 2)));
-            if (decoded.Length < MaxOutput && PageMarkup().IsMatch(value))
+            if (idx >= nextCheck)
             {
-                decoded.Append(value).Append('\n');
+                nextCheck = idx + checkStride;
+                if (isOutOfTime?.Invoke() is true)
+                {
+                    isComplete = false;
+                    return;
+                }
+            }
+
+            if (!IsBase64(span[idx]))
+            {
+                idx++;
+                continue;
+            }
+
+            var runStart = idx;
+            var allHex = true;
+            while (idx < span.Length && IsBase64(span[idx]))
+            {
+                if (allHex && !char.IsAsciiHexDigit(span[idx]))
+                {
+                    allHex = false;
+                }
+
+                idx++;
+            }
+
+            var runLen = idx - runStart;
+            if (allHex && runLen is >= minHexLength and <= maxHexLength)
+            {
+                if (isOutOfTime?.Invoke() is true)
+                {
+                    isComplete = false;
+                    return;
+                }
+
+                var value = Encoding.UTF8.GetString(Convert.FromHexString(span.Slice(runStart, runLen / 2 * 2)));
+                if (decoded.Length < MaxOutput && PageMarkup().IsMatch(value))
+                {
+                    decoded.Append(value).Append('\n');
+                }
             }
         }
     }
@@ -214,10 +271,22 @@ internal static partial class EncodedText
 
     private static bool IsBase64(char ch) => char.IsAsciiLetterOrDigit(ch) || ch is '+' or '/';
 
-    private static void DecodeBase64(string text, StringBuilder decoded, ref bool isComplete)
+    private static void DecodeBase64(string text, StringBuilder decoded, ref bool isComplete, Func<bool>? isOutOfTime)
     {
+        const int checkStride = 4096;
+        var nextCheck = checkStride;
         for (var i = 0; i < text.Length && decoded.Length < MaxOutput; i++)
         {
+            if (i >= nextCheck)
+            {
+                nextCheck = i + checkStride;
+                if (isOutOfTime?.Invoke() is true)
+                {
+                    isComplete = false;
+                    return;
+                }
+            }
+
             var start = i;
             while (i < text.Length && IsBase64(text[i]))
             {
@@ -226,17 +295,34 @@ internal static partial class EncodedText
 
             if (i - start >= MinBase64Length)
             {
+                if (isOutOfTime?.Invoke() is true)
+                {
+                    isComplete = false;
+                    return;
+                }
+
                 AddText(FromBase64(text.AsSpan(start, i - start), ref isComplete), decoded);
             }
         }
     }
 
     /// <summary>Browsers ignore line breaks and blanks in Base64. Here, only a whole literal in quotes is read that way.</summary>
-    private static void DecodeWrappedBase64(string text, StringBuilder decoded, ref bool isComplete)
+    private static void DecodeWrappedBase64(string text, StringBuilder decoded, ref bool isComplete, Func<bool>? isOutOfTime)
     {
+        const int checkStride = 4096;
+        var nextCheck = checkStride;
         var compact = new StringBuilder();
         for (var i = 0; i < text.Length && decoded.Length < MaxOutput; i++)
         {
+            if (i >= nextCheck)
+            {
+                nextCheck = i + checkStride;
+                if (isOutOfTime?.Invoke() is true)
+                {
+                    isComplete = false;
+                    return;
+                }
+            }
             if (text[i] is not ('"' or '\'' or '`' or ','))
             {
                 continue;
@@ -295,12 +381,20 @@ internal static partial class EncodedText
         }
 
         var value = zeros > bytes.Length / 2 * 9 / 10 ? Encoding.Unicode.GetString(bytes, 0, bytes.Length / 2 * 2) : Encoding.UTF8.GetString(bytes);
-        var strange = value.Count(ch => ch == '\uFFFD' || (char.IsControl(ch) && ch is not ('\r' or '\n' or '\t')));
+        var strange = 0;
+        foreach (var ch in value)
+        {
+            if (ch == '\uFFFD' || (char.IsControl(ch) && ch is not ('\r' or '\n' or '\t')))
+            {
+                strange++;
+            }
+        }
+
         if (strange <= value.Length / 100)
         {
             decoded.Append(value).Append('\n');
         }
-        else if (PageMarkup().IsMatch(value))
+        else if (strange < value.Length && PageMarkup().IsMatch(value))
         {
             // Rubbish around a page does not stop a browser. A picture can contain such words, but not in a readable line.
             var run = 0;
@@ -411,10 +505,6 @@ internal static partial class EncodedText
 
     [GeneratedRegex(@"\b(?:0[xX][0-9A-Fa-f]{1,4}|[0-9]{1,5})(?:\s{0,20},\s{0,20}(?:0[xX][0-9A-Fa-f]{1,4}|[0-9]{1,5})){30,400000}", RegexOptions.CultureInvariant)]
     private static partial Regex NumberList();
-
-    /// <summary>Longer than any hash value.</summary>
-    [GeneratedRegex(@"(?<![0-9A-Za-z+/])[0-9A-Fa-f]{130,2000000}(?![0-9A-Za-z+/])", RegexOptions.CultureInvariant)]
-    private static partial Regex HexText();
 
     [GeneratedRegex(@"\.\s*reverse\s*\(|\[\s*[""']reverse[""']\s*\]|StrReverse", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Turns();

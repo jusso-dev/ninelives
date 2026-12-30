@@ -4808,7 +4808,7 @@
       const isCampaignRow = c.campaignCount > 1 && c.groupedCases?.length > 1;
       const groupToggleOn = Boolean(el("caseGroupCampaigns")?.checked) && queueIsActive();
       const reporterNames = isCampaignRow
-        ? [...new Set(c.groupedCases.map((m) => (m.reportedBy ? nameOf(m.reportedBy) : null)).filter(Boolean))]
+        ? [...new Set(c.groupedCases.map((m) => (m.reportedBy ? `${nameOf(m.reportedBy)}${unverified(m)}` : null)).filter(Boolean))]
         : [];
       const extraReporters = isCampaignRow
         ? Math.max(0, reporterNames.length - 3) + Math.max(0, (c.campaignCount ?? c.groupedCases.length) - c.groupedCases.length)
@@ -5258,12 +5258,17 @@
     button.addEventListener("click", () => openCaseDrawer(change.caseId));
     const text = document.createElement("span");
     text.className = "case-row-text";
-    const isForMe = change.summary.toLowerCase() === `assigned to ${currentPrincipal.email.toLowerCase()}`;
+    const assignedMePrefix = `assigned to ${currentPrincipal.email.toLowerCase()}`;
+    const summaryLower = change.summary.toLowerCase();
+    const isForMe = summaryLower === assignedMePrefix || summaryLower.startsWith(`${assignedMePrefix} (`);
+    const displaySummary = isForMe
+      ? `Assigned to you${change.summary.slice(assignedMePrefix.length)}`
+      : defangText(inWords(change.summary));
     const facts = createFacts(change.actor, formatMinute(change.atUtc));
     facts.classList.add("cell-sub");
     text.append(
       Object.assign(document.createElement("strong"), { textContent: titleOf(change.title), title: titleOf(change.title) }),
-      Object.assign(document.createElement("span"), { className: "change-text", textContent: isForMe ? "Assigned to you" : defangText(inWords(change.summary)) }),
+      Object.assign(document.createElement("span"), { className: "change-text", textContent: displaySummary }),
       facts
     );
     button.appendChild(text);
@@ -5557,7 +5562,7 @@
     el(id).replaceChildren(head, body);
   }
 
-  function renderReportTables({ verdicts, rules, emails, sources, unverifiedReports }) {
+  function renderReportTables({ verdicts, rules, emails, sources, unverifiedReports, reopened, changedDecision }) {
     const noThreat = (o) => o.benignPositive + o.falsePositive;
     fillReportTable("reportVerdicts", ["Verdict", "True positive", "Benign positive", "False positive", "Undetermined", "Open"],
       verdicts.map(({ name, outcomes: o }) => [name, o.truePositive, o.benignPositive, o.falsePositive, o.undetermined, o.open]));
@@ -5569,7 +5574,16 @@
     const threats = verdicts.reduce((total, v) => total + v.outcomes.truePositive, 0);
     const missed = verdicts.filter((v) => ["Benign", "Unknown"].includes(v.name)).reduce((total, v) => total + v.outcomes.truePositive, 0);
     setText("reportEmailsNote", unverifiedReports ? `${pluralise(unverifiedReports, "report")} ${unverifiedReports === 1 ? "is" : "are"} not counted, because the sender of the report is not verified.` : "");
-    setText("reportVerdictsNote", threats ? `The automated verdict was benign or unknown for ${missed} of ${pluralise(threats, "confirmed threat")}.` : "");
+    const notes = [];
+    if (threats) notes.push(`The automated verdict was benign or unknown for ${missed} of ${pluralise(threats, "confirmed threat")}.`);
+    if (reopened && changedDecision) {
+      notes.push(`${pluralise(reopened, "case")} ${reopened === 1 ? "was" : "were"} reopened, and ${pluralise(changedDecision, "case")} had the first decision changed.`);
+    } else if (reopened) {
+      notes.push(`${pluralise(reopened, "case")} ${reopened === 1 ? "was" : "were"} reopened.`);
+    } else if (changedDecision) {
+      notes.push(`${pluralise(changedDecision, "case")} had the first decision changed.`);
+    }
+    setText("reportVerdictsNote", notes.join(" "));
   }
 
   /** What a change of a case was about. Nearly every entry about a case has the same action. */

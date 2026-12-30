@@ -41,14 +41,74 @@ public sealed record ReporterReply(string? To, string Subject, string Text)
             _ => ["We are checking it now. Please do not open anything in it until you hear from us.", tell]
         };
 
-        return new ReporterReply(to, $"Your report: {name ?? c.CaseId}", string.Join("\n\n",
+        var isChangedAfterAnswer = c.Resolution is { } resolution &&
+            HasPriorAnsweredDifferentDecision(c.Activity, resolution);
+        var subject = isChangedAfterAnswer
+            ? $"Update on your report: {name ?? c.CaseId}"
+            : $"Your report: {name ?? c.CaseId}";
+        var opening = isChangedAfterAnswer
+            ? $"We took a second look at {(name is null ? "what you reported" : $"\u201C{name}\u201D")} after our earlier message, and our finding has changed. {paragraphs[0]}"
+            : $"Thank you for reporting {(name is null ? "this to us" : $"\u201C{name}\u201D")}. {paragraphs[0]}";
+
+        return new ReporterReply(to, subject, string.Join("\n\n",
         [
             "Hello,",
-            $"Thank you for reporting {(name is null ? "this to us" : $"\u201C{name}\u201D")}. {paragraphs[0]}",
+            opening,
             .. paragraphs.Skip(1),
             $"The number of your report is {c.CaseId}."
         ]))
         { Answered = c.ReporterAnswer };
+    }
+
+    /// <summary>
+    /// True when the reporter had already been answered under an earlier closing decision whose classification differed
+    /// from the current <paramref name="resolution"/> (and that earlier answered mark was not undone).
+    /// </summary>
+    private static bool HasPriorAnsweredDifferentDecision(IReadOnlyList<CaseActivity>? activity, CaseResolution resolution)
+    {
+        if (activity is null)
+        {
+            return false;
+        }
+
+        const string closedPrefix = "Closed as ";
+        var currentClosedSummary = $"{closedPrefix}{resolution.Classification}";
+        var lastDecisionDiffers = false;
+        var answeredUnderDifferentDecision = false;
+        var currentlyAnswered = false;
+
+        foreach (var entry in activity)
+        {
+            // Exclude entries from the current closing action itself (e.g. a single PATCH closing and answering together).
+            if (entry.AtUtc >= resolution.ClosedAtUtc)
+            {
+                break;
+            }
+
+            if (entry.Summary.StartsWith(closedPrefix, StringComparison.Ordinal))
+            {
+                lastDecisionDiffers = !entry.Summary.Equals(currentClosedSummary, StringComparison.Ordinal);
+                if (currentlyAnswered && lastDecisionDiffers)
+                {
+                    answeredUnderDifferentDecision = true;
+                }
+            }
+            else if (entry.Summary == "Answered the reporter")
+            {
+                currentlyAnswered = true;
+                if (lastDecisionDiffers)
+                {
+                    answeredUnderDifferentDecision = true;
+                }
+            }
+            else if (entry.Summary == "Took back that the reporter was answered")
+            {
+                currentlyAnswered = false;
+                answeredUnderDifferentDecision = false;
+            }
+        }
+
+        return answeredUnderDifferentDecision;
     }
 
     /// <summary>On one line, short, and without a link that works, because a reply is an email as well.</summary>

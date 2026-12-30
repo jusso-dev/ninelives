@@ -246,6 +246,7 @@ Somebody uploads a confidential file by mistake, or a person asks you to erase t
 ::: warning Container upgrades do not update Azure playbooks
 Pulling a new NineLives image updates the server only. Whenever a release changes a Sentinel playbook or KQL rule, redeploy that template in Azure too.
 
+- **Upgrading from `v1.2.3` or earlier (`.ics` calendar invitations):** `v1.2.4` began visiting links inside `.ics` calendar invitations automatically, but pre-upgrade `.ics` cases keep their stored `Benign` verdict (`Not checked: The link was not opened.`). After upgrading, search `.ics` in **Cases** with status **All**, open any `Benign` `.ics` case whose **Not checked** list notes an unvisited link, and click **Inspect** on its indicator (or call `POST /api/v1/inspect/url` with `caseId`).
 - **Upgrading from `v1.1.1` (or `v1.1.0`):** you **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` to get the newest-unread report scheduling fix (otherwise a campaign flood still delays new reports behind older ones):
   ```bash
   az deployment group create \
@@ -258,14 +259,14 @@ Pulling a new NineLives image updates the server only. Whenever a release change
 - **Legacy Neko firewall guard:** When `KASM_ENABLED=false` and `NEKO_DRY_RUN_MODE=false`, NineLives refuses Neko chamber launches (`503 SandboxNotIsolated`) until host input and egress firewall rules (`iptables` `DROP` or ICMP `REJECT`, `ufw`, `firewalld`, or native `nftables`, covering all host bridge IPs and both TCP and UDP) pass the probe. On air-gapped or perimeter-firewalled hosts where `1.1.1.1:443` and `8.8.8.8:443` are blocked upstream and no `OUTBOUND_PROXY_URL` is configured, set `NEKO_FIREWALL_PROBE_TARGET` (default empty) to an internal `ip:port` reachable from the host (such as your corporate DNS server, router, or proxy) so NineLives can confirm chambers cannot reach your internal network. Apply the rules in [Architecture → Neko chambers](/architecture/overview#production-linux-host-firewall-hardening-docker-user) and retry (or set `NEKO_ALLOW_UNVERIFIED_FIREWALL=true` only in non-production test environments without Linux host firewalls).
 :::
 
-These steps upgrade from one published release to another, for example to `1.2.4`.
+These steps upgrade from one published release to another, for example to `1.2.5`.
 
 1. Read the [release notes](https://github.com/jusso-dev/ninelives/releases) and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a [backup](#backup).
-2. Check out the files of the release, `git fetch --tags && git checkout v1.2.4`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.2.4`. Avoid `latest` in production.
+2. Check out the files of the release, `git fetch --tags && git checkout v1.2.5`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.2.5`. Avoid `latest` in production.
 3. Check that the image came from this repository, then start it:
 
 ```bash
-gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.4 --repo jusso-dev/ninelives
+gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.5 --repo jusso-dev/ninelives
 docker compose pull ninelives-api
 docker compose up -d --no-build
 docker compose up -d --no-build --no-deps --force-recreate caddy
