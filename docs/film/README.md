@@ -1,8 +1,8 @@
 # The film
 
-[![What phishing triage should have been: play the film](cover.png)](ninelives.mp4)
+[![What phishing triage should have been: play the film](cover.png)](https://films.middler.io/ninelives)
 
-[ninelives.mp4](ninelives.mp4) is 51 seconds long, with music and no speech. It shows triaging a reported phishing email
+[Play the film at films.middler.io/ninelives](https://films.middler.io/ninelives) (or download [ninelives.mp4](ninelives.mp4) from this repository). It is 51 seconds long, with music and no speech. It shows triaging a reported phishing email
 with plain-English reasons, grouping identical campaign reports while keeping a reporter who clicked separate, closing
 a wave together, launching and burning a disposable browser chamber, checking indicator exposure and mailbox copies,
 verifying the SHA-256 audit ledger, and viewing monthly reports.
