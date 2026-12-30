@@ -38,9 +38,10 @@ public sealed class OutboundProxy(IWebProxy proxy) : IWebProxy
     public static string DisplayUrl(Uri address)
     {
         var clean = StripCredentials(address);
+        var host = clean.HostNameType == UriHostNameType.IPv6 ? clean.Host : clean.IdnHost;
         return clean.IsDefaultPort
-            ? $"{clean.Scheme}://{clean.IdnHost}"
-            : string.Create(CultureInfo.InvariantCulture, $"{clean.Scheme}://{clean.IdnHost}:{clean.Port}");
+            ? $"{clean.Scheme}://{host}"
+            : string.Create(CultureInfo.InvariantCulture, $"{clean.Scheme}://{host}:{clean.Port}");
     }
 
     /// <summary>
@@ -62,7 +63,8 @@ public sealed class OutboundProxy(IWebProxy proxy) : IWebProxy
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var parsed)
             || (!parsed.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
                 && !parsed.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-            || string.IsNullOrWhiteSpace(parsed.Host))
+            || string.IsNullOrWhiteSpace(parsed.Host)
+            || parsed.Port <= 0)
         {
             // Never echo credentials that might be present before '@' in a malformed URL.
             var safeRaw = raw.Contains('@') ? raw[(raw.LastIndexOf('@') + 1)..] : raw;

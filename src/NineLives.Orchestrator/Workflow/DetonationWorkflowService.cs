@@ -1057,7 +1057,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         var result = await _defenderClient.MoveEmailsAsync(investigationCase, targets, back, reason, actor).ConfigureAwait(false);
         EmailCopy Outcome(EmailCopy copy) => (result, back) switch
         {
-            ({ Error: null }, true) => copy with { ReturnedAtUtc = now, ReturnedBy = actor, StillThereAtUtc = null, Error = null },
+            ({ Error: null }, true) => copy with { ReturnedAtUtc = now, ReturnedBy = actor, IsRemovalUnconfirmed = null, StillThereAtUtc = null, Error = null },
             ({ Error: null }, false) => Removed(copy) with { IsRemovalUnconfirmed = null, Error = null },
             ({ IsUnclear: true }, true) => copy with { Error = $"Defender did not confirm that it is back. {result.Error}" },
             ({ IsUnclear: true }, false) => Removed(copy) with { Error = $"Defender did not confirm the removal. {result.Error}" },
@@ -1208,8 +1208,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 var beforeKey = beforeRedact.CampaignKey ?? SameEmail.CampaignKeyOf(beforeRedact);
                 if (!string.IsNullOrWhiteSpace(beforeKey))
                 {
-                    var (_, campaignTotal) = await _store.FindCasesByCampaignKeyAsync(beforeKey, 1, ct).ConfigureAwait(false);
-                    otherCampaignCases = Math.Max(0, campaignTotal - 1);
+                    otherCampaignCases = await _store.CountCampaignSiblingsAsync(beforeKey, caseId, ct).ConfigureAwait(false);
                 }
             }
 

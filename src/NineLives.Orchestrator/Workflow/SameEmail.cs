@@ -123,7 +123,7 @@ public static class SameEmail
     }
 
     /// <summary>Returns the latest shared shift-handover note so individual analyst notes or closing findings on the primary case never mask it.</summary>
-    private static string? LatestHandoverNoteOf(InvestigationCase c) =>
+    public static string? LatestHandoverNoteOf(InvestigationCase c) =>
         (c.Activity ?? []).LastOrDefault(a =>
             a.Comment is not null &&
             a.Summary == CaseActivity.HandoverNoteSummary)?.Comment;

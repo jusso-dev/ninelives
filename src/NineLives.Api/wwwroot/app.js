@@ -4810,7 +4810,7 @@
     if (!tbody) return;
 
     syncVerdictFacetUi(el("caseVerdictFilter")?.value || "all");
-    const isClosed = el("caseStatusFilter").value.startsWith("Closed");
+    const isClosed = el("caseStatusFilter").value.startsWith("Closed") || el("caseStatusFilter").value === "FollowUp/reply";
     const isUrgent = (el("caseSort").value || (queueIsActive() ? "urgent" : "recent")) === "urgent";
     const order = isUrgent ? "unassigned and highest risk first" : el("caseSort").value === "created" ? "oldest first" : el("caseStatusFilter").value === "changed" ? "those with a note first" : "latest change first";
     setText("caseTimeHeading", isClosed ? "Closed (UTC)" : "Created (UTC)");

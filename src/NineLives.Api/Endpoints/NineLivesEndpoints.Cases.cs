@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
@@ -332,7 +333,7 @@ public static partial class NineLivesEndpoints
         }).RequirePermission(NineLivesPermissions.CasesDelete);
 
         // Removes personal details from an open or closed case without destroying threat evidence or active protections.
-        app.MapPost("/api/v1/cases/{caseId}/redact-personal-data", async (HttpContext http, string caseId, RedactPersonalDataRequest request, IDetonationWorkflowService workflow, IAuditAndCaseStore store, CancellationToken ct) =>
+        app.MapPost("/api/v1/cases/{caseId}/redact-personal-data", async (HttpContext http, string caseId, RedactPersonalDataRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
         {
             const int maxReason = 500;
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesDelete))
@@ -345,26 +346,21 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Give a reason with up to {maxReason} characters. It goes into the ledger."));
             }
 
-            var siblingCount = 0;
-            if (await store.GetCaseAsync(caseId, ct) is { } before)
-            {
-                var key = before.CampaignKey ?? SameEmail.CampaignKeyOf(before);
-                if (!string.IsNullOrWhiteSpace(key))
-                {
-                    var (_, total) = await store.FindCasesByCampaignKeyAsync(key, 1, ct);
-                    siblingCount = Math.Max(0, total - 1);
-                }
-            }
-
             var updated = await workflow.RedactCasePersonalDataAsync(caseId, reason, AuditActor.From(principal!, http.GetClientIp()), ct);
             if (updated is null)
             {
                 return CaseNotFound(caseId);
             }
 
-            if (siblingCount > 0)
+            // Read the sibling count atomically captured under _blockLock so header, activity note, and ledger always agree.
+            var lastComment = updated.Activity?.LastOrDefault()?.Comment;
+            if (!string.IsNullOrEmpty(lastComment))
             {
-                http.Response.Headers["X-NineLives-Other-Campaign-Cases"] = siblingCount.ToString(CultureInfo.InvariantCulture);
+                var match = SiblingCasesNoteRegex().Match(lastComment);
+                if (match.Success)
+                {
+                    http.Response.Headers["X-NineLives-Other-Campaign-Cases"] = match.Groups[1].Value;
+                }
             }
 
             return Results.Ok(AnswerFor(updated, principal!));
@@ -821,7 +817,14 @@ public static partial class NineLivesEndpoints
         if (!string.IsNullOrWhiteSpace(campaignKey))
         {
             var titleCountTask = store.QueryCasesAsync(new CaseQuery([CaseStatus.Open, CaseStatus.InProgress], Limit: 1) { Title = investigationCase.Title }, ct);
-            var campaignOpenTask = store.FindOpenCampaignCasesAsync(campaignKey, investigationCase.CaseId, MaxSameEmail, ct);
+            var campaignOpenTask = store.FindOpenCampaignCasesAsync(
+                campaignKey,
+                investigationCase.CaseId,
+                investigationCase.AssignedTo,
+                investigationCase.Severity,
+                SameEmail.LatestHandoverNoteOf(investigationCase),
+                MaxSameEmail,
+                ct);
             var foundTitle = await titleCountTask;
             var (campaignCandidates, campaignOpenTotal) = await campaignOpenTask;
 
@@ -935,4 +938,7 @@ public static partial class NineLivesEndpoints
         statuses = status is { } single ? [single] : null;
         return true;
     }
+
+    [GeneratedRegex(@"(\d+) other cases? in the same campaign", RegexOptions.CultureInvariant)]
+    private static partial Regex SiblingCasesNoteRegex();
 }

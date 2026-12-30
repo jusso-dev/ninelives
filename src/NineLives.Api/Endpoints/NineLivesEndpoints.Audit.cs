@@ -159,6 +159,11 @@ public static partial class NineLivesEndpoints
             }
 
             var entries = await store.GetAuditEntriesAsync(limit ?? 500, afterSequenceId, ct);
+            if (IsSessionEnded(principal!, sessions))
+            {
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Your sessions were ended by an administrator. Sign in again."));
+            }
+
             if ((entries.Count > 0 ? entries.Max(e => e.SequenceId) : afterSequenceId) is { } last)
             {
                 // Lets a collector page through the whole ledger by passing this back as afterSequenceId
@@ -227,6 +232,11 @@ public static partial class NineLivesEndpoints
         AuthenticatedPrincipal principal,
         CancellationToken ct)
     {
+        if (IsSessionEnded(principal, sessions))
+        {
+            return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Your sessions were ended by an administrator. Sign in again."));
+        }
+
         // Its own entry is the last one in the file, which shows where the file was meant to end
         var end = await store.AppendAuditAsync(
             actor: principal.Email,
@@ -254,6 +264,12 @@ public static partial class NineLivesEndpoints
                     }
 
                     var entries = await store.GetAuditEntriesAsync(1000, after, ct);
+                    if (IsSessionEnded(principal, sessions))
+                    {
+                        http.Abort();
+                        return;
+                    }
+
                     foreach (var entry in entries.Where(e => e.SequenceId <= end.SequenceId))
                     {
                         await writer.WriteLineAsync(hashChain.FormatAsCef(entry));

@@ -87,6 +87,16 @@ public sealed class Round10HardeningTests
         Assert.Null(warn4);
         Assert.Equal("http://proxy.client.local:3128", OutboundProxy.DisplayUrl(uri4!));
         Assert.DoesNotContain("topsecret", OutboundProxy.DisplayUrl(uri4!), StringComparison.Ordinal);
+
+        // IPv6 bracket preservation and port :0 rejection
+        var (uri5, warn5) = OutboundProxy.InspectEnvironment(name => name == "HTTPS_PROXY" ? "http://[2001:db8::1]:3128" : null);
+        Assert.NotNull(uri5);
+        Assert.Null(warn5);
+        Assert.Equal("http://[2001:db8::1]:3128", OutboundProxy.DisplayUrl(uri5!));
+
+        var (uri6, warn6) = OutboundProxy.InspectEnvironment(name => name == "HTTPS_PROXY" ? "http://proxy.client.local:0" : null);
+        Assert.Null(uri6);
+        Assert.NotNull(warn6);
     }
 
     // =========================================================================
@@ -341,11 +351,19 @@ public sealed class Round10HardeningTests
                     new EmailCopy("nm-2", "b@contoso.example", "bad@evil.example", "Phish", now, "Inbox", [EmailMatch.Message], true, true)
                 ])
             });
-            // Complete removal: all copies removed (should NOT match needsFollowUp=removal)
-            await store.SaveCaseAsync(MakeCase("CASE-20261230-REM00002", "Reported email: All removed", CaseStatus.Closed, ThreatVerdict.Malicious, 90, "departed@contoso.example", now, now, null, []) with
+            // Complete removal: all certain copies removed, 1 uncertain similar copy intentionally left untouched (must NOT match needsFollowUp=removal)
+            await store.SaveCaseAsync(MakeCase("CASE-20261230-REM00002", "Reported email: All certain removed", CaseStatus.Closed, ThreatVerdict.Malicious, 90, "departed@contoso.example", now, now, null, []) with
             {
                 EmailCopies = new EmailCopies(now, "departed@contoso.example", 30, false, [
-                    new EmailCopy("nm-3", "c@contoso.example", "bad@evil.example", "Phish", now, "Inbox", [EmailMatch.Message], true, true) { RemovedAtUtc = now, RemovedBy = "departed@contoso.example" }
+                    new EmailCopy("nm-3", "c@contoso.example", "bad@evil.example", "Phish", now, "Inbox", [EmailMatch.Message], true, true) { RemovedAtUtc = now, RemovedBy = "departed@contoso.example" },
+                    new EmailCopy("nm-4", "d@contoso.example", "bad@evil.example", "Phish", now, "Inbox", [EmailMatch.Sender], false, true)
+                ])
+            });
+            // Unconfirmed removal that was later put back (must NOT match needsFollowUp=removal)
+            await store.SaveCaseAsync(MakeCase("CASE-20261230-REM00003", "Reported email: Returned after unconfirmed", CaseStatus.Closed, ThreatVerdict.Benign, 0, "departed@contoso.example", now, now, null, []) with
+            {
+                EmailCopies = new EmailCopies(now, "departed@contoso.example", 30, false, [
+                    new EmailCopy("nm-5", "e@contoso.example", "ok@partner.example", "Invoice", now, "Inbox", [EmailMatch.Message], true, true) { RemovedAtUtc = now.AddMinutes(-5), RemovedBy = "departed@contoso.example", IsRemovalUnconfirmed = true, ReturnedAtUtc = now, ReturnedBy = "departed@contoso.example" }
                 ])
             });
 

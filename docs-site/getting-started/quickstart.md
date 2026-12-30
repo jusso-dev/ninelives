@@ -130,7 +130,7 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    To convert a downloaded `.cer` or `.pem` file cleanly into a single-line value for `.env` (without breaking `.env` parsing on embedded newlines):
 
    ```bash
-   grep -v "BEGIN\|END" idp-signing.cer | tr -d '\r\n'
+   grep -Ev 'BEGIN|END' idp-signing.cer | tr -d '\r\n'
    ```
 
    Whoever has the app role `NineLives.PlatformAdmin` is an administrator. There is no first account and no password.

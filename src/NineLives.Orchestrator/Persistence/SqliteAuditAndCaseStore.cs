@@ -1850,7 +1850,14 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         return (results, total);
     }
 
-    public async Task<(IReadOnlyList<InvestigationCase> Cases, int Total)> FindOpenCampaignCasesAsync(string campaignKey, string excludeCaseId, int limit = 200, CancellationToken ct = default)
+    public async Task<(IReadOnlyList<InvestigationCase> Cases, int Total)> FindOpenCampaignCasesAsync(
+        string campaignKey,
+        string excludeCaseId,
+        string? assignedTo,
+        string severity,
+        string? latestHandoverNote,
+        int limit = 200,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(campaignKey))
         {
@@ -1860,7 +1867,24 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
 
-        const string whereUntouchedOpen = """
+        // Mirror SameEmail.CanBeClosedWith exactly so assigned, handed-over, or API-key-noted campaign reports
+        // neither starve unassigned closable batches nor skew moreIdentical / others counts.
+        const string latestHandoverExpr = $"""
+            coalesce((SELECT json_extract(value, '$.comment') FROM json_each(payload_json, '$.activity')
+                      WHERE json_extract(value, '$.comment') IS NOT NULL
+                        AND json_extract(value, '$.summary') = '{CaseActivity.HandoverNoteSummary}'
+                      ORDER BY key DESC LIMIT 1), '')
+            """;
+
+        const string initialReportOnlyExpr = """
+            (coalesce(json_array_length(payload_json, '$.activity'), 0) = 0
+             OR (json_array_length(payload_json, '$.activity') = 1
+                 AND json_extract(payload_json, '$.reporter') IS NOT NULL
+                 AND json_extract(payload_json, '$.activity[0].summary') GLOB 'Reported by *'
+                 AND json_extract(payload_json, '$.activity[0].comment') IS NULL))
+            """;
+
+        var whereClosableOpen = $"""
             case_id <> $exclude_id
             AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END = $campaign_key
             AND json_extract(payload_json, '$.status') = 'Open'
@@ -1872,14 +1896,40 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             AND json_extract(payload_json, '$.defenderBlocks') IS NULL
             AND coalesce(json_array_length(payload_json, '$.chambers'), 0) = 0
             AND coalesce(json_extract(payload_json, '$.reopenCount'), 0) = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM json_each(payload_json, '$.activity')
+                WHERE NOT (
+                    (key = 0 AND json_extract(payload_json, '$.reporter') IS NOT NULL
+                         AND json_extract(value, '$.summary') GLOB 'Reported by *'
+                         AND json_extract(value, '$.comment') IS NULL)
+                    OR json_extract(value, '$.summary') GLOB 'Assigned to *'
+                    OR json_extract(value, '$.summary') IN ('Cleared the assignee', '{CaseActivity.HandoverNoteSummary}')
+                )
+            )
+            AND (
+                (json_extract(payload_json, '$.assignedTo') IS NULL AND {initialReportOnlyExpr})
+                OR (
+                    lower(coalesce(json_extract(payload_json, '$.assignedTo'), '')) = lower($assigned_to)
+                    AND coalesce(json_extract(payload_json, '$.severity'), '') = $severity
+                    AND {latestHandoverExpr} = $handover_note
+                )
+            )
             """;
+
+        void AddParameters(SqliteCommand command)
+        {
+            command.Parameters.AddWithValue("$campaign_key", campaignKey);
+            command.Parameters.AddWithValue("$exclude_id", excludeCaseId);
+            command.Parameters.AddWithValue("$assigned_to", assignedTo ?? string.Empty);
+            command.Parameters.AddWithValue("$severity", severity ?? string.Empty);
+            command.Parameters.AddWithValue("$handover_note", latestHandoverNote ?? string.Empty);
+        }
 
         int total;
         await using (var countCmd = connection.CreateCommand())
         {
-            countCmd.CommandText = $"SELECT COUNT(*) FROM cases WHERE {whereUntouchedOpen};";
-            countCmd.Parameters.AddWithValue("$campaign_key", campaignKey);
-            countCmd.Parameters.AddWithValue("$exclude_id", excludeCaseId);
+            countCmd.CommandText = $"SELECT COUNT(*) FROM cases WHERE {whereClosableOpen};";
+            AddParameters(countCmd);
             total = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
         }
 
@@ -1891,12 +1941,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = $"""
             SELECT payload_json FROM cases
-            WHERE {whereUntouchedOpen}
+            WHERE {whereClosableOpen}
             ORDER BY created_at_utc DESC
             LIMIT $limit;
             """;
-        cmd.Parameters.AddWithValue("$campaign_key", campaignKey);
-        cmd.Parameters.AddWithValue("$exclude_id", excludeCaseId);
+        AddParameters(cmd);
         cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, CaseQuery.MaxPage + 1));
 
         var results = new List<InvestigationCase>();
@@ -1910,6 +1959,26 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         return (results, total);
+    }
+
+    public async Task<int> CountCampaignSiblingsAsync(string campaignKey, string excludeCaseId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(campaignKey))
+        {
+            return 0;
+        }
+
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT COUNT(*) FROM cases
+            WHERE case_id <> $exclude_id
+              AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.campaignKey') END = $campaign_key;
+            """;
+        cmd.Parameters.AddWithValue("$campaign_key", campaignKey);
+        cmd.Parameters.AddWithValue("$exclude_id", excludeCaseId);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
     }
 
     public async Task<int> CountUnansweredCampaignCasesAsync(string campaignKey, string excludeCaseId, CancellationToken ct = default)
@@ -2107,21 +2176,24 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
         else if (string.Equals(query.NeedsFollowUp, "removal", StringComparison.OrdinalIgnoreCase))
         {
-            // Half-done, unconfirmed, or failed email removal: any copy with a removal error, unconfirmed removal,
-            // confirmed still-in-mailbox copy after removal, or some copies removed while other copies remain in mailboxes.
+            // Half-done, unconfirmed, or failed email removal: any copy with an active removal error, unconfirmed
+            // removal (not returned), confirmed still-in-mailbox copy after removal, or some copies removed while
+            // other certain copies remain in mailboxes.
             filters.Add("""
                 json_extract(payload_json, '$.emailCopies.copies') IS NOT NULL
                 AND (
                     EXISTS (
                         SELECT 1 FROM json_each(payload_json, '$.emailCopies.copies') c
-                        WHERE json_extract(c.value, '$.isRemovalUnconfirmed') = 1
+                        WHERE (json_extract(c.value, '$.isRemovalUnconfirmed') = 1 AND json_extract(c.value, '$.returnedAtUtc') IS NULL)
                            OR json_extract(c.value, '$.stillThereAtUtc') IS NOT NULL
                            OR json_extract(c.value, '$.error') IS NOT NULL
                     )
                     OR (
                         EXISTS (
                             SELECT 1 FROM json_each(payload_json, '$.emailCopies.copies') c
-                            WHERE json_extract(c.value, '$.isInMailbox') = 1 AND json_extract(c.value, '$.removedAtUtc') IS NULL
+                            WHERE json_extract(c.value, '$.isCertain') = 1
+                              AND json_extract(c.value, '$.isInMailbox') = 1
+                              AND json_extract(c.value, '$.removedAtUtc') IS NULL
                         )
                         AND (
                             json_extract(payload_json, '$.emailCopies.errorMessage') IS NOT NULL
