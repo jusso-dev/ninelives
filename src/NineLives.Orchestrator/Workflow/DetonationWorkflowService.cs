@@ -675,11 +675,12 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                     .WithActivity(actor, $"Changed severity from {current.Severity} to {severity}");
             }
 
+            var now = DateTimeOffset.UtcNow;
             if (request.IsReporterAnswered is { } isAnswered && (isAnswered || current.ReporterAnswer is not null))
             {
                 changes["reporterAnswered"] = isAnswered ? "true" : "false";
-                next = (next with { ReporterAnswer = isAnswered ? new ReporterAnswer(actor, DateTimeOffset.UtcNow) : null })
-                    .WithActivity(actor, isAnswered ? "Answered the reporter" : "Took back that the reporter was answered");
+                next = (next with { ReporterAnswer = isAnswered ? new ReporterAnswer(actor, now) : null })
+                    .WithActivity(actor, isAnswered ? "Answered the reporter" : "Took back that the reporter was answered", atUtc: now);
             }
 
             if (request is { Status: CaseStatus.Closed, Classification: { } classification })
@@ -694,7 +695,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
                 if (named is { Count: > 0 })
                 {
                     changes["maliciousIndicators"] = string.Join(' ', named.Select(i => i.Value));
-                    next = next.WithActivity(actor, $"Named {(named.Count == 1 ? "1 indicator" : $"{named.Count} indicators")} as malicious: {string.Join(", ", named.Select(i => i.DefangedValue))}");
+                    next = next.WithActivity(actor, $"Named {(named.Count == 1 ? "1 indicator" : $"{named.Count} indicators")} as malicious: {string.Join(", ", named.Select(i => i.DefangedValue))}", atUtc: now);
                 }
 
                 // If the case was already closed and its classification changed (e.g. FalsePositive -> TruePositive),
@@ -713,14 +714,14 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
 
                     // Closing it a second time replaces the decision without opening the case
                     FirstResolution = current.FirstResolution ?? current.Resolution,
-                    Resolution = new CaseResolution(classification, comment!, actor, DateTimeOffset.UtcNow)
+                    Resolution = new CaseResolution(classification, comment!, actor, now)
                     {
                         Verdict = current.Verdict,
                         RiskScore = current.RiskScore,
                         MaliciousIndicators = published?.Select(i => i.Value).ToList(),
                         AreIndicatorsFromChecks = published is not null && named is null ? true : null
                     }
-                }).WithActivity(actor, $"Closed as {classification}", comment);
+                }).WithActivity(actor, $"Closed as {classification}", comment, atUtc: now);
             }
 
             if (request.Status is { } status && status != current.Status)

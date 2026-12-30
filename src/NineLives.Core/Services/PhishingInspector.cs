@@ -254,12 +254,33 @@ public sealed class PhishingInspector : IPhishingInspector
                 }
 
                 decoded = decoded.Trim();
+                if (decoded.StartsWith("/\\", StringComparison.Ordinal) || decoded.StartsWith(@"\\", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
                 if (decoded.StartsWith("//", StringComparison.Ordinal))
                 {
                     decoded = "https:" + decoded;
                 }
 
-                if (Uri.TryCreate(decoded, UriKind.Absolute, out var callbackUri))
+                Uri? callbackUri = null;
+                if (decoded.StartsWith('/') && !decoded.StartsWith("//", StringComparison.Ordinal))
+                {
+                    // Root-relative callbacks (e.g. RelayState=/cases) stay on the containing HTTP(S) host.
+                    // Resolve them against `uri` before Uri.TryCreate(..., UriKind.Absolute), which parses
+                    // leading-'/' strings as implicit file:// URIs on Linux.
+                    if (!Uri.TryCreate(uri, decoded, out callbackUri))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    Uri.TryCreate(decoded, UriKind.Absolute, out callbackUri);
+                }
+
+                if (callbackUri is not null)
                 {
                     if (callbackUri.Scheme is not ("http" or "https"))
                     {

@@ -320,7 +320,8 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             ArchiveFiles.Read(office.Files, budget), (files, type) => files.Concat(ArchiveFiles.Read(type, safeFileName, content, budget)));
 
         var contained = steps.Run(() => AnalyzeContents(detectedType, safeFileName, containedFiles, depth, budget), ([], [], string.Empty));
-        var hidden = steps.Run(() => EncodedText.Decode(plainCode.Text.Length > 0 ? plainCode.Text : code, () => budget.IsOutOfTime), new HiddenText(string.Empty, true));
+        var hiddenTimedOut = false;
+        var hidden = steps.Run(() => EncodedText.Decode(plainCode.Text.Length > 0 ? plainCode.Text : code, () => hiddenTimedOut |= budget.IsOutOfTime), new HiddenText(string.Empty, true));
         var hiddenIocs = steps.Run(() => _iocExtractor.Extract(hidden.Text, isProgramCode: true).Where(ioc => !WellKnownDomains.IsInfrastructure(HostOf(ioc))).ToList(), []);
         List<ExtractedIoc> Extract(string text, bool isProgramCode = false) => steps.Run(() => _iocExtractor.Extract(text, isProgramCode).ToList(), []);
         var shownLinks = Extract(pdf.Shown).Where(ioc => ioc.Type == IocType.Url && !ioc.Value.Contains(PdfShownText.Unknown, StringComparison.Ordinal)).Select(ioc => ioc.Value).ToHashSet(StringComparer.Ordinal);
@@ -515,7 +516,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"{reason} {AnalysisGap.Marker}.");
         }
 
-        if (!hidden.IsComplete && !isPage)
+        if (!hidden.IsComplete && (!isPage || hiddenTimedOut))
         {
             findings.Add($"The file contains more encoded text than is decoded, so something in it {AnalysisGap.Marker}.");
         }

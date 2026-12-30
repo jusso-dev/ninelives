@@ -51,8 +51,10 @@ public sealed class Round7HardeningTests
     // Brand/org impersonation origin redirecting to a trusted SSO host must NEVER be exempted
     [InlineData("https://micros0ft-login.com/go", "https://micros0ft-login.com/decoy", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", false)]
     [InlineData("https://contoso-portal.com/go", "https://contoso-portal.com/decoy", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", false)]
-    // Honest SSO redirect with a same-site callback MUST remain accepted
+    // Honest SSO redirect with a same-site or root-relative callback MUST remain accepted (also on Linux where '/cases' can parse as file://)
     [InlineData("https://app.northwind-widgets.com/go", "https://app.northwind-widgets.com/home", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?redirect_uri=https%3A%2F%2Fapp.northwind-widgets.com%2Fcallback", true)]
+    [InlineData("https://app.northwind-widgets.com/go", "https://app.northwind-widgets.com/home", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?RelayState=%2Fcases", true)]
+    [InlineData("https://app.northwind-widgets.com/go", "https://app.northwind-widgets.com/home", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?RelayState=%2F%5Cevil-phish.org", false)]
     [InlineData("https://portal.contoso.com/go", "https://portal.contoso.com/home", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?redirect_uri=https%3A%2F%2Fportal.contoso.eu%2Fcallback", true)]
     // Honest non-brand regional vendor MUST remain accepted
     [InlineData("https://shop.northwind-widgets.com/go", "https://shop.northwind-widgets.com/us", "https://shop.northwind-widgets.de/de", true)]
@@ -256,6 +258,19 @@ public sealed class Round7HardeningTests
             Assert.StartsWith("Update on your report:", reply.Subject, StringComparison.Ordinal);
             Assert.Contains("our finding has changed", reply.Text, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("it is dangerous", reply.Text, StringComparison.OrdinalIgnoreCase);
+
+            // Returning to FalsePositive without having answered the interim TruePositive matches what the reporter was told -> no spurious correction
+            using var backToFp = await PatchCaseAsync(client, caseId, new UpdateCaseRequest(
+                Status: CaseStatus.Closed,
+                Classification: CaseClassification.FalsePositive,
+                Comment: "Reverted to FalsePositive before sending the TP update."));
+            Assert.Equal(HttpStatusCode.OK, backToFp.StatusCode);
+
+            using var replyAfterRevert = await client.GetAsync($"/api/v1/cases/{caseId}/reply");
+            Assert.Equal(HttpStatusCode.OK, replyAfterRevert.StatusCode);
+            var revertedReply = JsonSerializer.Deserialize(await replyAfterRevert.Content.ReadAsStringAsync(), NineLivesJsonContext.Default.ReporterReply)!;
+            Assert.StartsWith("Your report:", revertedReply.Subject, StringComparison.Ordinal);
+            Assert.DoesNotContain("our finding has changed", revertedReply.Text, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -319,6 +334,12 @@ public sealed class Round7HardeningTests
             var changes = await store.GetChangesByOthersAsync("ben@contoso.example", DateTimeOffset.UtcNow.AddDays(-1));
             var singleChange = Assert.Single(changes);
             Assert.Contains("4 identical reports", singleChange.Summary, StringComparison.Ordinal);
+
+            // Individual notes ("Added a note") on two campaign cases must NOT be collapsed into one row
+            await PatchCaseAsync(client, confirmedIds[0], new UpdateCaseRequest(Comment: "Note A for case 0"));
+            await PatchCaseAsync(client, confirmedIds[1], new UpdateCaseRequest(Comment: "Note B for case 1"));
+            var changesAfterNotes = await store.GetChangesByOthersAsync("ben@contoso.example", DateTimeOffset.UtcNow.AddDays(-1));
+            Assert.Equal(2, changesAfterNotes.Count(c => c.Summary == "Added a note"));
         }
         finally
         {
@@ -381,15 +402,19 @@ public sealed class Round7HardeningTests
             Assert.Equal(HttpStatusCode.OK, r.StatusCode);
             var cid = JsonSerializer.Deserialize(await r.Content.ReadAsStringAsync(), NineLivesJsonContext.Default.StaticArtifactAnalysisResult)!.CaseId!;
 
-            await PatchCaseAsync(client, cid, new UpdateCaseRequest(Comment: "+1+1 https://evil-note.org/live"));
+            await PatchCaseAsync(client, cid, new UpdateCaseRequest(Comment: "+1+1 https://evil-note.org/live 192.0.2.1/login example.com?token=x"));
 
             var csv = await client.GetStringAsync($"/api/v1/cases/export.csv?status=all&q={cid}");
             Assert.DoesNotContain("https://evil-subj.org", csv, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("https://evil-rep.org", csv, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("https://evil-note.org", csv, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("192.0.2.1/login", csv, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("example.com?token=x", csv, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("hxxps://evil-subj[.]org/live", csv, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("hxxps://evil-rep[.]org/raw", csv, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("hxxps://evil-note[.]org/live", csv, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("192[.]0[.]2[.]1/login", csv, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("example[.]com?token=x", csv, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("'+1+1", csv, StringComparison.Ordinal);
             Assert.Contains("'=HYPERLINK", csv, StringComparison.Ordinal);
         }

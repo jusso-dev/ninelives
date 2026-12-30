@@ -62,7 +62,9 @@ public sealed record ReporterReply(string? To, string Subject, string Text)
 
     /// <summary>
     /// True when the reporter had already been answered under an earlier closing decision whose classification differed
-    /// from the current <paramref name="resolution"/> (and that earlier answered mark was not undone).
+    /// from the current <paramref name="resolution"/> (and that earlier answered mark was not undone). Each answer stays
+    /// tied to the classification in effect when it was given, so later unanswered closes do not overwrite what the reporter
+    /// was told.
     /// </summary>
     private static bool HasPriorAnsweredDifferentDecision(IReadOnlyList<CaseActivity>? activity, CaseResolution resolution)
     {
@@ -73,13 +75,14 @@ public sealed record ReporterReply(string? To, string Subject, string Text)
 
         const string closedPrefix = "Closed as ";
         var currentClosedSummary = $"{closedPrefix}{resolution.Classification}";
-        var lastDecisionDiffers = false;
-        var answeredUnderDifferentDecision = false;
-        var currentlyAnswered = false;
+        string? activeClosedSummary = null;
+        string? lastAnsweredClosedSummary = null;
+        DateTimeOffset? pendingSamePatchAnswerAt = null;
 
         foreach (var entry in activity)
         {
-            // Exclude entries from the current closing action itself (e.g. a single PATCH closing and answering together).
+            // Entries created by the current closing PATCH share resolution.ClosedAtUtc; stop before them so
+            // marking isReporterAnswered=true in the same closing PATCH is not mistaken for an earlier answer.
             if (entry.AtUtc >= resolution.ClosedAtUtc)
             {
                 break;
@@ -87,28 +90,42 @@ public sealed record ReporterReply(string? To, string Subject, string Text)
 
             if (entry.Summary.StartsWith(closedPrefix, StringComparison.Ordinal))
             {
-                lastDecisionDiffers = !entry.Summary.Equals(currentClosedSummary, StringComparison.Ordinal);
-                if (currentlyAnswered && lastDecisionDiffers)
+                activeClosedSummary = entry.Summary;
+                if (pendingSamePatchAnswerAt == entry.AtUtc)
                 {
-                    answeredUnderDifferentDecision = true;
+                    lastAnsweredClosedSummary = activeClosedSummary;
                 }
+
+                pendingSamePatchAnswerAt = null;
+            }
+            else if (entry.Summary == "Reopened the case")
+            {
+                activeClosedSummary = null;
+                pendingSamePatchAnswerAt = null;
             }
             else if (entry.Summary == "Answered the reporter")
             {
-                currentlyAnswered = true;
-                if (lastDecisionDiffers)
+                if (activeClosedSummary is not null)
                 {
-                    answeredUnderDifferentDecision = true;
+                    lastAnsweredClosedSummary = activeClosedSummary;
+                    pendingSamePatchAnswerAt = null;
+                }
+                else
+                {
+                    // A single PATCH that closes and marks answered logs "Answered the reporter" immediately before
+                    // "Closed as ..." with the same timestamp; bind it to that close if it follows at entry.AtUtc.
+                    pendingSamePatchAnswerAt = entry.AtUtc;
                 }
             }
             else if (entry.Summary == "Took back that the reporter was answered")
             {
-                currentlyAnswered = false;
-                answeredUnderDifferentDecision = false;
+                lastAnsweredClosedSummary = null;
+                pendingSamePatchAnswerAt = null;
             }
         }
 
-        return answeredUnderDifferentDecision;
+        return lastAnsweredClosedSummary is not null &&
+               !lastAnsweredClosedSummary.Equals(currentClosedSummary, StringComparison.Ordinal);
     }
 
     /// <summary>On one line, short, and without a link that works, because a reply is an email as well.</summary>

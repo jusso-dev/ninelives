@@ -633,9 +633,9 @@ public sealed record InvestigationCase(
             (work.Any(w => a.Summary.StartsWith(w, StringComparison.Ordinal)) || a.Summary.Equals($"Assigned to {a.Actor}", StringComparison.OrdinalIgnoreCase)))?.AtUtc;
     }
 
-    public InvestigationCase WithActivity(string actor, string summary, string? comment = null) => this with
+    public InvestigationCase WithActivity(string actor, string summary, string? comment = null, DateTimeOffset? atUtc = null) => this with
     {
-        Activity = [.. Activity ?? [], new CaseActivity(DateTimeOffset.UtcNow, actor, summary, comment)]
+        Activity = [.. Activity ?? [], new CaseActivity(atUtc ?? DateTimeOffset.UtcNow, actor, summary, comment)]
     };
 
     /// <summary>Why the chamber that was asked for did not start. Only in the answer to the creation of a case.</summary>

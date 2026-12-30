@@ -2532,10 +2532,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
         }
 
-        // Collapse bulk campaign actions (e.g. assigning 60 identical reports with a shared handover note) into a
-        // single feed item so a phishing wave handover never crowds out unrelated colleague changes.
+        // Collapse only bulk campaign shift-handover entries (same campaignKey, actor, and handover summary) into a
+        // single feed item so a phishing wave handover never crowds out unrelated colleague changes, while individual
+        // notes ("Added a note"), closures ("Closed as ..."), and reopens ("Reopened the case") stay separate per case.
+        static bool IsBulkHandoverSummary(string summary) =>
+            summary == CaseActivity.HandoverNoteSummary ||
+            summary.StartsWith("Assigned to ", StringComparison.Ordinal) ||
+            summary == "Cleared the assignee";
+
         var collapsed = new List<CaseChange>();
-        foreach (var group in rawChanges.GroupBy(item => item.CampaignKey is { Length: > 0 } key
+        foreach (var group in rawChanges.GroupBy(item => item.CampaignKey is { Length: > 0 } key && IsBulkHandoverSummary(item.Change.Summary)
             ? (Key: key, Actor: item.Change.Actor.ToLowerInvariant(), Summary: item.Change.Summary)
             : (Key: $"c:{item.Change.CaseId}", Actor: item.Change.Actor.ToLowerInvariant(), Summary: item.Change.Summary)))
         {
