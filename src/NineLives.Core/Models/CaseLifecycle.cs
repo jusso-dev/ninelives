@@ -328,6 +328,21 @@ public sealed record CaseChange(string CaseId, string Title, string Actor, strin
         ArgumentNullException.ThrowIfNull(activity);
         bool IsPerson(string? name) => string.Equals(name, person, StringComparison.OrdinalIgnoreCase);
         bool GivesTo(CaseActivity entry) => entry.Summary.Equals($"Assigned to {person}", StringComparison.OrdinalIgnoreCase);
+        static bool IsNewHarmfulEvidence(string summary) =>
+            ((summary.StartsWith("Re-checked ", StringComparison.Ordinal) ||
+              summary.StartsWith("Inspected ", StringComparison.Ordinal) ||
+              summary.StartsWith("Looked up ", StringComparison.Ordinal)) &&
+             (summary.EndsWith(": Malicious", StringComparison.Ordinal) ||
+              summary.EndsWith(": Suspicious", StringComparison.Ordinal))) ||
+            summary == "Case verdict raised to Malicious" ||
+            summary == "Case verdict raised to Suspicious";
+
+        static bool IsAutomatedCheck(string summary) =>
+            summary.StartsWith("Inspected ", StringComparison.Ordinal) ||
+            summary.StartsWith("Looked up ", StringComparison.Ordinal) ||
+            summary.StartsWith("Re-checked ", StringComparison.Ordinal) ||
+            summary.StartsWith("Case verdict raised to ", StringComparison.Ordinal);
+
         var (isTheirs, hasDecided, hadIt) = (IsPerson(assignedTo), false, false);
         CaseActivity? news = null;
         foreach (var entry in activity)
@@ -336,8 +351,15 @@ public sealed record CaseChange(string CaseId, string Title, string Actor, strin
             var givesAway = !GivesTo(entry) && (entry.Summary.StartsWith("Assigned to ", StringComparison.Ordinal) || entry.Summary == "Cleared the assignee");
             if (IsPerson(entry.Actor))
             {
-                // Whoever has given a case away themselves does not have to know where it goes
-                news = null;
+                // Keep an unread harmful re-check/escalation alert across the analyst's own automated checks
+                // until they take a deliberate action (decision, reopen, assignment, or note).
+                var keepHarmfulAlert = hasDecided && news is not null && IsNewHarmfulEvidence(news.Summary) && IsAutomatedCheck(entry.Summary);
+                if (!keepHarmfulAlert)
+                {
+                    // Whoever has given a case away themselves does not have to know where it goes
+                    news = null;
+                }
+
                 hasDecided |= isDecision;
                 hadIt = (hadIt || GivesTo(entry)) && !givesAway;
                 continue;
@@ -350,12 +372,7 @@ public sealed record CaseChange(string CaseId, string Title, string Actor, strin
             }
 
             var isLoss = hadIt && givesAway;
-            var isNewHarmfulEvidence =
-                (entry.Summary.StartsWith("Re-checked ", StringComparison.Ordinal) ||
-                 entry.Summary.StartsWith("Inspected ", StringComparison.Ordinal) ||
-                 entry.Summary.StartsWith("Looked up ", StringComparison.Ordinal)) &&
-                (entry.Summary.EndsWith(": Malicious", StringComparison.Ordinal) ||
-                 entry.Summary.EndsWith(": Suspicious", StringComparison.Ordinal));
+            var isNewHarmfulEvidence = IsNewHarmfulEvidence(entry.Summary);
             if (isTheirs || isLoss || (hasDecided && (isDecision || entry.Summary == "Reopened the case" || isNewHarmfulEvidence)))
             {
                 news = entry;

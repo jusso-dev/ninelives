@@ -41,17 +41,6 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         ".dat", ".bin", ".p7m", ".p7s"
     };
 
-    // Short prose words that appear in analyzer findings; unquoted filenames matching these are replaced only in explicit filename contexts.
-    private static readonly HashSet<string> CommonFindingWords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "file", "mail", "email", "text", "link", "from", "with", "that", "this", "into", "more", "less",
-        "have", "been", "were", "also", "only", "when", "then", "than", "some", "each", "both", "such",
-        "many", "most", "very", "just", "over", "does", "said", "sent", "open", "read", "size", "type",
-        "name", "data", "code", "page", "body", "part", "time", "line", "word", "rule", "note", "case",
-        "form", "list", "copy", "user", "host", "port", "path", "html", "http", "urls", "none", "true",
-        "null", "auto", "safe", "risk", "high", "info", "archive", "entry", "magic", "bytes"
-    };
-
     private readonly KeyedLocks _incidentLocks = new();
     private readonly KeyedLocks _writeBackLocks = new();
 
@@ -1320,26 +1309,39 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         .OrderByDescending(kv => kv.Key.Length)
                         .ToList();
 
+                    // Single-pass filename substitution across explicit analyzer filename contexts only:
+                    // never rescans generated placeholders (e.g. an artifact named "redacted" cannot mutate "redacted-1.pdf"),
+                    // never alters ordinary finding prose (e.g. "File extension masquerading..."),
+                    // and handles short filenames such as "Ana" in "Attachment Ana (Plain Text): ...".
+                    var alt = string.Join("|", orderedFileNames.Select(kv => Regex.Escape(kv.Key)));
+                    var filenamePattern = orderedFileNames.Count == 0
+                        ? null
+                        : new Regex(
+                            $"(?:(?<quote>['\"])(?<name>{alt})\\k<quote>" +
+                            $"|(?:(?<=^Attachment |^Contains )(?<name>{alt})(?= \\())" +
+                            $"|(?:(?<=^)(?<name>{alt})(?=$|: ))" +
+                            $"|(?:(?<=archive entry: )(?<name>{alt})(?=$|\\r|\\n))" +
+                            $"|(?:(?<=The analysis of )(?<name>{alt})(?= ran out of time))" +
+                            $"|(?:(?<=\\bfiles? in )(?<name>{alt})(?= (?:could not|went beyond|cannot be read)))" +
+                            $"|(?:(?<=The archive )(?<name>{alt})(?= is damaged)))",
+                            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
                     string ReplaceFileNames(string text)
                     {
-                        var updated = text;
-                        foreach (var (orig, replacement) in orderedFileNames)
+                        var updated = TimedOutArchiveNamesRegex().Replace(text, "because analysis ran out of time ([Redacted]), so something in it");
+                        if (filenamePattern is null)
                         {
-                            updated = updated.Replace($"'{orig}'", $"'{replacement}'", StringComparison.OrdinalIgnoreCase);
-                            updated = updated.Replace($"\"{orig}\"", $"\"{replacement}\"", StringComparison.OrdinalIgnoreCase);
-                            updated = updated.Replace($"archive entry: {orig}", $"archive entry: {replacement}", StringComparison.OrdinalIgnoreCase);
-                            updated = updated.Replace($"The analysis of {orig} ", $"The analysis of {replacement} ", StringComparison.OrdinalIgnoreCase);
-                            if (orig.Length >= 4 && !CommonFindingWords.Contains(orig))
-                            {
-                                updated = Regex.Replace(
-                                    updated,
-                                    $@"(?<!\w){Regex.Escape(orig)}(?!\w)",
-                                    replacement,
-                                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-                            }
+                            return updated;
                         }
 
-                        return updated;
+                        return filenamePattern.Replace(updated, match =>
+                        {
+                            var name = match.Groups["name"].Value;
+                            var replacement = fileNameMap.TryGetValue(name, out var mapped) ? mapped : "redacted";
+                            return match.Groups["quote"].Success
+                                ? $"{match.Groups["quote"].Value}{replacement}{match.Groups["quote"].Value}"
+                                : replacement;
+                        });
                     }
 
                     string? ResolveSafeContainer(string? container, int artifactIndex)
@@ -1375,13 +1377,22 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         {
                             var safeName = redactedNames[idx];
                             var safeContainer = ResolveSafeContainer(a.ContainedIn, idx);
-                            var scrubbedFindings = a.Findings.Select(f => ReplaceFileNames(ScrubEmailText(f))).ToList();
+
+                            // Replace filenames against the original text BEFORE email-header scrubbing so a subject
+                            // prefix inside a filename (e.g. "Referral" inside "Referral - Elena Vance.pdf") cannot break
+                            // filename matching. Keep email-header scrubbing strictly on email artifacts so command evidence
+                            // on non-email attachments (e.g. "bitsadmin ") is never altered by an email subject.
+                            string ScrubArtifactText(string text) => a.Email is null
+                                ? ReplaceFileNames(text)
+                                : ScrubEmailText(ReplaceFileNames(text));
+
+                            var scrubbedFindings = a.Findings.Select(ScrubArtifactText).ToList();
                             var scrubbedReasons = a.Reasons is null
                                 ? null
-                                : a.Reasons.Select(r => r with { Text = ReplaceFileNames(ScrubEmailText(r.Text)) }).ToList();
+                                : a.Reasons.Select(r => r with { Text = ScrubArtifactText(r.Text) }).ToList();
                             var scrubbedRules = a.MatchedRules.Select(rule => rule with
                             {
-                                MatchedIndicators = [.. rule.MatchedIndicators.Select(m => ReplaceFileNames(ScrubEmailText(m)))]
+                                MatchedIndicators = [.. rule.MatchedIndicators.Select(ScrubArtifactText)]
                             }).ToList();
 
                             return a.Email is null
@@ -1422,15 +1433,36 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
 
                     string ScrubAnalysedActivity(string summary)
                     {
-                        var colon = summary.IndexOf(": ", "Analysed ".Length, StringComparison.Ordinal);
-                        if (colon < 0)
+                        const string prefix = "Analysed ";
+                        string? mappedName = null;
+                        string? rest = null;
+
+                        // Match complete known filenames longest-first before looking for ": ", so colons inside
+                        // a filename (e.g. "Report: Elena Vance.pdf") are never mistaken for the verdict separator.
+                        foreach (var (orig, replacement) in orderedFileNames)
                         {
-                            return ReplaceFileNames(summary);
+                            if (summary.Length > prefix.Length + orig.Length + 2
+                                && summary.AsSpan(prefix.Length, orig.Length).Equals(orig.AsSpan(), StringComparison.OrdinalIgnoreCase)
+                                && summary.AsSpan(prefix.Length + orig.Length, 2).Equals(": ".AsSpan(), StringComparison.Ordinal))
+                            {
+                                mappedName = replacement;
+                                rest = summary[(prefix.Length + orig.Length + 2)..];
+                                break;
+                            }
                         }
 
-                        var originalName = summary["Analysed ".Length..colon];
-                        var rest = summary[(colon + 2)..];
-                        var mappedName = fileNameMap.TryGetValue(originalName, out var mapped) ? mapped : "redacted";
+                        if (rest is null)
+                        {
+                            var verdictMatch = AnalysedVerdictSeparatorRegex().Match(summary, prefix.Length);
+                            if (!verdictMatch.Success)
+                            {
+                                return "Analysed redacted";
+                            }
+
+                            mappedName = "redacted";
+                            rest = summary[(verdictMatch.Index + 2)..];
+                        }
+
                         var reportedIndex = rest.IndexOf(". Reported by ", StringComparison.Ordinal);
                         if (reportedIndex >= 0)
                         {
@@ -1824,7 +1856,23 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 checkedCase = checkedCase with { Verdict = ThreatVerdict.Unknown };
             }
 
-            return checkedCase.WithActivity(ResolveActor(principal), string.Join(". ", activity));
+            var actor = ResolveActor(principal);
+            checkedCase = checkedCase.WithActivity(actor, string.Join(". ", activity));
+
+            // If a repeat check raised the case's verdict to Suspicious or Malicious (for example, a destination host
+            // change between two individually Benign checks) without the raw check summary ending in Suspicious/Malicious,
+            // record the escalation explicitly so the closing analyst still sees it under Changed by others.
+            var raisedToHarmful = checkedCase.Verdict is ThreatVerdict.Suspicious or ThreatVerdict.Malicious
+                && checkedCase.Verdict > c.Verdict;
+            var rawSummaryShowsHarmful =
+                inspection is { Verdict: ThreatVerdict.Suspicious or ThreatVerdict.Malicious } ||
+                lookup is { Completed: true, Verdict: ThreatVerdict.Suspicious or ThreatVerdict.Malicious };
+            if (raisedToHarmful && !rawSummaryShowsHarmful)
+            {
+                checkedCase = checkedCase.WithActivity(actor, $"Case verdict raised to {checkedCase.Verdict}");
+            }
+
+            return checkedCase;
         }
     }
 
@@ -2240,4 +2288,10 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
             _ => "Low"
         };
     }
+
+    [GeneratedRegex(@": (?:Malicious|Suspicious|Benign|Unknown)(?=$|\.)", RegexOptions.CultureInvariant)]
+    private static partial Regex AnalysedVerdictSeparatorRegex();
+
+    [GeneratedRegex(@"because analysis ran out of time \(.+?\), so something in it", RegexOptions.CultureInvariant)]
+    private static partial Regex TimedOutArchiveNamesRegex();
 }

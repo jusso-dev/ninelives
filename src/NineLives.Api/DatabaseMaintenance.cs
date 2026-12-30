@@ -294,7 +294,7 @@ internal static class DatabaseMaintenance
             if (redactedBack.Count > 0)
             {
                 details["redactedCasesThatAreBack"] = string.Join(", ", redactedBack);
-                Console.Error.WriteLine($"Personal details were removed from {(redactedBack.Count == 1 ? "a case" : $"{redactedBack.Count} cases")} after this backup and are back now: {string.Join(", ", redactedBack)}. Run Remove Personal Details again on {(redactedBack.Count == 1 ? "it" : "each one")}. The ledger entry platform.restore has the list.");
+                Console.Error.WriteLine($"Personal details were removed from {(redactedBack.Count == 1 ? "a case" : $"{redactedBack.Count} cases")} after this backup and may be back now: {string.Join(", ", redactedBack)}. Run Remove Personal Details again on {(redactedBack.Count == 1 ? "it" : "each one")}. The ledger entry platform.restore has the list.");
             }
         }
         catch (SqliteException)
