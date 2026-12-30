@@ -1205,7 +1205,11 @@ public sealed class CaseLifecycleTests : IDisposable
                     Exposure = new DefenderExposure(now, "ana@contoso.example", 30, 1, 1, false,
                         [new DefenderSighting("Email", "LAPTOP-JANE-01", "jane.doe@contoso.example", "evil.example", 2, now, now)]),
                     EmailCopies = new EmailCopies(now, "ana@contoso.example", 30, false,
-                        [new EmailCopy("netmsg-1", "marcus.lee@contoso.example", "phish@evil.example", "All-staff notice", now, "Inbox", ["subject"], true, true)])
+                        [
+                            new EmailCopy("netmsg-1", "jane.doe@contoso.example", "phish@evil.example", "All-staff notice", now, "Inbox", ["subject"], true, true),
+                            new EmailCopy("netmsg-2", "marcus.lee@contoso.example", "phish@evil.example", "All-staff notice", now, "Inbox", ["subject"], true, true)
+                        ]),
+                    Reporter = new CaseReporter("jane.doe@contoso.example", true, null)
                 });
                 await store.SaveCaseAsync(NewCase(reporterOnlyId, "Reported mail", ThreatVerdict.Benign, "vendor.example", null) with
                 {
@@ -1225,7 +1229,15 @@ public sealed class CaseLifecycleTests : IDisposable
                 Assert.Contains(byReporterName.Cases, c => c.CaseId == reporterOnlyId);
             }
 
-            // Re-opening preserves indexed search after restart
+            // Simulate an upgrade rebuild of case_values when the same employee appears in sightings, emailCopies, and reporter on one case
+            await using (var raw = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                await raw.OpenAsync();
+                await using var drop = raw.CreateCommand();
+                drop.CommandText = "DROP TRIGGER IF EXISTS case_values_added;";
+                await drop.ExecuteNonQueryAsync();
+            }
+
             using (var reopened = Open())
             {
                 var found = await reopened.QueryCasesAsync(new CaseQuery { Search = "jane.doe@contoso.example" });
@@ -1262,6 +1274,33 @@ public sealed class CaseLifecycleTests : IDisposable
         var afterSameDomain = await workflow.AddCheckToCaseAsync(caseId, principal, inspection: sameDomainCheck);
         Assert.NotNull(afterSameDomain);
         Assert.Equal(ThreatVerdict.Benign, afterSameDomain!.Verdict);
+
+        // Transient timeout / network failure (HttpStatusCode = 0) at hop 0 must NOT falsely flag cloaking
+        var timeoutCheck = firstCheck with
+        {
+            FinalUrl = "https://tracker.example/go",
+            RedirectChain = ["https://tracker.example/go"],
+            HttpStatusCode = 0,
+            Verdict = ThreatVerdict.Unknown,
+            Findings = ["Request timed out after 10s at hop 0."],
+            InspectedAtUtc = DateTimeOffset.UtcNow.AddSeconds(7)
+        };
+        var afterTimeout = await workflow.AddCheckToCaseAsync(caseId, principal, inspection: timeoutCheck);
+        Assert.NotNull(afterTimeout);
+        Assert.Equal(ThreatVerdict.Benign, afterTimeout!.Verdict);
+        Assert.DoesNotContain(afterTimeout.PhishingInspections.Single().Findings, f => f.Contains("cloaking", StringComparison.OrdinalIgnoreCase));
+
+        // Unicode vs Punycode IDN equivalence must NOT falsely flag cloaking
+        var idnCaseId = await SeedAsync("IDN repeat check", ThreatVerdict.Benign, "https://münchen.example/page", risk: 0);
+        var idnUnicode = new PhishingInspectionResult(
+            "https://münchen.example/page", "https://münchen.example/page", ["https://münchen.example/page"],
+            [], null, null, null, null, false, 200, [], 0, ThreatVerdict.Benign, DateTimeOffset.UtcNow);
+        var idnPunycode = idnUnicode with { FinalUrl = "https://xn--mnchen-3ya.example/page", InspectedAtUtc = DateTimeOffset.UtcNow.AddSeconds(5) };
+        await workflow.AddCheckToCaseAsync(idnCaseId, principal, inspection: idnUnicode);
+        var afterIdn = await workflow.AddCheckToCaseAsync(idnCaseId, principal, inspection: idnPunycode);
+        Assert.NotNull(afterIdn);
+        Assert.Equal(ThreatVerdict.Benign, afterIdn!.Verdict);
+        Assert.DoesNotContain(afterIdn.PhishingInspections.Single().Findings, f => f.Contains("cloaking", StringComparison.OrdinalIgnoreCase));
 
         // Different registrable domain on repeat check must raise Benign -> Suspicious and note cloaking
         var switchedDomainCheck = firstCheck with

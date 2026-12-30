@@ -339,7 +339,17 @@ internal static partial class EmailParser
 
     private static bool IsMultipart(string contentType) => Comment().Replace(contentType, string.Empty).TrimStart(' ', '\t', '"').StartsWith("multipart/", StringComparison.OrdinalIgnoreCase);
 
-    private static string EncodingName(string value) => Comment().Replace(value, string.Empty).Split(';')[0].Trim(' ', '\t', '"', '\'').ToLowerInvariant();
+    private static string EncodingName(string value)
+    {
+        var stripped = Comment().Replace(value, string.Empty).Trim(' ', '\t', '"', '\'');
+        if (stripped.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var token = stripped.Split(';')[0].Trim(' ', '\t', '"', '\'').ToLowerInvariant();
+        return token.Length == 0 ? ";" : token;
+    }
 
     private static bool IsBase64(ReadOnlySpan<char> body)
     {
@@ -687,7 +697,7 @@ internal static partial class EmailParser
         "latin3" or "latin-3" => "iso-8859-3",
         "latin4" or "latin-4" => "iso-8859-4",
         "latin5" or "latin-5" => "iso-8859-9",
-        "latin6" or "latin-6" => "iso-8859-10",
+        "latin7" or "latin-7" => "iso-8859-13",
         "latin9" or "latin-9" => "iso-8859-15",
         var n when n.StartsWith("cp125", StringComparison.Ordinal) && n.Length == 6 && n[5] is >= '0' and <= '8' => $"windows-125{n[5]}",
         var n when n.StartsWith("win-125", StringComparison.Ordinal) && n.Length == 8 && n[7] is >= '0' and <= '8' => $"windows-125{n[7]}",

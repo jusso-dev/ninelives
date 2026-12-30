@@ -1296,7 +1296,9 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
             ? earlier
             : later;
         var other = ReferenceEquals(kept, earlier) ? later : earlier;
-        if (HostOf(kept.FinalUrl) is { } keptHost &&
+        if (kept.HttpStatusCode is >= 200 and < 400 &&
+            other.HttpStatusCode is >= 200 and < 400 &&
+            HostOf(kept.FinalUrl) is { } keptHost &&
             HostOf(other.FinalUrl) is { } otherHost &&
             !string.Equals(PhishingInspector.GetRegistrableDomain(keptHost), PhishingInspector.GetRegistrableDomain(otherHost), StringComparison.OrdinalIgnoreCase))
         {
@@ -1310,7 +1312,7 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         return kept;
 
         static string? HostOf(string? url) =>
-            Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.DnsSafeHost.TrimEnd('.') is { Length: > 0 } host ? host : null;
+            Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IdnHost.TrimEnd('.') is { Length: > 0 } host ? host : null;
     }
 
     public Task<InvestigationCase?> AddCheckToCaseAsync(

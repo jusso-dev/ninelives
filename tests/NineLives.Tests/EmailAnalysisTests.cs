@@ -1287,6 +1287,10 @@ public sealed class EmailAnalysisTests
     [InlineData("latin-9")]
     [InlineData("latin9")]
     [InlineData("latin2")]
+    [InlineData("latin3")]
+    [InlineData("latin4")]
+    [InlineData("latin5")]
+    [InlineData("latin7")]
     public void RealWorldInternationalCharsetAliases_AreRecognizedAsBenign(string charset)
     {
         var eml = $"From: billing@vendor.example\r\nTo: accounts@contoso.example\r\nSubject: Monthly invoice\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"{charset}\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nInvoice 12345 attached.\r\n";
@@ -1312,6 +1316,8 @@ public sealed class EmailAnalysisTests
     [InlineData("x-totally-bogus-999", "7bit")]
     [InlineData("unknown-8bit", "7bit")]
     [InlineData("utf-8", "x-custom-obfuscation")]
+    [InlineData("utf-8", "; base64")]
+    [InlineData("utf-8", "; x-custom-obfuscation")]
     public void UnrecognizedCharsetOrTransferEncoding_StillFailsClosedAsUnknown(string charset, string cte)
     {
         var eml = $"From: unknown@vendor.example\r\nTo: ana@contoso.example\r\nSubject: Notice\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"{charset}\"\r\nContent-Transfer-Encoding: {cte}\r\n\r\nHello.\r\n";

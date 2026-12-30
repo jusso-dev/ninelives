@@ -49,16 +49,14 @@ internal static class CaseIndex
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'), json_extract(a.value, '$.email.recipients'))) e WHERE e.value <> '';
 
         INSERT INTO case_values (case_id, kind, value, shown)
-        SELECT DISTINCT new.case_id, 8, lower(p.value), iif(lower(p.value) = p.value, '', p.value)
-        FROM {source}json_each(new.payload_json, '$.exposure.sightings') s, json_each(json_array(json_extract(s.value, '$.user'), json_extract(s.value, '$.device'))) p WHERE p.value <> '';
-
-        INSERT INTO case_values (case_id, kind, value, shown)
-        SELECT DISTINCT new.case_id, 8, lower(json_extract(c.value, '$.recipient')), iif(lower(json_extract(c.value, '$.recipient')) = json_extract(c.value, '$.recipient'), '', json_extract(c.value, '$.recipient'))
-        FROM {source}json_each(new.payload_json, '$.emailCopies.copies') c WHERE json_extract(c.value, '$.recipient') <> '';
-
-        INSERT INTO case_values (case_id, kind, value, shown)
-        SELECT DISTINCT new.case_id, 8, lower(r.value), iif(lower(r.value) = r.value, '', r.value)
-        FROM {source}json_each(json_array(json_extract(new.payload_json, '$.reporter.name'))) r WHERE r.value <> '';
+        SELECT new.case_id, 8, lower(p.value), iif(lower(p.value) = p.value, '', p.value)
+        FROM {source}json_each(new.payload_json, '$.exposure.sightings') s, json_each(json_array(json_extract(s.value, '$.user'), json_extract(s.value, '$.device'))) p WHERE p.value <> ''
+        UNION
+        SELECT new.case_id, 8, lower(json_extract(c.value, '$.recipient')), iif(lower(json_extract(c.value, '$.recipient')) = json_extract(c.value, '$.recipient'), '', json_extract(c.value, '$.recipient'))
+        FROM {source}json_each(new.payload_json, '$.emailCopies.copies') c WHERE json_extract(c.value, '$.recipient') <> ''
+        UNION
+        SELECT new.case_id, 8, lower(r.value), iif(lower(r.value) = r.value, '', r.value)
+        FROM {source}json_each(json_array(json_extract(new.payload_json, '$.reporter.name'), json_extract(new.payload_json, '$.reporter.address'))) r WHERE r.value <> '';
         """;
 
     // What people have written: notes, conclusions, and messages with a report. A case that has several reports has the later
