@@ -241,7 +241,7 @@ public sealed partial class IocExtractor : IIocExtractor
 
         // 2. Cryptographic hashes (SHA-256, SHA-1, MD5) via a single linear O(N) scan so multi-megabyte
         // runs of hex characters (e.g. 4 MB of 'A') never trigger millions of regex lookbehind checks.
-        ExtractHexHashes(refanged, AddIoc);
+        ExtractHexHashes(refanged, counts, AddIoc);
 
         // 3. URLs (mask matched URLs before bare domain extraction so URL paths don't create false domains)
         var hasScheme = refanged.Contains("://", StringComparison.Ordinal);
@@ -522,12 +522,9 @@ public sealed partial class IocExtractor : IIocExtractor
     [GeneratedRegex(@"(?<!\[)\.(?!\])", RegexOptions.CultureInvariant)]
     private static partial Regex DefangDotRegex();
 
-    private static void ExtractHexHashes(string text, Action<IocType, string> addIoc)
+    private static void ExtractHexHashes(string text, IReadOnlyDictionary<IocType, int> counts, Action<IocType, string> addIoc)
     {
         var span = text.AsSpan();
-        var count64 = 0;
-        var count40 = 0;
-        var count32 = 0;
         var i = 0;
         while (i < span.Length)
         {
@@ -544,19 +541,16 @@ public sealed partial class IocExtractor : IIocExtractor
             }
 
             var len = i - start;
-            if (len == 64 && count64 < IndicatorLimits.MaxPerType)
+            if (len == 64 && counts.GetValueOrDefault(IocType.Sha256) < IndicatorLimits.MaxPerType)
             {
-                count64++;
                 addIoc(IocType.Sha256, text.Substring(start, 64).ToLowerInvariant());
             }
-            else if (len == 40 && count40 < IndicatorLimits.MaxPerType)
+            else if (len == 40 && counts.GetValueOrDefault(IocType.Sha1) < IndicatorLimits.MaxPerType)
             {
-                count40++;
                 addIoc(IocType.Sha1, text.Substring(start, 40).ToLowerInvariant());
             }
-            else if (len == 32 && count32 < IndicatorLimits.MaxPerType)
+            else if (len == 32 && counts.GetValueOrDefault(IocType.Md5) < IndicatorLimits.MaxPerType)
             {
-                count32++;
                 addIoc(IocType.Md5, text.Substring(start, 32).ToLowerInvariant());
             }
         }

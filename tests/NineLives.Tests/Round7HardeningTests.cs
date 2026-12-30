@@ -442,6 +442,25 @@ public sealed class Round7HardeningTests
                 Encoding.UTF8,
                 "application/json"));
 
+    [Theory]
+    [InlineData(IocType.Sha256, 64)]
+    [InlineData(IocType.Sha1, 40)]
+    [InlineData(IocType.Md5, 32)]
+    public void IocExtractor_RepeatedHashCopies_DoNotHideDistinctHash(IocType expectedType, int hexLength)
+    {
+        var repeated = new string('a', hexLength);
+        var distinct = new string('b', hexLength);
+        var text = string.Join('\n', Enumerable.Repeat(repeated, IndicatorLimits.MaxPerType + 50).Append(distinct));
+
+        var iocs = new IocExtractor().Extract(text);
+        var matching = iocs.Where(i => i.Type == expectedType).Select(i => i.Value).ToList();
+
+        Assert.Equal(2, matching.Count);
+        Assert.Contains(repeated, matching);
+        Assert.Contains(distinct, matching);
+        Assert.False(IndicatorLimits.IsReached(iocs));
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(string dbPath) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
