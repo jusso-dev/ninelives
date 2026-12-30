@@ -244,42 +244,63 @@ internal static class DatabaseMaintenance
                     : "No restore explains that, so one of them was changed. Keep both files as evidence.")}");
             }
 
-            // What the backup has and somebody has deleted later. After an earlier restore, numbers were used twice, so only the
-            // hash says whether the ledger of the backup knows of a deletion. The automatic one has many cases in one entry.
-            command.CommandText = "SELECT resource_id, details_json FROM previous.audit_ledger WHERE action = 'case.delete' AND entry_hash NOT IN (SELECT entry_hash FROM main.audit_ledger) ORDER BY sequence_id;";
-            var entries = new List<(string Resource, string Details)>();
+            // What the backup has and somebody has deleted or redacted later. After an earlier restore, numbers were used twice,
+            // so only the hash says whether the ledger of the backup knows of an entry. Automatic deletion has many cases in one entry.
+            command.CommandText = "SELECT action, resource_id, details_json FROM previous.audit_ledger WHERE action IN ('case.delete', 'case.personal_data.redacted') AND entry_hash NOT IN (SELECT entry_hash FROM main.audit_ledger) ORDER BY sequence_id;";
+            var deletedEntries = new List<(string Resource, string Details)>();
+            var redactedResources = new HashSet<string>(StringComparer.Ordinal);
             await using (var reader = await command.ExecuteReaderAsync())
             {
                 while (await reader.ReadAsync())
                 {
-                    entries.Add((reader.GetString(0), reader.GetString(1)));
+                    var action = reader.GetString(0);
+                    var resourceId = reader.GetString(1);
+                    if (action == "case.delete")
+                    {
+                        deletedEntries.Add((resourceId, reader.GetString(2)));
+                    }
+                    else
+                    {
+                        redactedResources.Add(resourceId);
+                    }
                 }
             }
 
-            command.CommandText = "SELECT case_id FROM main.cases;";
-            var back = new List<string>();
+            command.CommandText = "SELECT case_id FROM main.cases ORDER BY case_id;";
+            var deletedBack = new List<string>();
+            var redactedBack = new List<string>();
             await using (var reader = await command.ExecuteReaderAsync())
             {
                 while (await reader.ReadAsync())
                 {
                     var id = reader.GetString(0);
-                    if (entries.Any(e => e.Resource == id || e.Details.Contains(id, StringComparison.Ordinal)))
+                    if (deletedEntries.Any(e => e.Resource == id || e.Details.Contains(id, StringComparison.Ordinal)))
                     {
-                        back.Add(id);
+                        deletedBack.Add(id);
+                    }
+                    else if (redactedResources.Contains(id))
+                    {
+                        redactedBack.Add(id);
                     }
                 }
             }
 
-            if (back.Count > 0)
+            if (deletedBack.Count > 0)
             {
-                details["deletedCasesThatAreBack"] = string.Join(", ", back);
-                Console.Error.WriteLine($"{(back.Count == 1 ? "A case was" : $"{back.Count} cases were")} deleted after this backup and {(back.Count == 1 ? "is" : "are")} back now: {string.Join(", ", back)}. Delete {(back.Count == 1 ? "it" : "them")} again if a person has asked for that. The ledger entry platform.restore has the list.");
+                details["deletedCasesThatAreBack"] = string.Join(", ", deletedBack);
+                Console.Error.WriteLine($"{(deletedBack.Count == 1 ? "A case was" : $"{deletedBack.Count} cases were")} deleted after this backup and {(deletedBack.Count == 1 ? "is" : "are")} back now: {string.Join(", ", deletedBack)}. Delete {(deletedBack.Count == 1 ? "it" : "them")} again if a person has asked for that. The ledger entry platform.restore has the list.");
+            }
+
+            if (redactedBack.Count > 0)
+            {
+                details["redactedCasesThatAreBack"] = string.Join(", ", redactedBack);
+                Console.Error.WriteLine($"Personal details were removed from {(redactedBack.Count == 1 ? "a case" : $"{redactedBack.Count} cases")} after this backup and are back now: {string.Join(", ", redactedBack)}. Run Remove Personal Details again on {(redactedBack.Count == 1 ? "it" : "each one")}. The ledger entry platform.restore has the list.");
             }
         }
         catch (SqliteException)
         {
             // A damaged database is a common reason to restore
-            Console.Error.WriteLine("The previous database cannot be read, so nobody can say which cases were deleted since the backup and are back now.");
+            Console.Error.WriteLine("The previous database cannot be read, so nobody can say which deleted or redacted cases are back now.");
         }
     }
 

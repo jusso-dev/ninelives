@@ -146,6 +146,9 @@ public sealed record CaseQuery(
     /// </summary>
     public ThreatVerdict? UntoldFrom { get; init; }
 
+    /// <summary>Created at this moment or later (inclusive), matching <see cref="ClosedFrom"/> and period reports.</summary>
+    public DateTimeOffset? CreatedFrom { get; init; }
+
     public DateTimeOffset? CreatedAfter { get; init; }
 
     public DateTimeOffset? CreatedBefore { get; init; }
@@ -347,7 +350,13 @@ public sealed record CaseChange(string CaseId, string Title, string Actor, strin
             }
 
             var isLoss = hadIt && givesAway;
-            if (isTheirs || isLoss || (hasDecided && (isDecision || entry.Summary == "Reopened the case")))
+            var isNewHarmfulEvidence =
+                (entry.Summary.StartsWith("Re-checked ", StringComparison.Ordinal) ||
+                 entry.Summary.StartsWith("Inspected ", StringComparison.Ordinal) ||
+                 entry.Summary.StartsWith("Looked up ", StringComparison.Ordinal)) &&
+                (entry.Summary.EndsWith(": Malicious", StringComparison.Ordinal) ||
+                 entry.Summary.EndsWith(": Suspicious", StringComparison.Ordinal));
+            if (isTheirs || isLoss || (hasDecided && (isDecision || entry.Summary == "Reopened the case" || isNewHarmfulEvidence)))
             {
                 news = entry;
             }

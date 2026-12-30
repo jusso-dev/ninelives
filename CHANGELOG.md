@@ -2,6 +2,21 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.8 (2026-12-30)
+
+Patch release from Test Round 9 (auditing `v1.2.7`'s personal-data redaction across every storage/export/replay surface, pre-redaction backup restore, closed-case `Re-check Links` escalation, 1,500-case upgrade backfill & `SIGKILL` recovery, night-shift 40-report Playwright handover, month-end/DST management report reconciliation, and adversarial campaign-hijack / insider / explanation-steering / stolen-SOAR-key probes against published `v1.2.7`).
+
+### Before you upgrade
+
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+
+### Fixed
+
+- **Personal-data redaction now also scrubs Manual/Sentinel case titles and uploaded filenames across the case, search index, exports, and SOAR replays.** `POST /api/v1/cases/{caseId}/redact-personal-data` previously left non-email case titles (such as `"Impossible travel for …"`) and uploaded filenames (`artifactAnalyses[].fileName`, `containedIn`, `rawInput`) untouched, allowing employee names to remain in **Cases** search, CSV/HTML/STIX exports, and `externalId` SOAR replays. Redaction now replaces all case titles with neutral placeholders (`Reported email (personal details removed)`, `Sentinel incident #N (personal details removed)`, or `Case (personal details removed)`) and renames artifacts to `redacted-N.<ext>` (updating `containedIn`, `rawInput`, and filename mentions in `findings`/`reasons`) while preserving file hashes, threat indicators, rules, verdicts, chambers, Defender blocks, and analyst decisions. [Personal data](docs-site/architecture/personal-data.md) and the confirmation dialog now explicitly list every field that stays on purpose (including threat URLs that may carry tracking parameters and the immutable audit ledger).
+- **`--restore` now warns and records when restoring a backup brings back previously redacted personal details.** `DatabaseMaintenance.CompareAsync` previously warned only about `case.delete` (`deletedCasesThatAreBack`) and was silent when a backup predated `case.personal_data.redacted`. Restoring now lists every affected case ID on stderr (advising the operator to repeat **Remove Personal Details**) and records `redactedCasesThatAreBack` in the `platform.restore` audit entry.
+- **Re-checking links on a closed harmless case that now looks harmful alerts the analyst who closed it.** `CaseChange.For` (`GET /api/v1/cases/changes`, shown under **Overview → Changed by others**) now surfaces `Re-checked …: Malicious`/`Suspicious` (as well as `Inspected` and `Looked up` findings) to the analyst who originally closed the case, and the console displays a prominent warning toast reminding the analyst to review and reopen the case if needed.
+- **Monthly management reports, **Cases** date filters, and **Download CSV** now agree across exact midnight UTC boundaries.** Added inclusive `createdFrom` (`>=`, matching `closedFrom` and `/api/v1/reports/period`'s `from`) to `GET /api/v1/cases/queue` and `GET /api/v1/cases/export.csv`, and switched **Cases → From** and **Reports → Download CSV** from strict `createdAfter` (`>`) to `createdFrom` (`>=`) so cases created at `00:00:00Z` on the first day of a period are no longer counted in **Reports** while silently omitted from **Cases** and CSV exports. `createdAfter` remains strictly exclusive (`>`) for script cursor pagination.
+
 ## 1.2.7 (2026-12-30)
 
 Patch release from Test Round 8 (checking `v1.2.5`/`v1.2.6`'s distinct-hash cap, fail-closed timeouts, and pre-`v1.2.4` `.ics` calendar invitations; real-user 6-month operator, messy analyst mail, and Privacy Officer SAR/redaction journeys; and adversarial SSRF, Neko chamber-to-chamber lateral isolation, spoofed reporting, stolen API key / revoked session, and mid-flight `SIGKILL` chamber residue tests against published `v1.2.6`).

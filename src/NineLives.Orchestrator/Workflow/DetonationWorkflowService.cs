@@ -1269,36 +1269,87 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         return EmailAddressRegex().Replace(result, "[Redacted]");
                     }
 
+                    static string RedactedFileName(string? original, int index)
+                    {
+                        var ext = Path.GetExtension(original ?? string.Empty);
+                        var safeExt = ext.Length is >= 2 and <= 11 && ext.Skip(1).All(char.IsAsciiLetterOrDigit)
+                            ? ext.ToLowerInvariant()
+                            : string.Empty;
+                        return string.Create(CultureInfo.InvariantCulture, $"redacted-{index}{safeExt}");
+                    }
+
+                    // Map every artifact filename to a neutral placeholder (preserving extension only) so uploaded names
+                    // such as "elena-vance-referral.eml" cannot linger in the case, search index, reports, or SOAR replays.
+                    var fileNameMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var redactedNames = new string[c.ArtifactAnalyses.Count];
+                    for (var i = 0; i < c.ArtifactAnalyses.Count; i++)
+                    {
+                        var placeholder = RedactedFileName(c.ArtifactAnalyses[i].FileName, i + 1);
+                        redactedNames[i] = placeholder;
+                        if (!string.IsNullOrEmpty(c.ArtifactAnalyses[i].FileName))
+                        {
+                            fileNameMap.TryAdd(c.ArtifactAnalyses[i].FileName, placeholder);
+                        }
+                    }
+
                     var redactedArtifacts = c.ArtifactAnalyses
-                        .Select(a => a.Email is null
-                            ? a with
+                        .Select((a, idx) =>
+                        {
+                            var safeName = redactedNames[idx];
+                            var safeContainer = a.ContainedIn is null
+                                ? null
+                                : fileNameMap.TryGetValue(a.ContainedIn, out var mapped)
+                                    ? mapped
+                                    : "redacted";
+                            string ReplaceFileNames(string text)
                             {
-                                CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
-                                QrCodes = null
-                            }
-                            : a with
-                            {
-                                CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
-                                Findings = [.. a.Findings.Select(ScrubEmailText)],
-                                Reasons = a.Reasons is null ? null : [.. a.Reasons.Select(r => r with { Text = ScrubEmailText(r.Text) })],
-                                MatchedRules = [.. a.MatchedRules.Select(rule => rule with
+                                var updated = text;
+                                foreach (var (orig, replacement) in fileNameMap)
                                 {
-                                    MatchedIndicators = [.. rule.MatchedIndicators.Select(ScrubEmailText)]
-                                })],
-                                QrCodes = null,
-                                Email = a.Email with
-                                {
-                                    From = "[Redacted]",
-                                    ReplyTo = null,
-                                    Subject = "[Redacted]",
-                                    Text = null,
-                                    Fingerprint = null,
-                                    MessageId = null,
-                                    SenderAddress = null,
-                                    Recipients = null,
-                                    Forwarded = null
+                                    if (orig.Length >= 4)
+                                    {
+                                        updated = updated.Replace(orig, replacement, StringComparison.OrdinalIgnoreCase);
+                                    }
                                 }
-                            })
+
+                                return updated;
+                            }
+
+                            return a.Email is null
+                                ? a with
+                                {
+                                    FileName = safeName,
+                                    ContainedIn = safeContainer,
+                                    Findings = [.. a.Findings.Select(ReplaceFileNames)],
+                                    CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
+                                    QrCodes = null
+                                }
+                                : a with
+                                {
+                                    FileName = safeName,
+                                    ContainedIn = safeContainer,
+                                    CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
+                                    Findings = [.. a.Findings.Select(f => ReplaceFileNames(ScrubEmailText(f)))],
+                                    Reasons = a.Reasons is null ? null : [.. a.Reasons.Select(r => r with { Text = ReplaceFileNames(ScrubEmailText(r.Text)) })],
+                                    MatchedRules = [.. a.MatchedRules.Select(rule => rule with
+                                    {
+                                        MatchedIndicators = [.. rule.MatchedIndicators.Select(ScrubEmailText)]
+                                    })],
+                                    QrCodes = null,
+                                    Email = a.Email with
+                                    {
+                                        From = "[Redacted]",
+                                        ReplyTo = null,
+                                        Subject = "[Redacted]",
+                                        Text = null,
+                                        Fingerprint = null,
+                                        MessageId = null,
+                                        SenderAddress = null,
+                                        Recipients = null,
+                                        Forwarded = null
+                                    }
+                                };
+                        })
                         .ToList();
 
                     var redactedActivity = (c.Activity ?? [])
@@ -1310,14 +1361,18 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     var redactedTitle = c.Title.StartsWith(SameEmail.Title, StringComparison.OrdinalIgnoreCase)
                         || c.Title.StartsWith("Email: ", StringComparison.OrdinalIgnoreCase)
                         ? "Reported email (personal details removed)"
-                        : c.Title;
+                        : string.Equals(c.Source, "MicrosoftSentinel", StringComparison.Ordinal)
+                            ? c.SentinelIncidentNumber is { } incidentNumber
+                                ? string.Create(CultureInfo.InvariantCulture, $"Sentinel incident #{incidentNumber} (personal details removed)")
+                                : "Sentinel incident (personal details removed)"
+                            : "Case (personal details removed)";
 
-                    // Preserve synthetic upload metadata only for SampleUpload cases; never exempt user-typed "file: ..." text.
+                    // Preserve only the redacted placeholder name and SHA-256 for SampleUpload cases; never keep user text or raw filenames.
                     var isSyntheticUploadMeta = string.Equals(c.Source, InvestigationCase.UploadSource, StringComparison.Ordinal)
                         && c.RawInput.StartsWith("file:", StringComparison.Ordinal)
                         && c.RawInput.Contains(" sha256:", StringComparison.Ordinal);
-                    var redactedRawInput = isSyntheticUploadMeta
-                        ? c.RawInput
+                    var redactedRawInput = isSyntheticUploadMeta && redactedArtifacts.Count > 0 && redactedArtifacts[0].Sha256.Length > 0
+                        ? $"file:{redactedArtifacts[0].FileName} sha256:{redactedArtifacts[0].Sha256}"
                         : "[Personal details removed]";
 
                     var note = keptRemovedEmails > 0

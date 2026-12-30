@@ -24,7 +24,7 @@ public static partial class NineLivesEndpoints
     /// <summary>Returns null when one of them is not known.</summary>
     private static CaseQuery? ReadFilters(
         AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours,
-        string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter, string? needsRecheck = null)
+        string? createdFrom, string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter, string? needsRecheck = null)
     {
         var normalizedRecheck = needsRecheck?.Trim().ToLowerInvariant();
         if (normalizedRecheck is not (null or "" or "ics"))
@@ -33,7 +33,7 @@ public static partial class NineLivesEndpoints
         }
 
         return !TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification) ||
-            !TryParseTime(createdAfter, out var after) || !TryParseTime(createdBefore, out var before) ||
+            !TryParseTime(createdFrom, out var firstCreated) || !TryParseTime(createdAfter, out var after) || !TryParseTime(createdBefore, out var before) ||
             !TryParseTime(closedFrom, out var firstClosed) || !TryParseTime(closedBefore, out var lastClosed) || !TryParseTime(changedAfter, out var lastChange) || sort?.ToLowerInvariant() is not (null or "" or "recent" or "urgent" or "created" or "changed") ? null
             : new CaseQuery(
                 Statuses: statuses,
@@ -48,6 +48,7 @@ public static partial class NineLivesEndpoints
                 OldestFirst = string.Equals(sort, "created", StringComparison.OrdinalIgnoreCase),
                 OldestChangeFirst = string.Equals(sort, "changed", StringComparison.OrdinalIgnoreCase),
                 ChangedAfter = lastChange,
+                CreatedFrom = firstCreated,
                 CreatedAfter = after,
                 CreatedBefore = before,
                 ClosedFrom = firstClosed,
@@ -130,6 +131,7 @@ public static partial class NineLivesEndpoints
             string? sort,
             string? classification,
             int? changedWithinHours,
+            string? createdFrom,
             string? createdAfter,
             string? createdBefore,
             string? closedFrom,
@@ -152,7 +154,7 @@ public static partial class NineLivesEndpoints
                 return refusal;
             }
 
-            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck) is { } query
+            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdFrom, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck) is { } query
                 ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true, GroupCampaigns = groupCampaigns is true }, ct))
                 : UnknownFilter();
         }).RequirePermission(NineLivesPermissions.CasesRead);
@@ -169,6 +171,7 @@ public static partial class NineLivesEndpoints
             string? sort,
             string? classification,
             int? changedWithinHours,
+            string? createdFrom,
             string? createdAfter,
             string? createdBefore,
             string? closedFrom,
@@ -187,7 +190,7 @@ public static partial class NineLivesEndpoints
                 return refusal;
             }
 
-            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck) is not { } query)
+            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdFrom, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck) is not { } query)
             {
                 return UnknownFilter();
             }

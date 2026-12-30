@@ -1974,6 +1974,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 """);
         }
 
+        if (query.CreatedFrom is { } createdFrom)
+        {
+            filters.Add($"created_at_utc >= {Bind(createdFrom.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
+        }
+
         if (query.CreatedAfter is { } createdAfter)
         {
             filters.Add($"created_at_utc > {Bind(createdAfter.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");

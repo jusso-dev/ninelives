@@ -683,7 +683,7 @@ public sealed class Round8HardeningTests
                 new StringContent(JsonSerializer.Serialize(new RedactPersonalDataRequest("Privacy ticket #99"), NineLivesJsonContext.Default.RedactPersonalDataRequest), Encoding.UTF8, "application/json"));
             Assert.Equal(HttpStatusCode.OK, redactEmailResp.StatusCode);
             var redactedEmail = JsonSerializer.Deserialize(await redactEmailResp.Content.ReadAsStringAsync(), NineLivesJsonContext.Default.InvestigationCase)!;
-            var scriptArtifact = Assert.Single(redactedEmail.ArtifactAnalyses, a => a.FileName == "drop.ps1");
+            var scriptArtifact = Assert.Single(redactedEmail.ArtifactAnalyses, a => a.FileName.EndsWith(".ps1", StringComparison.Ordinal));
             Assert.Contains(scriptArtifact.MatchedRules.SelectMany(r => r.MatchedIndicators), ind => ind.Contains("bitsadmin", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(scriptArtifact.MatchedRules.SelectMany(r => r.MatchedIndicators), ind => ind.Contains("[Redacted]", StringComparison.Ordinal));
 

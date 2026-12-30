@@ -1811,7 +1811,15 @@
           const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/recheck-links`, { method: "POST" });
           wasCaseChanged = true;
           showUpdatedCase(updated, "caseDrawerTitle");
-          showToast(`Links re-checked: ${updated.verdict}.`, updated.verdict === "Malicious" || updated.verdict === "Suspicious" ? "warn" : "ok");
+          const closedHarmlessNowBad = updated.status === "Closed" &&
+            ["FalsePositive", "BenignPositive"].includes(updated.resolution?.classification) &&
+            (updated.verdict === "Malicious" || updated.verdict === "Suspicious");
+          showToast(
+            closedHarmlessNowBad
+              ? `Links re-checked: ${updated.verdict}. This case was closed as harmless — review and reopen if needed.`
+              : `Links re-checked: ${updated.verdict}.`,
+            updated.verdict === "Malicious" || updated.verdict === "Suspicious" ? "warn" : "ok"
+          );
           await Promise.all([loadCases(), loadAudit(), ...(currentWorkspace === "overview" ? [loadOverview()] : [])]);
         } catch (err) {
           recheckBtn.disabled = false;
@@ -1856,7 +1864,7 @@
       section.querySelector("[data-testid=redact-personal-data-btn]")?.focus();
     }));
     form.append(
-      createParagraph("Removes the reporter's name and message, email headers and body preview, pasted text, Defender exposure sightings and non-removed mailbox copies. Keeps threat indicators, hashes, verdicts, chambers, Defender blocks and decisions so the investigation can continue. The reason is recorded in the audit ledger.", ""),
+      createParagraph("Removes the case title, uploaded file names, reporter's name and message, email headers and body preview, email-address indicators, pasted text, Defender exposure sightings, and non-removed or expired mailbox copies. Keeps threat indicators (including links, which may contain tracking parameters), file hashes, verdicts, running chambers, active Defender blocks, 30-day actively removed mailbox references, analyst notes/decisions, and the immutable audit ledger (including the reason entered below).", ""),
       field,
       actions
     );
@@ -5074,7 +5082,7 @@
     const { from, before } = daysOf("caseFrom", "caseTo");
 
     // Of closed cases, people want those that were closed in this time
-    const [fromName, beforeName] = status === "Closed" ? ["closedFrom", "closedBefore"] : ["createdAfter", "createdBefore"];
+    const [fromName, beforeName] = status === "Closed" ? ["closedFrom", "closedBefore"] : ["createdFrom", "createdBefore"];
     if (from) query.set(fromName, from);
     if (before) query.set(beforeName, before);
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
@@ -5529,7 +5537,7 @@
     const days = report.days.length;
     setText("reportHeading", `Cases that came in from ${from} to ${to}`);
     setText("reportCounted", `Counted at ${formatUtcTimestamp(drawnReport.at)}`);
-    const csv = new URLSearchParams({ status: "all", createdAfter: from, createdBefore: dayAfter(to) });
+    const csv = new URLSearchParams({ status: "all", createdFrom: from, createdBefore: dayAfter(to) });
     el("reportCsvLink").href = `/api/v1/cases/export.csv?${csv}`;
 
     const share = (count) => (count ? `${Math.round((count / report.received) * 100)}%` : "");

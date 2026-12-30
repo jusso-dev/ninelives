@@ -713,6 +713,52 @@ public sealed class OperationsTests : IDisposable
         Assert.True(restored.IsSessionRevoked("leaver"));
     }
 
+    /// <summary>Personal details removed since a backup must not return silently when that backup is restored.</summary>
+    [Fact]
+    public async Task Restore_SaysWhichRedactedCasesAreBack()
+    {
+        var (live, backup) = (Database("redacted"), Database("redacted-backup"));
+        var said = new StringWriter();
+        var before = Console.Error;
+        using (UseLiveDatabase(live))
+        {
+            using (var store = OpenStore(live))
+            {
+                await store.SaveCaseAsync(NewCase("CASE-REDACTED-1"));
+                await store.SaveCaseAsync(NewCase("CASE-UNTOUCHED-1"));
+                Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+
+                var admin = new AuditActor("admin@contoso.example", NineLivesRoles.PlatformAdmin, "SAML2", "198.51.100.1");
+                await store.UpdateCaseSecurelyAsync(
+                    "CASE-REDACTED-1",
+                    c => c with { Title = "Case (personal details removed)", RawInput = "[Personal details removed]" },
+                    _ => new LedgerEntry(admin, "case.personal_data.redacted", "InvestigationCase", "CASE-REDACTED-1", "Success",
+                        new() { ["reason"] = "Privacy ticket R9", ["status"] = "Open", ["verdict"] = "Unknown", ["keptRemovedEmailCount"] = "0" }));
+            }
+
+            try
+            {
+                Console.SetError(said);
+                Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+            }
+            finally
+            {
+                Console.SetError(before);
+            }
+        }
+
+        var output = said.ToString();
+        Assert.Contains("Personal details were removed", output, StringComparison.Ordinal);
+        Assert.Contains("CASE-REDACTED-1", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("CASE-UNTOUCHED-1", output, StringComparison.Ordinal);
+
+        using var restored = OpenStore(live);
+        Assert.True((await restored.VerifyAuditChainAsync()).IsValid);
+        var entry = (await restored.GetAuditEntriesAsync(1))[0];
+        Assert.Equal("platform.restore", entry.Action);
+        Assert.Contains("\"redactedCasesThatAreBack\":\"CASE-REDACTED-1\"", entry.DetailsJson, StringComparison.Ordinal);
+    }
+
     /// <summary>A person has asked for the deletion, and a restore for quite another reason must not undo it unnoticed.</summary>
     [Fact]
     public async Task Restore_SaysWhichDeletedCasesAreBackAndWhetherTheLedgersFit()
