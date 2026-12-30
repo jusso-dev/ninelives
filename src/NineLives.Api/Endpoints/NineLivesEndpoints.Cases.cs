@@ -24,8 +24,14 @@ public static partial class NineLivesEndpoints
     /// <summary>Returns null when one of them is not known.</summary>
     private static CaseQuery? ReadFilters(
         AuthenticatedPrincipal principal, IIocExtractor iocExtractor, string? status, string? assignedTo, string? verdict, string? q, string? sort, string? classification, int? changedWithinHours,
-        string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter)
+        string? createdAfter, string? createdBefore, string? closedFrom, string? closedBefore, string? changedAfter, string? needsRecheck = null)
     {
+        var normalizedRecheck = needsRecheck?.Trim().ToLowerInvariant();
+        if (normalizedRecheck is not (null or "" or "ics"))
+        {
+            return null;
+        }
+
         return !TryParseStatuses(status, out var statuses) || !TryParseOptional<ThreatVerdict>(verdict, out var parsedVerdict) || !TryParseOptional<CaseClassification>(classification, out var parsedClassification) ||
             !TryParseTime(createdAfter, out var after) || !TryParseTime(createdBefore, out var before) ||
             !TryParseTime(closedFrom, out var firstClosed) || !TryParseTime(closedBefore, out var lastClosed) || !TryParseTime(changedAfter, out var lastChange) || sort?.ToLowerInvariant() is not (null or "" or "recent" or "urgent" or "created" or "changed") ? null
@@ -46,7 +52,8 @@ public static partial class NineLivesEndpoints
                 CreatedBefore = before,
                 ClosedFrom = firstClosed,
                 ClosedBefore = lastClosed,
-                ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-hours) : null
+                ChangedSince = changedWithinHours is { } hours ? DateTimeOffset.UtcNow.AddHours(-hours) : null,
+                NeedsCalendarLinkRecheck = normalizedRecheck == "ics"
             };
     }
 
@@ -132,6 +139,7 @@ public static partial class NineLivesEndpoints
             int? offset,
             bool? onePerEmail,
             bool? groupCampaigns,
+            string? needsRecheck,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -144,7 +152,7 @@ public static partial class NineLivesEndpoints
                 return refusal;
             }
 
-            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter) is { } query
+            return ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck) is { } query
                 ? Results.Ok(await store.QueryCasesAsync(query with { Limit = limit ?? 50, Offset = offset ?? 0, OnePerEmail = onePerEmail is true, GroupCampaigns = groupCampaigns is true }, ct))
                 : UnknownFilter();
         }).RequirePermission(NineLivesPermissions.CasesRead);
@@ -166,6 +174,7 @@ public static partial class NineLivesEndpoints
             string? closedFrom,
             string? closedBefore,
             string? changedAfter,
+            string? needsRecheck,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -178,7 +187,7 @@ public static partial class NineLivesEndpoints
                 return refusal;
             }
 
-            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter) is not { } query)
+            if (ReadFilters(principal!, iocExtractor, status, assignedTo, verdict, q, sort, classification, changedWithinHours, createdAfter, createdBefore, closedFrom, closedBefore, changedAfter, needsRecheck) is not { } query)
             {
                 return UnknownFilter();
             }
@@ -303,6 +312,44 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status409Conflict, new ErrorResponse("CaseInUse", ex.Message));
             }
         }).RequirePermission(NineLivesPermissions.CasesDelete);
+
+        // Removes personal details from an open or closed case without destroying threat evidence or active protections.
+        app.MapPost("/api/v1/cases/{caseId}/redact-personal-data", async (HttpContext http, string caseId, RedactPersonalDataRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
+        {
+            const int maxReason = 500;
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesDelete))
+            {
+                return errorResult!;
+            }
+
+            if (request.Reason?.Trim() is not { Length: > 0 and <= maxReason } reason)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"Give a reason with up to {maxReason} characters. It goes into the ledger."));
+            }
+
+            var updated = await workflow.RedactCasePersonalDataAsync(caseId, reason, AuditActor.From(principal!, http.GetClientIp()), ct);
+            return updated is null ? CaseNotFound(caseId) : Results.Ok(AnswerFor(updated, principal!));
+        }).RequirePermission(NineLivesPermissions.CasesDelete);
+
+        // Re-checks unchecked (or all) HTTP/HTTPS links on an existing case while preserving its status and first decision.
+        app.MapPost("/api/v1/cases/{caseId}/recheck-links", async (HttpContext http, string caseId, IDetonationWorkflowService workflow, CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl)
+                || RequirePermission(http, out principal, out errorResult, NineLivesPermissions.CasesUpdate))
+            {
+                return errorResult!;
+            }
+
+            try
+            {
+                var updated = await workflow.RecheckCaseLinksAsync(caseId, principal!, http.GetClientIp(), ct);
+                return updated is null ? CaseNotFound(caseId) : Results.Ok(AnswerFor(updated, principal!));
+            }
+            catch (ArgumentException ex)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", ex.Message));
+            }
+        }).RequirePermission(NineLivesPermissions.InspectUrl);
 
         app.MapPost("/api/v1/cases/assign", async (HttpContext http, AssignCasesRequest request, IDetonationWorkflowService workflow, CancellationToken ct) =>
         {

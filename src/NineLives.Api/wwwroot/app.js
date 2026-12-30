@@ -49,6 +49,7 @@
     "auth.dev_login": "Signed in", "saml.acs.authenticated": "Signed in", "saml.acs.rejected": "Was not let in", "saml.authn_request.issued": "Started to sign in", "auth.logout": "Signed out",
     "saml.slo.completed": "Signed out", "session.end": "Ended the sessions of", "auth.permission.denied": "Was refused", "auth.api_key.rejected": "Used a wrong API key",
     "case.create": "Created", "case.update": "Changed", "case.export": "Exported cases", "case.export.report": "Exported a report of", "case.export.stix": "Exported indicators of", "case.delete": "Deleted",
+    "case.links.rechecked": "Re-checked links of", "case.personal_data.redacted": "Removed personal details from",
     "sample.analyze": "Analysed a file", "phishing.inspect": "Opened a link", "phishing.inspect.blocked_ssrf": "Did not open a link", "cyberbro.enrich": "Looked up indicators", "cyberbro.live_ui.open": "Opened threat intelligence", "cyberbro.live_ui.analyze": "Submitted indicators in threat intelligence", "cyberbro.live_ui.export": "Exported threat intelligence results",
     "chamber.launch": "Launched", "chamber.launch.blocked": "Did not launch a chamber", "chamber.launch.blocked_ssrf": "Did not launch a chamber", "chamber.access_token.issued": "Opened", "chamber.access_token.denied": "Was not let into", "chamber.authorize.denied": "Was not let into",
     "chamber.extend": "Gave more time to", "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
@@ -65,6 +66,7 @@
   let cachedChambers = [];
   let cachedCases = [];
   let caseQueue = { total: 0, verdictCounts: {} };
+  let needsRecheckFilter = "";
   /** The selected cases of the queue, each as it was when somebody selected it. */
   const selectedCases = new Map();
   let casePageSize = CASE_PAGE_SIZE;
@@ -1783,6 +1785,29 @@
       list.append(...gaps.map((gap) => Object.assign(document.createElement("li"), { textContent: gap })));
       section.append(heading, list);
     }
+
+    const hasHttpUrl = (caseData.extractedIocs || []).some((ioc) => ioc.type === "Url" && /^https?:\/\//i.test(ioc.value || ""));
+    if (hasHttpUrl && hasPerm("inspect:url") && hasPerm("cases:update")) {
+      const actions = document.createElement("div");
+      actions.className = "btn-group";
+      const recheckBtn = createButton("Re-check Links", "btn-secondary", async () => {
+        recheckBtn.disabled = true;
+        recheckBtn.textContent = "Checking Links…";
+        try {
+          const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/recheck-links`, { method: "POST" });
+          wasCaseChanged = true;
+          renderCaseDrawerContent(updated);
+          showToast(`Links re-checked: ${updated.verdict}.`, updated.verdict === "Malicious" || updated.verdict === "Suspicious" ? "warn" : "ok");
+          await Promise.all([loadCases(), loadAudit(), ...(currentWorkspace === "overview" ? [loadOverview()] : [])]);
+        } catch (err) {
+          recheckBtn.disabled = false;
+          recheckBtn.textContent = "Re-check Links";
+          showToast(`Links were not re-checked. ${err.message}`, "danger");
+        }
+      }, "recheck-links-btn");
+      actions.appendChild(recheckBtn);
+      section.appendChild(actions);
+    }
     return section;
   }
 
@@ -1797,6 +1822,50 @@
       createParagraph(`${reporter.name}${reporter.isConfirmed ? "" : " (unverified sender)"}`, "cell-sub")
     );
     return [section];
+  }
+
+  function confirmPersonalDataRedaction(section, caseData) {
+    section.querySelector("form")?.remove();
+    const form = document.createElement("form");
+    form.className = "inline-form-drawer block-form";
+    form.dataset.testid = "redact-personal-data-form";
+    const field = document.createElement("label");
+    field.className = "field";
+    const label = Object.assign(document.createElement("span"), { className: "field-label", textContent: "Reason (do not include a person's name)" });
+    const reason = Object.assign(document.createElement("input"), { type: "text", name: "reason", required: true, maxLength: 500, placeholder: "Privacy request reference" });
+    field.append(label, reason);
+    const actions = document.createElement("div");
+    actions.className = "btn-group";
+    const submit = createButton("Remove Personal Details", "btn-warn");
+    actions.append(submit, createButton("Cancel", "btn-secondary", () => {
+      form.remove();
+      section.querySelector("[data-testid=redact-personal-data-btn]")?.focus();
+    }));
+    form.append(
+      createParagraph("Removes the reporter's name and message, email headers and body preview, pasted text, Defender exposure sightings and non-removed mailbox copies. Keeps threat indicators, hashes, verdicts, chambers, Defender blocks and decisions so the investigation can continue. The reason is recorded in the audit ledger.", ""),
+      field,
+      actions
+    );
+    form.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      submit.disabled = true;
+      try {
+        const updated = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/redact-personal-data`, {
+          method: "POST",
+          body: JSON.stringify({ reason: reason.value })
+        });
+        wasCaseChanged = true;
+        renderCaseDrawerContent(updated);
+        showToast(`Personal details removed from ${caseData.caseId}.`, "ok");
+        await Promise.all([loadCases(), loadAudit(), ...(currentWorkspace === "overview" ? [loadOverview()] : [])]);
+      } catch (err) {
+        submit.disabled = false;
+        showToast(`Personal details were not removed. ${err.message}`, "danger");
+      }
+    });
+    section.appendChild(form);
+    form.scrollIntoView({ block: "center" });
+    reason.focus({ preventScroll: true });
   }
 
   function confirmDeletion(section, caseData) {
@@ -3263,6 +3332,7 @@
       if (hasPerm("cases:delete")) {
         const last = document.createElement("div");
         last.className = "btn-group delete-row";
+        last.appendChild(createButton("Remove Personal Details", "btn-warn", () => confirmPersonalDataRedaction(metaSection, caseData), "redact-personal-data-btn"));
         last.appendChild(createButton("Delete Case", "btn-danger", () => confirmDeletion(metaSection, caseData), "delete-case-btn"));
         metaSection.appendChild(last);
       }
@@ -3549,12 +3619,13 @@
     cachedChambers = [];
     cachedCases = [];
     caseQueue = { total: 0, verdictCounts: {} };
+    needsRecheckFilter = "";
     casePageSize = CASE_PAGE_SIZE;
     caseRequest++;
     drawnCaseTable = "";
     chamberRequest++;
     loadedAt = {};
-    for (const id of ["casesNotice", "chambersNotice", "nekoFirewallNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
+    for (const id of ["casesNotice", "uncheckedIcsNotice", "chambersNotice", "nekoFirewallNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
     reportRequest++;
     drawnReport = null;
     caseChanges = [];
@@ -4956,7 +5027,8 @@
   }
 
   function caseFiltersAreDefault() {
-    return !el("caseFilter").value.trim() &&
+    return !needsRecheckFilter &&
+      !el("caseFilter").value.trim() &&
       el("caseStatusFilter").value === "active" &&
       el("caseAssigneeFilter").value === "all" &&
       el("caseVerdictFilter").value === "all" &&
@@ -4994,8 +5066,32 @@
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
     if (classification) query.set("classification", classification);
     if (status === "changed") query.set("changedWithinHours", "12");
+    if (needsRecheckFilter) query.set("needsRecheck", needsRecheckFilter);
     if (el("caseGroupCampaigns")?.checked && queueCanGroup()) query.set("groupCampaigns", "true");
     return query;
+  }
+
+  function updateUncheckedIcsNotice() {
+    const notice = el("uncheckedIcsNotice");
+    const text = el("uncheckedIcsText");
+    const btn = el("showUncheckedIcsBtn");
+    if (!notice || !text || !btn) return;
+    const count = Number(caseQueue.uncheckedCalendarInvites || 0);
+    if (needsRecheckFilter === "ics") {
+      text.textContent = count > 0
+        ? `Showing ${count} calendar invitation${count === 1 ? "" : "s"} from before v1.2.4 judged Benign without opening ${count === 1 ? "its" : "their"} links. Open each case and select Re-check Links.`
+        : "All pre-v1.2.4 calendar invitations have been re-checked.";
+      btn.textContent = "Show All Cases";
+      setVisible("uncheckedIcsNotice", true);
+      return;
+    }
+    if (count > 0) {
+      text.textContent = `${count} calendar invitation${count === 1 ? "" : "s"} from before v1.2.4 ${count === 1 ? "was" : "were"} judged Benign without opening ${count === 1 ? "its" : "their"} links.`;
+      btn.textContent = "Show Them";
+      setVisible("uncheckedIcsNotice", true);
+    } else {
+      setVisible("uncheckedIcsNotice", false);
+    }
   }
 
   /** Also while somebody types, because the queue follows a moment later and the table would have the filters from before. */
@@ -5020,12 +5116,13 @@
       restoreClosing();
       noteListLoaded("cases");
       updateCaseFacetCounts();
+      updateUncheckedIcsNotice();
       loadWorkload();
       loadChanges();
       refreshAges();
       if (currentWorkspace === "overview") loadOverview();
       // Redrawing an unchanged table on every refresh would drop keyboard focus and text selection.
-      const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value, el("caseSort").value, Boolean(el("caseGroupCampaigns")?.checked)]);
+      const content = JSON.stringify([page, caseFiltersAreDefault(), el("caseStatusFilter").value, el("caseSort").value, Boolean(el("caseGroupCampaigns")?.checked), needsRecheckFilter]);
       if (content !== drawnCaseTable) {
         renderCasesTable();
         drawnCaseTable = content;
@@ -5044,6 +5141,7 @@
 
   /** Shows the queue with these filters, by their name in the address, and with none of the others. */
   function openQueue(wanted) {
+    needsRecheckFilter = wanted.needsRecheck || "";
     for (const [key, [id, usual]] of Object.entries(FILTERS.cases)) {
       const control = el(id);
       const val = wanted[key] ?? usual;
@@ -5315,6 +5413,7 @@
 
   /** Looks through every case, whatever the filters were set to. */
   function searchCases(text) {
+    needsRecheckFilter = "";
     for (const [id, value] of [["caseFilter", text], ["caseStatusFilter", "all"], ["caseVerdictFilter", "all"], ["caseAssigneeFilter", "all"], ["caseSort", ""], ["caseFrom", ""], ["caseTo", ""]]) {
       const control = el(id);
       if (control) control.value = value;
@@ -6463,6 +6562,21 @@
     return loadCases();
   });
   el("showElsewhereBtn")?.addEventListener("click", () => searchCases(el("caseFilter").value.trim()));
+  el("showUncheckedIcsBtn")?.addEventListener("click", () => {
+    if (needsRecheckFilter === "ics") {
+      needsRecheckFilter = "";
+      el("caseStatusFilter").value = "active";
+    } else {
+      needsRecheckFilter = "ics";
+      el("caseFilter").value = "";
+      el("caseStatusFilter").value = "all";
+      el("caseVerdictFilter").value = "all";
+      el("caseAssigneeFilter").value = "all";
+      el("caseFrom").value = "";
+      el("caseTo").value = "";
+    }
+    return applyCaseFilters();
+  });
   el("chamberStatusFilter")?.addEventListener("change", renderChambersTable);
   const applyAuditFilters = () => {
     if (currentWorkspace === "audit") rememberFilters();

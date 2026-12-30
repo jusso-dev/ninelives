@@ -183,6 +183,20 @@ public interface IAuditAndCaseStore
         Func<InvestigationCase, LedgerEntry?> describe,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Like <see cref="UpdateCaseAsync(string, Func{InvestigationCase, InvestigationCase}, Func{InvestigationCase, LedgerEntry?}, CancellationToken)"/>,
+    /// but overwrites freed SQLite pages with zeros, truncates the WAL and schedules free-space cleanup on next start so removed
+    /// personal data does not linger on disk.
+    /// </summary>
+    Task<InvestigationCase?> UpdateCaseSecurelyAsync(
+        string caseId,
+        Func<InvestigationCase, InvestigationCase> change,
+        Func<InvestigationCase, LedgerEntry?> describe,
+        CancellationToken ct = default);
+
+    /// <summary>Counts stored <see cref="ThreatVerdict.Benign"/> calendar invitations (<c>.ics</c>) with extracted URLs and no recorded link inspections.</summary>
+    Task<long> CountUncheckedCalendarInvitesAsync(CancellationToken ct = default);
+
     /// <summary>The cases that were created for an incident since then, the newest first. One incident can have several alerts.</summary>
     Task<IReadOnlyList<InvestigationCase>> FindRecentCasesByIncidentAsync(string incidentId, DateTimeOffset sinceUtc, CancellationToken ct = default);
 
@@ -432,6 +446,23 @@ public interface IDetonationWorkflowService
     /// Otherwise like <see cref="IAuditAndCaseStore.DeleteCaseAsync"/>.
     /// </summary>
     Task<bool> DeleteCaseAsync(string caseId, string reason, AuditActor actor, CancellationToken ct = default);
+
+    /// <summary>
+    /// Removes personal details (reporter identity and message, email headers/body, pasted text, exposure sightings and
+    /// non-removed mailbox copies) from an open or closed case without deleting threat evidence, active Defender blocks,
+    /// chambers or decisions.
+    /// </summary>
+    Task<InvestigationCase?> RedactCasePersonalDataAsync(string caseId, string reason, AuditActor actor, CancellationToken ct = default);
+
+    /// <summary>
+    /// Visits unchecked (or all) HTTP/HTTPS links on an existing case and updates its verdict and explanation while
+    /// preserving its status and recorded analyst decisions (including <see cref="InvestigationCase.FirstResolution"/>).
+    /// </summary>
+    Task<InvestigationCase?> RecheckCaseLinksAsync(
+        string caseId,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default);
 
     Task<InvestigationCase?> UnblockCaseIndicatorsAsync(
         string caseId,

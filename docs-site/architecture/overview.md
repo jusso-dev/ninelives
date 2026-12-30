@@ -82,6 +82,30 @@ iptables -I DOCKER-USER -i "$bridge" -m conntrack --ctstate ESTABLISHED,RELATED 
 
 After running the commands, open **System** as a `PlatformAdmin` and click **Check Connections**: `Neko chamber firewall` should change from `Failing` to `Works` and the start-up warning should disappear.
 
+#### Optional: blocking chamber-to-chamber lateral traffic (`enable_icc: "false"`)
+
+By default Docker allows containers on the same bridge (`detonation_net`, `10.219.3.0/26`) to reach each other so Caddy and `egress-proxy` can talk to chambers without extra host rules. If multiple analysts run untrusted Neko chambers concurrently on the same host and you want to prevent a compromised chamber from probing a sibling chamber's internal port (`8080`), disable inter-container communication on `detonation_net` in `docker-compose.override.yml` and permit only the two required intra-bridge flows (`caddy -> chamber:8080` and `chamber -> egress-proxy:3128`):
+
+```yaml
+# docker-compose.override.yml
+networks:
+  detonation_net:
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+```
+
+Recreate the network (`docker compose down && docker compose up -d`), then add these two `DOCKER-USER` allow rules above the `INPUT`/`DOCKER-USER` block (before `DOCKER-ISOLATION-STAGE-1` / `DOCKER` drops ICC):
+
+```bash
+caddy_ip="$(address ninelives-caddy)"
+proxy_ip="$(address ninelives-egress-proxy)"
+iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -s "$caddy_ip" -p tcp --dport 8080 -j RETURN
+iptables -I DOCKER-USER -i "$bridge" -o "$bridge" -d "$proxy_ip" -p tcp --dport 3128 -j RETURN
+```
+
+Verify that a chamber still opens via Caddy and reaches the internet through Squid, while a direct TCP connection from one chamber to another chamber's `10.219.3.x:8080` times out.
+
 ## In Azure
 
 Use a virtual machine with a managed disk and the production Compose stack, and a second one for Kasm in a subnet of its own. The repository has templates for the playbooks and the ledger in Sentinel, and none for machines, networks or firewalls.

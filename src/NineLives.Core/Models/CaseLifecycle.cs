@@ -168,6 +168,12 @@ public sealed record CaseQuery(
     /// </summary>
     public bool GroupCampaigns { get; init; }
 
+    /// <summary>
+    /// Only cases judged <see cref="ThreatVerdict.Benign"/> that contain a calendar invitation (<c>.ics</c>) with extracted
+    /// URLs and no recorded link inspections (such as invitations analysed before v1.2.4).
+    /// </summary>
+    public bool NeedsCalendarLinkRecheck { get; init; }
+
     /// <summary>All matches at once, up to <see cref="MaxExport"/>, and without what only the queue shows.</summary>
     public bool IsExport { get; init; }
 
@@ -294,6 +300,9 @@ public sealed record CaseQueueResponse(
 
     /// <summary>Total number of queue rows when <see cref="CaseQuery.GroupCampaigns"/> collapses identical campaign reports.</summary>
     public long? GroupedTotal { get; init; }
+
+    /// <summary>Number of stored <see cref="ThreatVerdict.Benign"/> calendar invitations (<c>.ics</c>) with unvisited links (e.g. from before v1.2.4).</summary>
+    public long UncheckedCalendarInvites { get; init; }
 }
 
 /// <summary>Who has how many active cases, for whoever has to share them out.</summary>

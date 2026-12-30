@@ -1160,6 +1160,172 @@ public sealed class DetonationWorkflowService : IDetonationWorkflowService, IDis
         }
     }
 
+    public async Task<InvestigationCase?> RedactCasePersonalDataAsync(string caseId, string reason, AuditActor actor, CancellationToken ct = default)
+    {
+        const int maxReasonLength = 500;
+        ArgumentNullException.ThrowIfNull(actor);
+        if (reason?.Trim() is not { Length: > 0 and <= maxReasonLength } cleanReason)
+        {
+            throw new ArgumentException($"Give a reason with up to {maxReasonLength} characters. It goes into the ledger.");
+        }
+
+        await _blockLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var keptRemovedEmails = 0;
+            return await _store.UpdateCaseSecurelyAsync(
+                caseId,
+                c =>
+                {
+                    var removedCopies = c.EmailCopies?.Copies
+                        .Where(copy => copy.IsRemoved)
+                        .Select(copy => copy with { Sender = "[Redacted]", Subject = "[Redacted]" })
+                        .ToList();
+                    keptRemovedEmails = removedCopies?.Count ?? 0;
+
+                    var redactedCopies = keptRemovedEmails > 0 && c.EmailCopies is not null
+                        ? c.EmailCopies with { Copies = removedCopies! }
+                        : null;
+
+                    var redactedArtifacts = c.ArtifactAnalyses
+                        .Select(a => a with
+                        {
+                            CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
+                            Email = a.Email is null ? null : a.Email with
+                            {
+                                From = "[Redacted]",
+                                ReplyTo = null,
+                                Subject = "[Redacted]",
+                                Text = null,
+                                Fingerprint = null,
+                                SenderAddress = null,
+                                Recipients = null,
+                                Forwarded = null
+                            }
+                        })
+                        .ToList();
+
+                    var redactedActivity = (c.Activity ?? [])
+                        .Select(entry => entry.Summary.Contains("Reported by ", StringComparison.Ordinal)
+                            ? entry with { Summary = "Reported by [Redacted]", Comment = null }
+                            : entry)
+                        .ToList();
+
+                    var redactedTitle = c.Title.StartsWith(SameEmail.Title, StringComparison.OrdinalIgnoreCase)
+                        || c.Title.StartsWith("Email: ", StringComparison.OrdinalIgnoreCase)
+                        ? "Reported email (personal details removed)"
+                        : c.Title;
+
+                    var redactedRawInput = c.RawInput.StartsWith("file:", StringComparison.Ordinal)
+                        ? c.RawInput
+                        : "[Personal details removed]";
+
+                    var note = keptRemovedEmails > 0
+                        ? $"Kept {keptRemovedEmails} removed-mailbox reference{(keptRemovedEmails == 1 ? string.Empty : "s")} so Defender can still return {(keptRemovedEmails == 1 ? "it" : "them")}."
+                        : null;
+
+                    return (c with
+                    {
+                        Title = redactedTitle,
+                        RawInput = redactedRawInput,
+                        ExtractedIocs = [.. c.ExtractedIocs.Where(ioc => ioc.Type != IocType.Email)],
+                        ArtifactAnalyses = redactedArtifacts,
+                        Exposure = null,
+                        EmailCopies = redactedCopies,
+                        Reporter = null,
+                        ReporterAnswer = null,
+                        CampaignKey = null,
+                        Activity = redactedActivity
+                    }).WithActivity(actor.Name, "Removed personal details", note);
+                },
+                updated => new LedgerEntry(
+                    actor,
+                    "case.personal_data.redacted",
+                    "InvestigationCase",
+                    caseId,
+                    "Success",
+                    new()
+                    {
+                        ["reason"] = cleanReason,
+                        ["status"] = updated.Status.ToString(),
+                        ["verdict"] = updated.Verdict.ToString(),
+                        ["keptRemovedEmailCount"] = keptRemovedEmails.ToString(CultureInfo.InvariantCulture)
+                    }),
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            _blockLock.Release();
+        }
+    }
+
+    public async Task<InvestigationCase?> RecheckCaseLinksAsync(
+        string caseId,
+        AuthenticatedPrincipal principal,
+        string sourceIp,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        if (await _store.GetCaseAsync(caseId, ct).ConfigureAwait(false) is not { } existing)
+        {
+            return null;
+        }
+
+        static bool IsHttpUrl(ExtractedIoc ioc) =>
+            ioc.Type == IocType.Url &&
+            Uri.TryCreate(ioc.Value, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+
+        var allUrlIocs = existing.ExtractedIocs.Where(IsHttpUrl).ToList();
+        if (allUrlIocs.Count == 0)
+        {
+            throw new ArgumentException("This case has no HTTP or HTTPS links to check.");
+        }
+
+        var inspected = existing.PhishingInspections.Select(p => p.OriginalUrl).ToHashSet(IndicatorComparer.Instance);
+        var unvisited = allUrlIocs.Where(ioc => !inspected.Contains(ioc.Value)).ToList();
+        var targets = CollectDistinctUrls(null, unvisited.Count > 0 ? unvisited : allUrlIocs);
+        var inspections = await InspectUrlsAsync(targets, ct).ConfigureAwait(false);
+        await AuditBlockedLinksAsync(caseId, inspections, principal, sourceIp).ConfigureAwait(false);
+
+        var actor = ResolveActor(principal);
+        var previousVerdict = existing.Verdict;
+        var checkedLabel = inspections.Count == 1 ? "1 link" : $"{inspections.Count} links";
+        return await _store.UpdateCaseAsync(
+            caseId,
+            c =>
+            {
+                var updated = WithEvidence(c, [], inspections, lookup: null);
+                if (c.Verdict == ThreatVerdict.Unknown && updated.Verdict == ThreatVerdict.Benign && HasUnopenedLinks(updated))
+                {
+                    updated = updated with { Verdict = ThreatVerdict.Unknown };
+                }
+
+                var comment = c.Status == CaseStatus.Closed &&
+                              c.IsFoundHarmless &&
+                              updated.Verdict is ThreatVerdict.Suspicious or ThreatVerdict.Malicious
+                    ? "The case was previously closed as harmless; review the new link findings and reopen if needed. The first decision was preserved."
+                    : null;
+                return updated.WithActivity(actor, $"Re-checked {checkedLabel}: {updated.Verdict}", comment);
+            },
+            updated => new LedgerEntry(
+                AuditActor.From(principal, sourceIp),
+                "case.links.rechecked",
+                "InvestigationCase",
+                caseId,
+                "Success",
+                new()
+                {
+                    ["linksChecked"] = inspections.Count.ToString(CultureInfo.InvariantCulture),
+                    ["previousVerdict"] = previousVerdict.ToString(),
+                    ["verdict"] = updated.Verdict.ToString(),
+                    ["riskScore"] = updated.RiskScore.ToString(CultureInfo.InvariantCulture),
+                    ["status"] = updated.Status.ToString()
+                }),
+            CancellationToken.None).ConfigureAwait(false);
+    }
+
     private async Task<InvestigationCase?> UnblockCaseIndicatorsInTurnAsync(
         string caseId,
         DefenderUnblockRequest request,

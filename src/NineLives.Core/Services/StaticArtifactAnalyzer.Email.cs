@@ -351,9 +351,26 @@ public sealed partial class StaticArtifactAnalyzer
         if (email.IsIncomplete || email.Attachments.Count > analysed)
         {
             // On a busy server, this happens to an ordinary email as well, and then the numbers would lead nowhere
-            var finding = isTooSlow && !email.IsIncomplete && email.Attachments.Count <= MaxAttachments
-                ? $"The analysis ran out of time before it had read all attachments, so something {AnalysisGap.Marker}. Upload the email again when the server has less to do."
-                : $"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.";
+            string finding;
+            if (isTooSlow && !email.IsIncomplete && email.Attachments.Count <= MaxAttachments)
+            {
+                var skipped = email.Attachments.Skip(analysed)
+                    .Select(a => ArchiveInspector.Printable(a.Name))
+                    .Where(n => n.Length > 0)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+                var listed = skipped.Count == 0
+                    ? string.Empty
+                    : skipped.Count <= 5
+                        ? $" ({string.Join(", ", skipped)})"
+                        : string.Create(CultureInfo.InvariantCulture, $" ({string.Join(", ", skipped.Take(5))}, and {skipped.Count - 5} more)");
+                finding = $"The analysis ran out of time before it had read all attachments{listed}, so something {AnalysisGap.Marker}. Upload the email again when the server has less to do, or upload the unread attachments separately.";
+            }
+            else
+            {
+                finding = $"The email has more parts than are analysed (at most {MaxAttachments} attachments and {MaxNesting} levels of forwarded emails), so something {AnalysisGap.Marker}.";
+            }
+
             findings.Add(finding);
 
             // Padding an email until the analysis gives up must not make it look harmless

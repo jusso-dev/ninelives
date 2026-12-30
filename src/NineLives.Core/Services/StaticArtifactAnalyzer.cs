@@ -523,7 +523,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
         if (budget.IsOutOfTime && !findings.Any(AnalysisGap.IsIn))
         {
-            findings.Add($"The analysis of this file ran out of time, so something in it {AnalysisGap.Marker}.");
+            findings.Add($"The analysis of {safeFileName} ran out of time before finishing, so something in it {AnalysisGap.Marker}. Re-upload when the server is less busy, split large archives, or inspect it in a sandbox.");
         }
 
         if (hasMoreIndicators)
@@ -702,13 +702,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         foreach (var file in UntilError(files))
         {
             listing.Append(file.Name.Length > 0 ? ArchiveInspector.Entry(file.Name) : string.Empty);
-            var isOverLimit = (depth >= MaxNesting || budget.IsOutOfTime) && file.Problem == ArchiveProblem.None;
-            if (file.Problem != ArchiveProblem.None || isOverLimit)
+            var isTimedOut = budget.IsOutOfTime && file.Problem == ArchiveProblem.None;
+            var isOverLimit = !isTimedOut && depth >= MaxNesting && file.Problem == ArchiveProblem.None;
+            if (file.Problem != ArchiveProblem.None || isTimedOut || isOverLimit)
             {
-                problems.Add(isOverLimit ? file with { Problem = ArchiveProblem.Limit } : file);
+                problems.Add(isTimedOut ? file with { Problem = ArchiveProblem.TimedOut } : isOverLimit ? file with { Problem = ArchiveProblem.Limit } : file);
             }
 
-            if (file.Content is not null && !isOverLimit && depth < MaxNesting && !budget.IsOutOfTime)
+            if (file.Content is not null && !isTimedOut && !isOverLimit && depth < MaxNesting && !budget.IsOutOfTime)
             {
                 results.Add(Analyze(file.Name, file.Content, depth + 1, budget) with { ContainedIn = fileName });
             }

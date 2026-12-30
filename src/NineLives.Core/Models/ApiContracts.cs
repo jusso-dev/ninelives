@@ -330,3 +330,6 @@ public sealed record SystemSetting(string Name, string Value);
 
 /// <param name="Reason">Goes into the ledger, for example the number of a request for erasure.</param>
 public sealed record DeleteCaseRequest(string Reason);
+
+/// <param name="Reason">Goes into the ledger (never copy sensitive personal text into the reason itself).</param>
+public sealed record RedactPersonalDataRequest(string Reason);

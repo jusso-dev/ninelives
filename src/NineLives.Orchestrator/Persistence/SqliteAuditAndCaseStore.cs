@@ -22,6 +22,23 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         $"'{nameof(ChamberStatus.Provisioning)}', '{nameof(ChamberStatus.Running)}', " +
         $"'{nameof(ChamberStatus.Quarantined)}', '{nameof(ChamberStatus.Terminating)}'";
 
+    // Pre-v1.2.4 calendar invitations (.ics) were judged Benign without opening their URLs; detect them reliably after upgrade.
+    private const string UncheckedCalendarInviteSql = """
+        verdict = 'Benign'
+        AND CASE WHEN json_valid(payload_json) THEN
+            coalesce(json_array_length(payload_json, '$.phishingInspections'), 0) = 0
+            AND EXISTS (
+                SELECT 1 FROM json_each(payload_json, '$.artifactAnalyses') a
+                WHERE json_extract(a.value, '$.detectedFileType') = 'Calendar Invitation'
+                   OR lower(coalesce(json_extract(a.value, '$.fileName'), '')) LIKE '%.ics'
+            )
+            AND EXISTS (
+                SELECT 1 FROM json_each(payload_json, '$.extractedIocs') i
+                WHERE json_extract(i.value, '$.type') = 'Url'
+            )
+        ELSE 0 END
+        """;
+
     // Tampering with old entries is found within this time; new entries are verified on every check.
     private static readonly TimeSpan FullVerificationInterval = TimeSpan.FromMinutes(15);
     private const int VerificationBatchSize = 1000;
@@ -1519,11 +1536,26 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
     }
 
-    public async Task<InvestigationCase?> UpdateCaseAsync(
+    public Task<InvestigationCase?> UpdateCaseAsync(
         string caseId,
         Func<InvestigationCase, InvestigationCase> change,
         Func<InvestigationCase, LedgerEntry?> describe,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        UpdateCaseCoreAsync(caseId, change, describe, secureOverwrite: false, ct);
+
+    public Task<InvestigationCase?> UpdateCaseSecurelyAsync(
+        string caseId,
+        Func<InvestigationCase, InvestigationCase> change,
+        Func<InvestigationCase, LedgerEntry?> describe,
+        CancellationToken ct = default) =>
+        UpdateCaseCoreAsync(caseId, change, describe, secureOverwrite: true, ct);
+
+    private async Task<InvestigationCase?> UpdateCaseCoreAsync(
+        string caseId,
+        Func<InvestigationCase, InvestigationCase> change,
+        Func<InvestigationCase, LedgerEntry?> describe,
+        bool secureOverwrite,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(change);
         ArgumentNullException.ThrowIfNull(describe);
@@ -1532,7 +1564,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         try
         {
             InvestigationCase? result = null;
-            await AppendAuditAsync(async (connection, transaction) =>
+            var written = await AppendAuditAsync(async (connection, transaction) =>
             {
                 result = await ReadCaseAsync(connection, transaction, caseId, CancellationToken.None).ConfigureAwait(false);
                 if (result is null)
@@ -1546,15 +1578,46 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     return null;
                 }
 
+                if (secureOverwrite)
+                {
+                    await using var secure = connection.CreateCommand();
+                    secure.Transaction = transaction;
+                    secure.CommandText = "PRAGMA secure_delete=ON;";
+                    await secure.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
                 result = await WriteCaseAsync(connection, transaction, updated, CancellationToken.None).ConfigureAwait(false);
                 return EntryText.From(entry);
-            }).ConfigureAwait(false);
+            }).ConfigureAwait(false) is not null;
+
+            if (written && secureOverwrite && !_isMemoryDatabase)
+            {
+                await using var connection = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
+                await using var command = connection.CreateCommand();
+                command.CommandText = $"{(_overwritesDeleted ? string.Empty : $"PRAGMA user_version = {CleanRequested}; ")}PRAGMA wal_checkpoint(TRUNCATE);";
+                await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
             return result;
         }
         finally
         {
             _caseUpdateLock.Release();
         }
+    }
+
+    public async Task<long> CountUncheckedCalendarInvitesAsync(CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        return await CountUncheckedCalendarInvitesAsync(connection, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<long> CountUncheckedCalendarInvitesAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"SELECT COUNT(*) FROM cases WHERE {UncheckedCalendarInviteSql};";
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
     }
 
     public async Task<InvestigationCase> CreateCaseAsync(InvestigationCase investigationCase, LedgerEntry entry, CancellationToken ct = default)
@@ -1939,6 +2002,11 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             filters.Add($"updated_at_utc >= {Bind(changedSince.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))}");
         }
 
+        if (query.NeedsCalendarLinkRecheck)
+        {
+            filters.Add($"({UncheckedCalendarInviteSql})");
+        }
+
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         var (matchedIndicator, matchedFile, isInNote) = ("NULL", "NULL", "0");
         var anywhere = 0;
@@ -2254,11 +2322,13 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
 
             cases = query.IsExport ? cases : await WithOpenReportsAsync(connection, cases, ct).ConfigureAwait(false);
+            var uncheckedCalendarInvites = query.IsExport ? 0L : await CountUncheckedCalendarInvitesAsync(connection, ct).ConfigureAwait(false);
             var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
             return new CaseQueueResponse(cases, total, verdictCounts)
             {
                 MatchesElsewhere = Math.Max(0, anywhere - total),
-                GroupedTotal = groupedTotal
+                GroupedTotal = groupedTotal,
+                UncheckedCalendarInvites = uncheckedCalendarInvites
             };
         }
     }

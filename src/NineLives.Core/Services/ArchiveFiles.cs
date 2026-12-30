@@ -17,6 +17,7 @@ internal enum ArchiveProblem
     Limit,
     Password,
     Damaged,
+    TimedOut,
 
     /// <summary>The archive itself is damaged, so there may be files that nobody knows of.</summary>
     ArchiveDamaged
@@ -560,6 +561,11 @@ internal static class ArchiveFiles
             return new ArchivedFile(name, null, ArchiveProblem.Password);
         }
 
+        if (budget.IsOutOfTime)
+        {
+            return new ArchivedFile(name, null, ArchiveProblem.TimedOut);
+        }
+
         if (budget.IsUsedUp)
         {
             return new ArchivedFile(name, null, ArchiveProblem.Limit);
@@ -579,7 +585,12 @@ internal static class ArchiveFiles
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
-                if (!budget.Take(read) || budget.IsOutOfTime)
+                if (budget.IsOutOfTime)
+                {
+                    return new ArchivedFile(name, null, ArchiveProblem.TimedOut);
+                }
+
+                if (!budget.Take(read))
                 {
                     // The beginning alone would get a hash that nobody knows
                     return new ArchivedFile(name, null, ArchiveProblem.Limit);
@@ -604,6 +615,18 @@ internal static class ArchiveFiles
         {
             var count = group.Count();
             var subject = count == 1 ? $"1 file in {archiveName}" : string.Create(CultureInfo.InvariantCulture, $"{count} files in {archiveName}");
+            if (group.Key == ArchiveProblem.TimedOut)
+            {
+                var names = group.Select(f => ArchiveInspector.Printable(f.Name)).Where(n => n.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+                var listed = names.Count == 0
+                    ? string.Empty
+                    : names.Count <= 5
+                        ? $" ({string.Join(", ", names)})"
+                        : string.Create(CultureInfo.InvariantCulture, $" ({string.Join(", ", names.Take(5))}, and {names.Count - 5} more)");
+                yield return $"{subject} could not be read because analysis ran out of time{listed}, so something in it {AnalysisGap.Marker}. Re-upload when the server is less busy, extract and upload the unread files separately, or inspect them in a sandbox.";
+                continue;
+            }
+
             yield return group.Key switch
             {
                 ArchiveProblem.Limit => $"{subject} went beyond the limits for one upload, so something in it {AnalysisGap.Marker}.",

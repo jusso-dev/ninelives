@@ -59,8 +59,8 @@ internal static class CaseIndex
         FROM {source}json_each(json_array(json_extract(new.payload_json, '$.reporter.name'), json_extract(new.payload_json, '$.reporter.address'))) r WHERE r.value <> '';
         """;
 
-    // What people have written: notes, conclusions, and messages with a report. A case that has several reports has the later
-    // messages in its activity only.
+    // What people have written: notes, conclusions, messages with a report, email body/reply-to text, and pasted input.
+    // A case that has several reports has the later messages in its activity only.
     private const string Notes = """
         INSERT INTO case_values (case_id, kind, value, shown)
         SELECT DISTINCT new.case_id, 7, '', lower(coalesce(json_extract(a.value, '$.comment'), json_extract(a.value, '$.summary')))
@@ -70,6 +70,17 @@ internal static class CaseIndex
         INSERT INTO case_values (case_id, kind, value, shown)
         SELECT new.case_id, 7, 'field ' || n.key, lower(n.value)
         FROM {source}json_each(json_array(json_extract(new.payload_json, '$.resolution.comment'), json_extract(new.payload_json, '$.reporter.message'))) n WHERE n.value <> '';
+
+        INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT DISTINCT new.case_id, 7, 'email ' || a.key || ':' || f.key, lower(f.value)
+        FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a,
+             json_each(json_array(json_extract(a.value, '$.email.text'), json_extract(a.value, '$.email.replyTo'))) f
+        WHERE f.value <> '';
+
+        INSERT INTO case_values (case_id, kind, value, shown)
+        SELECT new.case_id, 7, 'raw', lower(substr(r.value, 1, 32768))
+        FROM {source}json_each(json_array(json_extract(new.payload_json, '$.rawInput'))) r
+        WHERE r.value <> '' AND r.value NOT LIKE 'file:%';
         """;
 
     /// <summary>How the rows above write a sender or a subject, for a search that needs all of it.</summary>
@@ -98,7 +109,7 @@ internal static class CaseIndex
         }.Distinct(StringComparer.Ordinal)];
     }
 
-    private static readonly string[] Fields = ["extractedIocs", "artifactAnalyses", "title", "source", "createdBy", "assignedTo", "sentinelIncidentNumber", "exposure", "emailCopies", "reporter"];
+    private static readonly string[] Fields = ["extractedIocs", "artifactAnalyses", "title", "source", "createdBy", "assignedTo", "sentinelIncidentNumber", "exposure", "emailCopies", "reporter", "rawInput"];
 
     // Almost every change adds to the activity, and must not write all indicators again
     private static readonly string[] FieldsWithNotes = ["activity", "resolution", "reporter"];

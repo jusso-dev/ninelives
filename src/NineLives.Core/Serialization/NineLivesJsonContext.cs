@@ -51,6 +51,7 @@ namespace NineLives.Core.Serialization;
 [JsonSerializable(typeof(EndSessionsResult))]
 [JsonSerializable(typeof(SystemStatusResponse))]
 [JsonSerializable(typeof(DeleteCaseRequest))]
+[JsonSerializable(typeof(RedactPersonalDataRequest))]
 [JsonSerializable(typeof(IReadOnlyList<ConnectionCheck>))]
 [JsonSerializable(typeof(SameEmailCases))]
 [JsonSerializable(typeof(CloseCasesRequest))]

@@ -26,7 +26,7 @@ The queue refreshes every 30 seconds while the tab is visible. A warning appears
 
 | Filter | What it does |
 | :--- | :--- |
-| **Search** | Looks for a number, title, person (including reporters, Defender sighting users and devices, and Defender mailbox-copy recipients), indicator, sender, subject, file name or note. An indicator can be pasted as `hxxps://a[.]example`, and an exact match comes first. Several words are looked for as one phrase first, and otherwise in different places of a case, such as `hana mailbox` for a person and a word of the title. When other filters hide a match, for example because the case is closed, a button shows it. |
+| **Search** | Looks for a number, title, person (including reporters, Defender sighting users and devices, and Defender mailbox-copy recipients), indicator, sender, `Reply-To`, subject, stored email body preview, pasted manual text, file name or note. An indicator can be pasted as `hxxps://a[.]example`, and an exact match comes first. Several words are looked for as one phrase first, and otherwise in different places of a case, such as `hana mailbox` for a person and a word of the title. When other filters hide a match, for example because the case is closed, a button shows it. |
 | **Verdict** | The tabs above the queue, with the number of cases that match the other filters. |
 | **Status** | Active cases, one status, or all. **Closed as** finds, for example, the true positives. **Changed in the last 12 hours** is for the handover: cases with a new note come first, with the note. |
 | **Assignee** | Anyone, you, nobody, or a colleague, with the number of their active cases. |
@@ -34,6 +34,8 @@ The queue refreshes every 30 seconds while the tab is visible. A warning appears
 | **Group identical reports** | On by default for active and open views (`groupCampaigns=true`, saved in the URL as `group=false` when unchecked; disabled on closed, `InProgress`, changed, and all-status views). Collapses identical untouched (or jointly handed-over) open reports of one email campaign into a single row showing **`N identical reports`**, the reporter names, and a **Show N reports** expand toggle. Uncheck to view every individual row; closed views and CSV exports always list individual cases. |
 
 The address keeps the filters, so you can send a view to a colleague.
+
+If any calendar invitations (`.ics`) from before `v1.2.4` are still stored as `Benign` without having had their links opened, a warning banner appears above the queue. Click **Show Them** (`needsRecheck=ics` with status **All**) to list those cases, open each one, and click **Re-check Links**.
 
 ### Campaign grouping in the queue
 
@@ -71,7 +73,8 @@ Choose a case to open it. The address of an open case, `/cases/…`, can be sent
 />
 
 - **Why this verdict** lists what counts against the case, strongest first.
-- **Not checked** lists what was left out or gave no answer, for example links that could not be opened, or more attachments than are read. A short list here is as important as a good verdict.
+- **Not checked** lists what was left out or gave no answer — for example links that could not be opened, more attachments than are read, or an analysis that ran out of time (naming the specific file that timed out, up to 5 unread archive entries or attachments, and telling you to upload the file again when the server is less busy or upload unread items separately). A short list here is as important as a good verdict.
+- **Re-check Links** (below **Not checked**, for `SocAnalyst`+ with `inspect:url` and `cases:update` whenever the case has HTTP/HTTPS links) visits up to 10 unchecked links (or re-checks already-visited links for cloaking when none are unvisited) and updates the verdict and reasons while preserving the case's status and any previously recorded `FirstResolution`. If a case previously closed as harmless turns out to be `Suspicious` or `Malicious`, NineLives notes that in **Activity** so you can review and reopen it if needed.
 - **Latest note** is what a colleague has left for whoever goes on.
 - **Seen before** lists other cases with the same file, link or address, or with an email of the same sender and subject, and what became of them. It leaves out what connects nothing, such as your own domains, shared platforms and logos.
 
@@ -127,6 +130,9 @@ What others do in your cases is on the overview, under **Changed by others**, un
 - **Export Without Notes** is the same without the history and without anything that analysts have written, for readers outside the team.
 - **Export STIX 2.1** saves the indicators and ATT&CK techniques for another tool. **Copy Case JSON** and the tab **Raw JSON** have everything that the API returns.
 
-## Delete a case for good
+## Remove personal details or delete a case
 
-A `PlatformAdmin` (`cases:delete`) can permanently delete a single case — for example a confidential file uploaded by mistake or an erasure request — from **Delete Case** below **Details** on the **Overview** tab of the case. A reason is required and is written to the audit ledger as `case.delete`. Deletion is refused with `409 CaseInUse` while a detonation chamber is still running, a Defender block is active, or removed mailbox copies can still be put back. See [Deleting old cases](/getting-started/operations#a-single-case) for what stays in the ledger and backups.
+A `PlatformAdmin` (`cases:delete`) has two privacy controls below **Details** on the **Overview** tab of a case:
+
+- **Remove Personal Details** (`POST /api/v1/cases/{caseId}/redact-personal-data`) works on **both open and closed cases** — even while a detonation chamber is running, a Defender block is active, or removed mailbox copies can still be put back. It requires a reason (recorded in the audit ledger as `case.personal_data.redacted`; do not put a person's name in the reason). It erases the reporter's name and message, email headers/subject/body preview, `IocType.Email` indicators, pasted text, Defender exposure sightings, non-removed mailbox copies, `"Reported by ..."` timeline entries, and `campaignKey`, overwrites freed SQLite pages (`PRAGMA secure_delete=ON`), truncates the WAL, and schedules free-space cleanup at next start — while keeping threat indicators, file hashes, verdicts, running chambers, active Defender blocks, and analyst decisions intact. If emails were actively removed from mailboxes within the last 30 days, only those minimal mailbox references (with sender and subject scrubbed) are kept so Defender can still return them.
+- **Delete Case** (`POST /api/v1/cases/{caseId}/delete`) permanently deletes a single case — for example a confidential file uploaded by mistake or a full erasure request on a closed case. A reason is required and is written to the audit ledger as `case.delete`. Deletion is refused with `409 CaseInUse` while a detonation chamber is still running, a Defender block is active, or removed mailbox copies can still be put back. See [Deleting old cases](/getting-started/operations#a-single-case) and [Personal data](/architecture/personal-data) for what stays in the ledger and backups.

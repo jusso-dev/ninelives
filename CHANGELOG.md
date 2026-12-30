@@ -2,6 +2,27 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.7 (2026-12-30)
+
+Patch release from Test Round 8 (checking `v1.2.5`/`v1.2.6`'s distinct-hash cap, fail-closed timeouts, and pre-`v1.2.4` `.ics` calendar invitations; real-user 6-month operator, messy analyst mail, and Privacy Officer SAR/redaction journeys; and adversarial SSRF, Neko chamber-to-chamber lateral isolation, spoofed reporting, stolen API key / revoked session, and mid-flight `SIGKILL` chamber residue tests against published `v1.2.6`).
+
+### Before you upgrade
+
+- **Automatic start-up search-index rebuild:** On first start after upgrading to `v1.2.7`, NineLives automatically rebuilds the `case_values` search index in 200-case batches to include stored email body text (`artifactAnalyses[].email.text`), `Reply-To` headers (`email.replyTo`), and pasted manual text (`rawInput`), so Privacy Officer Subject Access Request searches find people mentioned anywhere inside a case. No manual migration is required; [take a backup first](docs-site/getting-started/operations.md#backup).
+- **Pre-`v1.2.4` calendar invitation (`.ics`) cases:** NineLives now detects stored `Benign` `.ics` cases that had no links opened (created in `v1.2.3` or earlier) automatically at start-up and surfaces them in **System → Settings to correct** and as a banner in **Cases** (**Show Them**). Open each listed case and click **Re-check Links** (`POST /api/v1/cases/{caseId}/recheck-links`) to inspect its links while preserving any previously recorded `FirstResolution`.
+- **Legacy Neko users (`KASM_ENABLED=false`, `NEKO_DRY_RUN_MODE=false`):** See [Architecture → Neko chambers](docs-site/architecture/overview.md#production-linux-host-firewall-hardening-docker-user) for the optional chamber-to-chamber lateral isolation override (`com.docker.network.bridge.enable_icc: "false"` plus host `DOCKER-USER` allow rules limited to `caddy <-> chamber:8080` and `chamber -> egress-proxy:3128`) so a compromised browser container cannot reach sibling chambers on `10.219.3.0/26`.
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+
+### Added
+
+- **Safe personal-data redaction on open or closed cases (`POST /api/v1/cases/{caseId}/redact-personal-data`).** A `PlatformAdmin` (`cases:delete`) can now click **Remove Personal Details** below **Details** on any case — even while the case is `Open` with a running detonation chamber, active Defender indicator blocks, or removed mailbox copies — to erase the reporter's name and message, email headers/subject/body preview, `IocType.Email` indicators, pasted `rawInput`, Defender exposure sightings, non-removed mailbox copies, `"Reported by ..."` activity lines, and `campaignKey` while keeping threat indicators, file hashes, verdicts, chambers, Defender blocks, and analyst decisions intact. Uses `PRAGMA secure_delete=ON`, truncates the WAL, schedules free-space cleanup on next start, and records `case.personal_data.redacted` in the SHA-256 ledger (keeping only scrubbed references for actively removed mailbox copies so Defender can still return them within 30 days).
+- **Pre-`v1.2.4` `.ics` surfacing & one-click `Re-check Links` (`POST /api/v1/cases/{caseId}/recheck-links`).** `GET /api/v1/cases/queue` now returns `uncheckedCalendarInvites` and supports `needsRecheck=ics` (also supported on `/api/v1/cases/export.csv`), `GET /api/v1/system` warns when any pre-`v1.2.4` `Benign` `.ics` case still has unchecked links, **Cases** shows a banner with **Show Them**, and the case drawer offers **Re-check Links** (`inspect:url` + `cases:update`) to inspect unchecked (or all) HTTP/HTTPS links and update verdict/reasons while keeping `Status`, `Resolution`, and `FirstResolution` intact (auditing `case.links.rechecked`).
+
+### Fixed
+
+- **Case search now finds text stored in email bodies, `Reply-To` headers, and pasted manual input.** `CaseIndex` previously omitted `artifactAnalyses[].email.text`, `artifactAnalyses[].email.replyTo`, and `rawInput`, causing Privacy Officer SAR searches for names or employee IDs that appeared only in an email body or manual paste to return `0` matches. All three are now indexed and kept in sync by SQLite triggers (and removed immediately when personal details are redacted).
+- **Fail-closed analysis timeouts now name the timed-out part, list unread files, and tell the analyst what to do next.** Added `ArchiveProblem.TimedOut` so archives that run out of time are no longer mislabeled as `ArchiveProblem.Limit` (`"went beyond the limits for one upload"`). `StaticArtifactAnalyzer` and `ArchiveFiles.DescribeProblems` now name the specific timed-out file, list up to 5 unread archive entries or email attachments (with `+N more`), prevent `CaseExplainer` from collapsing distinct timed-out parts into `(2 times)`, and tell the analyst to upload the file again when the server is less busy or upload unread items separately.
+
 ## 1.2.6 (2026-12-30)
 
 Follow-up performance hardening from live verification of published `v1.2.5` against the Round 7 10 MB uniform hex-character and nested ZIP-bomb workloads.

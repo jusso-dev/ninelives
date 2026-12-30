@@ -234,10 +234,11 @@ The space in the database is used again for new cases, so the file does not shri
 
 ### A single case
 
-Somebody uploads a confidential file by mistake, or a person asks you to erase their data. A `PlatformAdmin` opens the case and chooses **Delete Case**, below **Details**. The reason goes into the ledger.
+Somebody uploads a confidential file by mistake, or a person asks you to erase their data. A `PlatformAdmin` (`cases:delete`) opens the case and chooses either **Remove Personal Details** or **Delete Case**, below **Details**. Both require a reason, which goes into the ledger (do **not** put a person's name in the reason).
 
-- The case, its evidence, its notes and its chambers are gone at once. Earlier versions of it can be in the free space of the database file until NineLives starts again. Restart it when that matters: `docker compose restart ninelives-api`. This rewrites the database, which can take minutes for a large one.
-- It is refused as long as a chamber runs, a block in Defender is active, or emails that were removed from mailboxes can still be put back, because nobody could undo these without the case.
+- **Remove Personal Details** works on **open and closed cases**, even while a chamber is running, a block in Defender is active, or removed mailbox copies can still be put back. It erases the reporter's name and message, email headers/subject/body preview, email-address indicators, pasted text, Defender exposure sightings, non-removed mailbox copies, `"Reported by ..."` timeline entries, and `campaignKey`, while keeping threat indicators, file hashes, verdicts, chambers, Defender blocks, and analyst decisions intact. NineLives writes with `PRAGMA secure_delete=ON`, truncates the WAL immediately, and marks free space to be rewritten at the next start (`docker compose restart ninelives-api` if you want that right away). If Defender has actively removed mailbox copies within the last 30 days, only those minimal mailbox references (with sender and subject scrubbed) are kept so Defender can still return them.
+- **Delete Case** removes the case, its evidence, its notes and its chambers at once. Earlier versions of it can be in the free space of the database file until NineLives starts again. Restart it when that matters: `docker compose restart ninelives-api`. This rewrites the database, which can take minutes for a large one.
+- **Delete Case** is refused (`409 CaseInUse`) as long as a chamber runs, a block in Defender is active, or emails that were removed from mailboxes can still be put back, because nobody could undo these without the case. Use **Remove Personal Details** instead while an investigation or protection is still active.
 - The ledger, `audit.jsonl`, Sentinel and your backups keep what they have: the names of files, links, notes and closing comments, and the title of a case that was entered by hand or came from Sentinel. The subject of an uploaded email is not in the ledger.
 - Whole copies of the case can be in [files that stay in the volume](#files-that-stay-in-the-volume), such as `ninelives.db.before-restore-…` or a backup that somebody has left there. Delete them, too.
 
@@ -246,7 +247,8 @@ Somebody uploads a confidential file by mistake, or a person asks you to erase t
 ::: warning Container upgrades do not update Azure playbooks
 Pulling a new NineLives image updates the server only. Whenever a release changes a Sentinel playbook or KQL rule, redeploy that template in Azure too.
 
-- **Upgrading from `v1.2.3` or earlier (`.ics` calendar invitations):** `v1.2.4` began visiting links inside `.ics` calendar invitations automatically, but pre-upgrade `.ics` cases keep their stored `Benign` verdict (`Not checked: The link was not opened.`). After upgrading, search `.ics` in **Cases** with status **All**, open any `Benign` `.ics` case whose **Not checked** list notes an unvisited link, and click **Inspect** on its indicator (or call `POST /api/v1/inspect/url` with `caseId`).
+- **Upgrading from `v1.2.6` or earlier (automatic search-index rebuild):** On first start, NineLives automatically rebuilds `case_values` in 200-case batches to index stored email body previews, `Reply-To` headers, and pasted manual text for privacy / Subject Access Request searches. Allow a few seconds on large databases and [take a backup first](#backup).
+- **Upgrading from `v1.2.3` or earlier (`.ics` calendar invitations):** `v1.2.4` began visiting links inside `.ics` calendar invitations automatically, and `v1.2.7` automatically surfaces any pre-upgrade `Benign` `.ics` cases that still have unvisited links in **System → Settings to correct** and as a warning banner in **Cases**. Click **Show Them** (`needsRecheck=ics`), open each case, and click **Re-check Links** (`POST /api/v1/cases/{caseId}/recheck-links`) to inspect its links while preserving any previously recorded `FirstResolution`.
 - **Upgrading from `v1.1.1` (or `v1.1.0`):** you **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` to get the newest-unread report scheduling fix (otherwise a campaign flood still delays new reports behind older ones):
   ```bash
   az deployment group create \
@@ -259,14 +261,14 @@ Pulling a new NineLives image updates the server only. Whenever a release change
 - **Legacy Neko firewall guard:** When `KASM_ENABLED=false` and `NEKO_DRY_RUN_MODE=false`, NineLives refuses Neko chamber launches (`503 SandboxNotIsolated`) until host input and egress firewall rules (`iptables` `DROP` or ICMP `REJECT`, `ufw`, `firewalld`, or native `nftables`, covering all host bridge IPs and both TCP and UDP) pass the probe. On air-gapped or perimeter-firewalled hosts where `1.1.1.1:443` and `8.8.8.8:443` are blocked upstream and no `OUTBOUND_PROXY_URL` is configured, set `NEKO_FIREWALL_PROBE_TARGET` (default empty) to an internal `ip:port` reachable from the host (such as your corporate DNS server, router, or proxy) so NineLives can confirm chambers cannot reach your internal network. Apply the rules in [Architecture → Neko chambers](/architecture/overview#production-linux-host-firewall-hardening-docker-user) and retry (or set `NEKO_ALLOW_UNVERIFIED_FIREWALL=true` only in non-production test environments without Linux host firewalls).
 :::
 
-These steps upgrade from one published release to another, for example to `1.2.6`.
+These steps upgrade from one published release to another, for example to `1.2.7`.
 
 1. Read the [release notes](https://github.com/jusso-dev/ninelives/releases) and the [changelog](https://github.com/jusso-dev/ninelives/blob/main/CHANGELOG.md), and take a [backup](#backup).
-2. Check out the files of the release, `git fetch --tags && git checkout v1.2.6`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.2.6`. Avoid `latest` in production.
+2. Check out the files of the release, `git fetch --tags && git checkout v1.2.7`, because `docker-compose.yml`, the Caddyfile and `squid.conf` belong to it. New settings do not reach the container without them. Then set the version in `.env`, for example `NINELIVES_VERSION=1.2.7`. Avoid `latest` in production.
 3. Check that the image came from this repository, then start it:
 
 ```bash
-gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.6 --repo jusso-dev/ninelives
+gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.7 --repo jusso-dev/ninelives
 docker compose pull ninelives-api
 docker compose up -d --no-build
 docker compose up -d --no-build --no-deps --force-recreate caddy

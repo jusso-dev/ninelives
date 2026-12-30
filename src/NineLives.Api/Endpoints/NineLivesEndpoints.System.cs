@@ -21,8 +21,13 @@ public static partial class NineLivesEndpoints
                 return errorResult!;
             }
 
+            var uncheckedCalendarInvites = await store.CountUncheckedCalendarInvitesAsync(ct);
+            IReadOnlyList<string> allWarnings = uncheckedCalendarInvites > 0
+                ? [.. warnings.All, $"{uncheckedCalendarInvites.ToString(CultureInfo.InvariantCulture)} calendar invitation{(uncheckedCalendarInvites == 1 ? string.Empty : "s")} from before v1.2.4 {(uncheckedCalendarInvites == 1 ? "was" : "were")} judged Benign without opening {(uncheckedCalendarInvites == 1 ? "its" : "their")} links. Open Cases to review and re-check them."]
+                : warnings.All;
+
             return Results.Ok(new SystemStatusResponse(
-                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor, warnings), warnings.All, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
+                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor, warnings), allWarnings, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct)));
         }).RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Asks each service once, and only reads (plus re-runs the Neko firewall probe in parallel when legacy Neko is active)
