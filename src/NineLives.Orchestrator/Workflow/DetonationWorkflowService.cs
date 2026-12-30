@@ -893,10 +893,14 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
             return null;
         }
 
+        var redactionsBefore = CountPersonalDataRedactions(investigationCase);
         var exposure = await _defenderClient.HuntAsync(investigationCase, ResolveActor(principal), ct).ConfigureAwait(false);
+        var actor = ResolveActor(principal);
         return await RecordAsync(
             caseId,
-            c => (c with { Exposure = exposure }).WithActivity(ResolveActor(principal), "Searched Defender XDR"),
+            c => CountPersonalDataRedactions(c) > redactionsBefore
+                ? c.WithActivity(actor, "Skipped storing Defender hunt sightings because personal details were removed while the lookup was running")
+                : (c with { Exposure = exposure }).WithActivity(actor, "Searched Defender XDR"),
             new LedgerEntry(
                 AuditActor.From(principal, sourceIp), "defender.hunt", "InvestigationCase", caseId, exposure.ErrorMessage is null ? "Success" : "Failed",
                 new()
@@ -919,10 +923,14 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
             return null;
         }
 
+        var redactionsBefore = CountPersonalDataRedactions(investigationCase);
         var found = await _defenderClient.FindEmailCopiesAsync(investigationCase, ResolveActor(principal), ct).ConfigureAwait(false);
+        var actor = ResolveActor(principal);
         return await RecordAsync(
             caseId,
-            c => (c with { EmailCopies = found.After(c.EmailCopies) }).WithActivity(ResolveActor(principal), "Searched mailboxes for copies of the email"),
+            c => CountPersonalDataRedactions(c) > redactionsBefore
+                ? c.WithActivity(actor, "Skipped storing Defender mailbox copies because personal details were removed while the lookup was running")
+                : (c with { EmailCopies = found.After(c.EmailCopies) }).WithActivity(actor, "Searched mailboxes for copies of the email"),
             new LedgerEntry(
                 AuditActor.From(principal, sourceIp), "defender.email.search", "InvestigationCase", caseId, found.ErrorMessage is null ? "Success" : "Failed",
                 new()
@@ -933,6 +941,11 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     ["error"] = found.ErrorMessage ?? string.Empty
                 })).ConfigureAwait(false);
     }
+
+    private static int CountPersonalDataRedactions(InvestigationCase investigationCase) =>
+        (investigationCase.Activity ?? []).Count(a => string.Equals(a.Summary, PersonalDetailsRemovedSummary, StringComparison.Ordinal));
+
+    private const string PersonalDetailsRemovedSummary = "Removed personal details";
 
     public async Task<InvestigationCase?> MoveEmailCopiesAsync(
         string caseId,
@@ -1192,7 +1205,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         ? c.EmailCopies with { Copies = removedCopies!, NotSearched = null, ErrorMessage = null }
                         : null;
 
-                    // Collect personal strings from reporter & email metadata so Findings, Reasons, and MatchedIndicators cannot leak them.
+                    // Field-aware scrubbing for email artifacts only: never alter script/binary MatchedIndicators or unrelated words.
                     var personalValues = new List<string>();
                     static void Collect(List<string> list, string? value)
                     {
@@ -1221,13 +1234,12 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         }
                     }
 
-                    // Longest first so full "Display Name <addr>" is scrubbed before shorter substrings.
                     var orderedPersonal = personalValues
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .OrderByDescending(v => v.Length)
                         .ToList();
 
-                    string ScrubText(string text)
+                    string ScrubEmailText(string text)
                     {
                         var result = text;
                         if (result.StartsWith("Email from ", StringComparison.Ordinal))
@@ -1238,38 +1250,55 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                                 : "Email from [Redacted], subject \"[Redacted]\".";
                         }
 
+                        // Always redact quoted forms (e.g. "Subject" / 'Sender'), and only replace unquoted values at non-word boundaries
+                        // when >= 4 characters so short subjects such as "IT" never corrupt unrelated words like "bitsadmin".
                         foreach (var value in orderedPersonal)
                         {
-                            result = result.Replace(value, "[Redacted]", StringComparison.OrdinalIgnoreCase);
+                            result = result.Replace($"\"{value}\"", "\"[Redacted]\"", StringComparison.OrdinalIgnoreCase);
+                            result = result.Replace($"'{value}'", "'[Redacted]'", StringComparison.OrdinalIgnoreCase);
+                            if (value.Length >= 4)
+                            {
+                                result = Regex.Replace(
+                                    result,
+                                    $@"(?<!\w){Regex.Escape(value)}(?!\w)",
+                                    "[Redacted]",
+                                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                            }
                         }
 
                         return EmailAddressRegex().Replace(result, "[Redacted]");
                     }
 
                     var redactedArtifacts = c.ArtifactAnalyses
-                        .Select(a => a with
-                        {
-                            CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
-                            Findings = [.. a.Findings.Select(ScrubText)],
-                            Reasons = a.Reasons is null ? null : [.. a.Reasons.Select(r => r with { Text = ScrubText(r.Text) })],
-                            MatchedRules = [.. a.MatchedRules.Select(rule => rule with
+                        .Select(a => a.Email is null
+                            ? a with
                             {
-                                MatchedIndicators = [.. rule.MatchedIndicators.Select(ScrubText)]
-                            })],
-                            QrCodes = null,
-                            Email = a.Email is null ? null : a.Email with
-                            {
-                                From = "[Redacted]",
-                                ReplyTo = null,
-                                Subject = "[Redacted]",
-                                Text = null,
-                                Fingerprint = null,
-                                MessageId = null,
-                                SenderAddress = null,
-                                Recipients = null,
-                                Forwarded = null
+                                CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
+                                QrCodes = null
                             }
-                        })
+                            : a with
+                            {
+                                CarvedIocs = [.. a.CarvedIocs.Where(ioc => ioc.Type != IocType.Email)],
+                                Findings = [.. a.Findings.Select(ScrubEmailText)],
+                                Reasons = a.Reasons is null ? null : [.. a.Reasons.Select(r => r with { Text = ScrubEmailText(r.Text) })],
+                                MatchedRules = [.. a.MatchedRules.Select(rule => rule with
+                                {
+                                    MatchedIndicators = [.. rule.MatchedIndicators.Select(ScrubEmailText)]
+                                })],
+                                QrCodes = null,
+                                Email = a.Email with
+                                {
+                                    From = "[Redacted]",
+                                    ReplyTo = null,
+                                    Subject = "[Redacted]",
+                                    Text = null,
+                                    Fingerprint = null,
+                                    MessageId = null,
+                                    SenderAddress = null,
+                                    Recipients = null,
+                                    Forwarded = null
+                                }
+                            })
                         .ToList();
 
                     var redactedActivity = (c.Activity ?? [])
@@ -1283,7 +1312,11 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         ? "Reported email (personal details removed)"
                         : c.Title;
 
-                    var redactedRawInput = c.RawInput.StartsWith("file:", StringComparison.Ordinal)
+                    // Preserve synthetic upload metadata only for SampleUpload cases; never exempt user-typed "file: ..." text.
+                    var isSyntheticUploadMeta = string.Equals(c.Source, InvestigationCase.UploadSource, StringComparison.Ordinal)
+                        && c.RawInput.StartsWith("file:", StringComparison.Ordinal)
+                        && c.RawInput.Contains(" sha256:", StringComparison.Ordinal);
+                    var redactedRawInput = isSyntheticUploadMeta
                         ? c.RawInput
                         : "[Personal details removed]";
 
@@ -1303,7 +1336,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                         ReporterAnswer = null,
                         CampaignKey = null,
                         Activity = redactedActivity
-                    }).WithActivity(actor.Name, "Removed personal details", note);
+                    }).WithActivity(actor.Name, PersonalDetailsRemovedSummary, note);
                 },
                 updated => new LedgerEntry(
                     actor,

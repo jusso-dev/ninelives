@@ -334,7 +334,8 @@ public static partial class NineLivesEndpoints
         // Re-checks unchecked (or all) HTTP/HTTPS links on an existing case while preserving its status and first decision.
         app.MapPost("/api/v1/cases/{caseId}/recheck-links", async (HttpContext http, string caseId, IDetonationWorkflowService workflow, CancellationToken ct) =>
         {
-            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.InspectUrl)
+                || RequirePermission(http, out principal, out errorResult, NineLivesPermissions.CasesUpdate))
             {
                 return errorResult!;
             }

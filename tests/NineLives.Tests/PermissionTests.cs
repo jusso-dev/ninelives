@@ -40,7 +40,7 @@ public sealed partial class PermissionTests
         foreach (var permission in NineLivesPermissions.All)
         {
             using var client = Client(factory, KeyOf(permission));
-            foreach (var (method, path, needed) in documented)
+            foreach (var (method, path, needed, requiresAll) in documented)
             {
                 using var request = new HttpRequestMessage(new HttpMethod(method), path.Replace("{caseId}", caseId, StringComparison.Ordinal).Replace("{chamberId}", chamberId, StringComparison.Ordinal))
                 {
@@ -48,7 +48,7 @@ public sealed partial class PermissionTests
                     Content = method == "GET" ? null : new StringContent(method == "PATCH" ? """{"comment":"seen"}""" : "{}", Encoding.UTF8, "application/json")
                 };
                 using var answer = await client.SendAsync(request);
-                var isAllowed = needed.Contains(permission);
+                var isAllowed = requiresAll ? needed.Count == 1 && needed.Contains(permission) : needed.Contains(permission);
                 if (isAllowed == (answer.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized))
                 {
                     wrong.Add($"{method} {path} answers {(int)answer.StatusCode} to a key with only {permission}");
@@ -81,15 +81,17 @@ public sealed partial class PermissionTests
         Assert.Empty(missing);
     }
 
-    /// <summary>What is behind "or" in brackets is only for some requests.</summary>
-    private static List<(string Method, string Path, HashSet<string> Needed)> DocumentedAddresses() =>
+    /// <summary>What is behind "or" in brackets is only for some requests. "and" requires every listed permission.</summary>
+    private static List<(string Method, string Path, HashSet<string> Needed, bool RequiresAll)> DocumentedAddresses() =>
         [.. Reference.Split('\n').Select(line => line.Split(" | "))
             .Where(cells => cells.Length > 3 && AddressWithMethod().IsMatch(cells[0]) && NineLivesPermissions.All.Any(p => cells[1].Contains($"`{p}`", StringComparison.Ordinal)))
             .Select(cells =>
             {
                 var address = AddressWithMethod().Match(cells[0]);
                 var needed = cells[1].Split("*(")[0];
-                return (address.Groups[1].Value, address.Groups[2].Value, NineLivesPermissions.All.Where(p => needed.Contains($"`{p}`", StringComparison.Ordinal)).ToHashSet());
+                var permissions = NineLivesPermissions.All.Where(p => needed.Contains($"`{p}`", StringComparison.Ordinal)).ToHashSet();
+                var requiresAll = permissions.Count > 1 && needed.Contains(" and ", StringComparison.OrdinalIgnoreCase);
+                return (address.Groups[1].Value, address.Groups[2].Value, permissions, requiresAll);
             })];
 
     [GeneratedRegex("`(GET|POST|PATCH|PUT|DELETE) (/[^` ]*)`")]

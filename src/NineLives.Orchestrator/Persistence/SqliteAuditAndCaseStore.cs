@@ -1397,12 +1397,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
             if (isDeleted && !_isMemoryDatabase)
             {
-                await using var connection = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
-                await using var command = connection.CreateCommand();
-
-                // A database that overwrites everything anyway has nothing left
-                command.CommandText = $"{(_overwritesDeleted ? string.Empty : $"PRAGMA user_version = {CleanRequested}; ")}PRAGMA wal_checkpoint(TRUNCATE);";
-                await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                await CheckpointTruncateAsync(requestClean: true).ConfigureAwait(false);
             }
 
             return isDeleted;
@@ -1471,13 +1466,10 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                             ["chambers"] = string.Join(", ", chambers)
                         }));
                 }).ConfigureAwait(false);
-            if (count > 0)
+            if (count > 0 && !_isMemoryDatabase)
             {
                 // What was deleted is also in the file next to the database until that is emptied
-                await using var connection = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
-                await using var checkpoint = connection.CreateCommand();
-                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
-                await checkpoint.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false);
+                await CheckpointTruncateAsync(requestClean: false).ConfigureAwait(false);
             }
 
             return count;
@@ -1576,10 +1568,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
             if (written && secureOverwrite && !_isMemoryDatabase)
             {
-                await using var connection = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
-                await using var command = connection.CreateCommand();
-                command.CommandText = $"{(_overwritesDeleted ? string.Empty : $"PRAGMA user_version = {CleanRequested}; ")}PRAGMA wal_checkpoint(TRUNCATE);";
-                await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+                await CheckpointTruncateAsync(requestClean: true).ConfigureAwait(false);
             }
 
             return result;
@@ -1588,6 +1577,37 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             _caseUpdateLock.Release();
         }
+    }
+
+    private async Task CheckpointTruncateAsync(bool requestClean)
+    {
+        await using var connection = await OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
+        if (requestClean && !_overwritesDeleted)
+        {
+            await using var mark = connection.CreateCommand();
+            mark.CommandText = "PRAGMA user_version = 2;";
+            await mark.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        const int maxAttempts = 4;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            await using var checkpoint = connection.CreateCommand();
+            checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            await using var reader = await checkpoint.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+            var busy = await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false) ? reader.GetInt32(0) : 0;
+            if (busy == 0)
+            {
+                return;
+            }
+
+            if (attempt < maxAttempts)
+            {
+                await Task.Delay(100, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        _logger.LogWarning("WAL truncation is pending after deletion or personal-data redaction because another reader is active; freed pages will be truncated on the next checkpoint or restart.");
     }
 
     public async Task<long> CountUncheckedCalendarInvitesAsync(CancellationToken ct = default)
@@ -2306,7 +2326,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             }
 
             cases = query.IsExport ? cases : await WithOpenReportsAsync(connection, cases, ct).ConfigureAwait(false);
-            var uncheckedCalendarInvites = query.IsExport || query.OnePerEmail ? 0L : await CountUncheckedCalendarInvitesAsync(connection, ct).ConfigureAwait(false);
+            var uncheckedCalendarInvites = query.IsExport ? 0L : await CountUncheckedCalendarInvitesAsync(connection, ct).ConfigureAwait(false);
             var total = query.Verdict is { } selected ? verdictCounts[selected.ToString()] : verdictCounts.Values.Sum();
             return new CaseQueueResponse(cases, total, verdictCounts)
             {

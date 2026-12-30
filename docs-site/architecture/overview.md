@@ -94,7 +94,7 @@ networks:
       com.docker.network.bridge.enable_icc: "false"
 ```
 
-Recreate the network (`docker compose down && docker compose up -d`), run the base `INPUT` and `DOCKER-USER` commands above first, and **then** run these three `DOCKER-USER` allow rules so `iptables -I` places them at the top of `DOCKER-USER` with `-j ACCEPT` (above both the base `-j RETURN` rules and Docker's own `enable_icc: "false"` `DROP` rule):
+First burn or stop every running Neko chamber (chambers run outside Compose, and Docker refuses to remove `ninelives_detonation_net` while any container is still attached). Then recreate the network (`docker compose down && docker compose up -d`), run the base `INPUT` and `DOCKER-USER` commands above first, and **then** run these three `DOCKER-USER` allow rules so `iptables -I` places them at the top of `DOCKER-USER` with `-j ACCEPT` (above both the base `-j RETURN` rules and Docker's own `enable_icc: "false"` `DROP` rule):
 
 ```bash
 caddy_ip="$(address ninelives-caddy)"

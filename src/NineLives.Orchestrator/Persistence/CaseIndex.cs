@@ -46,9 +46,8 @@ internal static class CaseIndex
         INSERT INTO case_values (case_id, kind, value, shown)
         SELECT DISTINCT new.case_id, 4 + e.key, lower(iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value)),
             iif(lower(e.value) = e.value AND length(e.value) <= 700, '', iif(length(e.value) > 700, substr(e.value, 1, 350) || ' … ' || substr(e.value, -350), e.value))
-        FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'), json_extract(a.value, '$.email.recipients'))) e WHERE e.value <> '';
-
-        INSERT OR IGNORE INTO case_values (case_id, kind, value, shown)
+        FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.from'), json_extract(a.value, '$.email.subject'), json_extract(a.value, '$.email.recipients'))) e WHERE e.value <> ''
+        UNION
         SELECT DISTINCT new.case_id, 4, lower(iif(length(rt.value) > 700, substr(rt.value, 1, 350) || ' … ' || substr(rt.value, -350), rt.value)),
             iif(lower(rt.value) = rt.value AND length(rt.value) <= 700, '', iif(length(rt.value) > 700, substr(rt.value, 1, 350) || ' … ' || substr(rt.value, -350), rt.value))
         FROM {source}json_each(new.payload_json, '$.artifactAnalyses') a, json_each(json_array(json_extract(a.value, '$.email.replyTo'))) rt WHERE rt.value <> '';
@@ -83,9 +82,9 @@ internal static class CaseIndex
         WHERE f.value <> '';
 
         INSERT INTO case_values (case_id, kind, value, shown)
-        SELECT new.case_id, 7, 'raw', lower(substr(r.value, 1, 32768))
+        SELECT new.case_id, 7, 'raw', lower(r.value)
         FROM {source}json_each(json_array(json_extract(new.payload_json, '$.rawInput'))) r
-        WHERE r.value <> '' AND r.value NOT LIKE 'file:%';
+        WHERE r.value <> '' AND coalesce(json_extract(new.payload_json, '$.source'), '') <> 'SampleUpload';
         """;
 
     /// <summary>How the rows above write a sender or a subject, for a search that needs all of it.</summary>

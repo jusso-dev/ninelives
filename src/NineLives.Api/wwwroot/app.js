@@ -1801,7 +1801,7 @@
     }
 
     const hasHttpUrl = (caseData.extractedIocs || []).some((ioc) => ioc.type === "Url" && /^https?:\/\//i.test(ioc.value || ""));
-    if (hasHttpUrl && hasPerm("inspect:url")) {
+    if (hasHttpUrl && hasPerm("inspect:url") && hasPerm("cases:update")) {
       const actions = document.createElement("div");
       actions.className = "btn-group";
       const recheckBtn = createButton("Re-check Links", "btn-secondary", async () => {
