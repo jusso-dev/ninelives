@@ -167,8 +167,19 @@ internal static partial class Lures
     /// </summary>
     /// <param name="links">Where the links in the file lead, also those that are not in the text.</param>
     /// <param name="number">The telephone number that a link in the file dials, when the text need not name it.</param>
+    private static readonly System.Buffers.SearchValues<char> AsciiLetters =
+        System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+
     public static IEnumerable<(string Kind, string Description)> InFile(string text, IReadOnlyCollection<string> links, string? number)
     {
+        // Every lure check (payment/phone, bank account, paste-command, secret request, or device-code link)
+        // needs at least one space, digit, or punctuation character (or a link). A huge uninterrupted run of
+        // plain letters (such as 10 MB of padding 'A's) can never match any lure.
+        if (text.Length > 100 && links.Count == 0 && number is null && !text.AsSpan().ContainsAnyExcept(AsciiLetters))
+        {
+            yield break;
+        }
+
         var readings = ReadingsOf(text, null);
         if ((DescribeCall(readings, string.Empty) ?? (number is null ? null : DescribeCall([.. readings.Select(reading => CallWord().Replace(reading, word => $"{word.Value} {number}"))], string.Empty))) is { } call)
         {

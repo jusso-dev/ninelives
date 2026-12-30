@@ -231,29 +231,21 @@ public sealed partial class IocExtractor : IIocExtractor
         }
 
         // 1. CVEs
-        foreach (var match in Each(CveRegex(), refanged))
+        if (refanged.Contains("CVE-", StringComparison.OrdinalIgnoreCase))
         {
-            AddIoc(IocType.Cve, match.Value.ToUpperInvariant());
+            foreach (var match in Each(CveRegex(), refanged))
+            {
+                AddIoc(IocType.Cve, match.Value.ToUpperInvariant());
+            }
         }
 
-        // 2. Cryptographic hashes (SHA-256, SHA-1, MD5)
-        foreach (var match in Each(Sha256Regex(), refanged))
-        {
-            AddIoc(IocType.Sha256, match.Value.ToLowerInvariant());
-        }
-
-        foreach (var match in Each(Sha1Regex(), refanged))
-        {
-            AddIoc(IocType.Sha1, match.Value.ToLowerInvariant());
-        }
-
-        foreach (var match in Each(Md5Regex(), refanged))
-        {
-            AddIoc(IocType.Md5, match.Value.ToLowerInvariant());
-        }
+        // 2. Cryptographic hashes (SHA-256, SHA-1, MD5) via a single linear O(N) scan so multi-megabyte
+        // runs of hex characters (e.g. 4 MB of 'A') never trigger millions of regex lookbehind checks.
+        ExtractHexHashes(refanged, AddIoc);
 
         // 3. URLs (mask matched URLs before bare domain extraction so URL paths don't create false domains)
-        var maskedForBareDomains = UrlRegex().Replace(refanged, match =>
+        var hasScheme = refanged.Contains("://", StringComparison.Ordinal);
+        var maskedForBareDomains = hasScheme ? UrlRegex().Replace(refanged, match =>
         {
             var cleaned = TrimTrailingUrlPunctuation(match.Value);
 
@@ -277,91 +269,110 @@ public sealed partial class IocExtractor : IIocExtractor
             var isAddress = AddUrl(cleaned);
             AddPassedOn(cleaned);
             return isAddress ? new string(' ', match.Length) : match.Value;
-        });
+        }) : refanged;
 
-        foreach (var match in Each(OtherProtocolRegex(), refanged))
+        if (hasScheme)
         {
-            var host = match.Groups[1].Value;
-            if (IPAddress.TryParse(host, out var hostIp))
+            foreach (var match in Each(OtherProtocolRegex(), refanged))
             {
-                AddIp(hostIp);
-            }
-            else if (IsValidDomain(host, isAddress: true))
-            {
-                AddIoc(IocType.Domain, host.ToLowerInvariant());
+                var host = match.Groups[1].Value;
+                if (IPAddress.TryParse(host, out var hostIp))
+                {
+                    AddIp(hostIp);
+                }
+                else if (IsValidDomain(host, isAddress: true))
+                {
+                    AddIoc(IocType.Domain, host.ToLowerInvariant());
+                }
             }
         }
 
         // Addresses that are a part of another one, to which it redirects its visitors
-        foreach (var match in Each(EncodedUrlRegex(), refanged))
+        if (refanged.Contains('%', StringComparison.Ordinal))
         {
-            var plain = match.Value;
-            for (var layer = 0; layer < 3 && !plain.Contains("://", StringComparison.Ordinal); layer++)
+            foreach (var match in Each(EncodedUrlRegex(), refanged))
             {
-                plain = Uri.UnescapeDataString(plain);
-            }
+                var plain = match.Value;
+                for (var layer = 0; layer < 3 && !plain.Contains("://", StringComparison.Ordinal); layer++)
+                {
+                    plain = Uri.UnescapeDataString(plain);
+                }
 
-            AddUrl(TrimTrailingUrlPunctuation(UrlRegex().Match(plain).Value));
+                AddUrl(TrimTrailingUrlPunctuation(UrlRegex().Match(plain).Value));
+            }
         }
 
         // 4. Emails (mask matched emails before bare domain extraction)
-        var textWithEmails = maskedForBareDomains;
-        maskedForBareDomains = EmailRegex().Replace(maskedForBareDomains, match =>
+        if (maskedForBareDomains.Contains('@', StringComparison.Ordinal))
         {
-            if (IsPartOfPath(textWithEmails, match.Index))
+            var textWithEmails = maskedForBareDomains;
+            maskedForBareDomains = EmailRegex().Replace(maskedForBareDomains, match =>
             {
-                return match.Value;
-            }
-
-            var email = match.Value.ToLowerInvariant();
-            var atIndex = email.LastIndexOf('@');
-            if (atIndex > 0 && atIndex < email.Length - 1)
-            {
-                var domain = email[(atIndex + 1)..];
-                if (IsValidDomain(domain, isAddress: false))
+                if (IsPartOfPath(textWithEmails, match.Index))
                 {
-                    AddIoc(IocType.Email, email);
-                    AddIoc(IocType.Domain, domain);
-                    return new string(' ', match.Length);
+                    return match.Value;
                 }
-            }
 
-            return match.Value;
-        });
+                var email = match.Value.ToLowerInvariant();
+                var atIndex = email.LastIndexOf('@');
+                if (atIndex > 0 && atIndex < email.Length - 1)
+                {
+                    var domain = email[(atIndex + 1)..];
+                    if (IsValidDomain(domain, isAddress: false))
+                    {
+                        AddIoc(IocType.Email, email);
+                        AddIoc(IocType.Domain, domain);
+                        return new string(' ', match.Length);
+                    }
+                }
+
+                return match.Value;
+            });
+        }
 
         // 5. IPv4 addresses
-        foreach (var match in Each(Ipv4Regex(), refanged))
+        var hasDot = refanged.Contains('.', StringComparison.Ordinal);
+        if (hasDot)
         {
-            if (IPAddress.TryParse(match.Value, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork)
+            foreach (var match in Each(Ipv4Regex(), refanged))
             {
-                AddIp(ip);
+                if (IPAddress.TryParse(match.Value, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork)
+                {
+                    AddIp(ip);
+                }
             }
         }
 
         // 6. IPv6 addresses
-        foreach (var match in Each(Ipv6Regex(), refanged))
+        if (refanged.Contains(':', StringComparison.Ordinal))
         {
-            var candidate = match.Value.Trim('[', ']');
-            if (candidate.Contains(':') &&
-                IPAddress.TryParse(candidate, out var ip) &&
-                ip.AddressFamily == AddressFamily.InterNetworkV6)
+            foreach (var match in Each(Ipv6Regex(), refanged))
             {
-                AddIp(ip);
+                var candidate = match.Value.Trim('[', ']');
+                if (candidate.Contains(':') &&
+                    IPAddress.TryParse(candidate, out var ip) &&
+                    ip.AddressFamily == AddressFamily.InterNetworkV6)
+                {
+                    AddIp(ip);
+                }
             }
         }
 
         // 7. Standalone Domains
-        foreach (var match in Each(DomainRegex(), maskedForBareDomains))
+        if (maskedForBareDomains.Contains('.', StringComparison.Ordinal))
         {
-            var domain = match.Value.TrimEnd('.').ToLowerInvariant();
-            if (isProgramCode && !IsWrittenAsData(maskedForBareDomains, match))
+            foreach (var match in Each(DomainRegex(), maskedForBareDomains))
             {
-                continue;
-            }
+                var domain = match.Value.TrimEnd('.').ToLowerInvariant();
+                if (isProgramCode && !IsWrittenAsData(maskedForBareDomains, match))
+                {
+                    continue;
+                }
 
-            if (IsValidDomain(domain, isAddress: false))
-            {
-                AddIoc(IocType.Domain, domain);
+                if (IsValidDomain(domain, isAddress: false))
+                {
+                    AddIoc(IocType.Domain, domain);
+                }
             }
         }
 
@@ -511,17 +522,48 @@ public sealed partial class IocExtractor : IIocExtractor
     [GeneratedRegex(@"(?<!\[)\.(?!\])", RegexOptions.CultureInvariant)]
     private static partial Regex DefangDotRegex();
 
+    private static void ExtractHexHashes(string text, Action<IocType, string> addIoc)
+    {
+        var span = text.AsSpan();
+        var count64 = 0;
+        var count40 = 0;
+        var count32 = 0;
+        var i = 0;
+        while (i < span.Length)
+        {
+            if (!char.IsAsciiHexDigit(span[i]))
+            {
+                i++;
+                continue;
+            }
+
+            var start = i;
+            while (i < span.Length && char.IsAsciiHexDigit(span[i]))
+            {
+                i++;
+            }
+
+            var len = i - start;
+            if (len == 64 && count64 < IndicatorLimits.MaxPerType)
+            {
+                count64++;
+                addIoc(IocType.Sha256, text.Substring(start, 64).ToLowerInvariant());
+            }
+            else if (len == 40 && count40 < IndicatorLimits.MaxPerType)
+            {
+                count40++;
+                addIoc(IocType.Sha1, text.Substring(start, 40).ToLowerInvariant());
+            }
+            else if (len == 32 && count32 < IndicatorLimits.MaxPerType)
+            {
+                count32++;
+                addIoc(IocType.Md5, text.Substring(start, 32).ToLowerInvariant());
+            }
+        }
+    }
+
     [GeneratedRegex(@"\bCVE-(?:1999|20\d{2})-\d{4,7}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CveRegex();
-
-    [GeneratedRegex(@"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])", RegexOptions.CultureInvariant)]
-    private static partial Regex Sha256Regex();
-
-    [GeneratedRegex(@"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])", RegexOptions.CultureInvariant)]
-    private static partial Regex Sha1Regex();
-
-    [GeneratedRegex(@"(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])", RegexOptions.CultureInvariant)]
-    private static partial Regex Md5Regex();
 
     /// <summary>
     /// Brackets only belong to an address in pairs. A bar can separate it from the next one, which can also follow without

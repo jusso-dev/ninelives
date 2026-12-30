@@ -2,6 +2,14 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.6 (2026-12-30)
+
+Follow-up performance hardening from live verification of published `v1.2.5` against the Round 7 10 MB uniform hex-character and nested ZIP-bomb workloads.
+
+### Security & Detection Hardening
+
+- **Eliminated remaining multi-megabyte uniform-text scanning hotspots in `IocExtractor` and `Lures`.** Replaced `Sha256Regex`/`Sha1Regex`/`Md5Regex` lookbehind regex scans in `IocExtractor.Extract` with a single linear `O(N)` span scan (`ExtractHexHashes`), short-circuited delimiter-gated regex passes (`://`, `%`, `@`, `.`, `:`) when the delimiter is absent, skipped `Lures.InFile` regex passes on pure-letter padding runs (`>100` ASCII letters with no links or phone numbers), and enforced `AnalysisBudget.IsOutOfTime` fail-closed in `FindRequests` and `StaticArtifactAnalyzer.AnalyzeFile` (recording an `AnalysisGap` whenever a file times out). Together with `v1.2.5`'s `EncodedText` linear hex scanner, warm `IocExtractor.Extract` on 4 MB of `'A'`s dropped from `565 ms` to `43 ms`, and full `StaticArtifactAnalyzer.Analyze` on 10 MB of `'A'`s dropped from `1.19s` to `0.53s` on native hardware (and `10 MB` of `'Z'`s to `0.19s`).
+
 ## 1.2.5 (2026-12-30)
 
 Patch release from Test Round 7 (regression audit of `v1.2.4`'s cloaking exemptions, pre-upgrade `.ics` cases, audited Cyberbro live-proxy routes, and `/readyz` under short storage hiccups; real-user 60-report shift handover, 2-day-later false-positive reversal, and monthly team-lead reporting in Playwright Chromium; and adversarial hostile-mail availability, output injection, colleague-targeting, and insider tampering tests against published `v1.2.4`).

@@ -359,7 +359,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
         var addresses = carvedIocs.Where(ioc => ioc.Type == IocType.Url).Select(ioc => ioc.Value).ToList();
         var number = isPage ? null : new[] { archive.ExternalTargets, pdf.Text, rawText, office.Listing }.SelectMany(text => NumberInLink().Matches(text).Take(20))
             .Select(m => Uri.UnescapeDataString(m.Groups["number"].Value)).FirstOrDefault(dialled => dialled.Count(char.IsAsciiDigit) > 6);
-        var requests = steps.Run(() => FindRequests([.. new[] { shownText, archive.Shown, archive.Clean, office.Shown ?? string.Empty }.Distinct(StringComparer.Ordinal)], isPage ? pageText : string.Empty, addresses, number), []);
+        var requests = steps.Run(() => FindRequests([.. new[] { shownText, archive.Shown, archive.Clean, office.Shown ?? string.Empty }.Distinct(StringComparer.Ordinal)], isPage ? pageText : string.Empty, addresses, number, budget), []);
 
         // For a page, a rule of its own looks at these
         if (!isPage && addresses.Select(Lures.FindAccessRequest).FirstOrDefault(found => found is not null) is { } access)
@@ -521,6 +521,11 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             findings.Add($"The file contains more encoded text than is decoded, so something in it {AnalysisGap.Marker}.");
         }
 
+        if (budget.IsOutOfTime && !findings.Any(AnalysisGap.IsIn))
+        {
+            findings.Add($"The analysis of this file ran out of time, so something in it {AnalysisGap.Marker}.");
+        }
+
         if (hasMoreIndicators)
         {
             findings.Add($"The file contains more indicators than are kept (at most {IndicatorLimits.MaxPerType:N0} of each type and {IndicatorLimits.MaxPerUpload:N0} for each upload), so some {AnalysisGap.Marker}.");
@@ -672,13 +677,14 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
 
     /// <summary>In a file, there can be a lot of text in front of a request.</summary>
     /// <param name="page">The same as a page of a browser, or empty.</param>
-    private static List<string> FindRequests(IReadOnlyList<string> texts, string page, IReadOnlyCollection<string> links, string? number = null)
+    private static List<string> FindRequests(IReadOnlyList<string> texts, string page, IReadOnlyCollection<string> links, string? number = null, AnalysisBudget? budget = null)
     {
         const int most = 20;
         const int overlap = 5_000;
         const int step = Lures.MaxText - overlap;
         var (shown, cutWord) = page.Length > 0 ? HtmlReader.ReadInOrder(page, MaxBytesToCarve) : ([], null);
         return texts.Concat(shown).SelectMany(source => Enumerable.Range(0, Math.Min(most, (source.Length + step - 1) / step)).Select(i => source[(i * step)..Math.Min(source.Length, (i * step) + Lures.MaxText)]))
+            .TakeWhile(_ => budget is null || !budget.IsOutOfTime)
             .SelectMany(part => Lures.InFile(part, links, number)).DistinctBy(request => request.Kind).Select(request => request.Description)
             .Concat(cutWord is null ? [] : [$"The page hides something inside of its words ('{ArchiveInspector.Printable(cutWord)}'), which a filter reads and a person does not, so what it wants {AnalysisGap.Marker}."]).ToList();
     }
