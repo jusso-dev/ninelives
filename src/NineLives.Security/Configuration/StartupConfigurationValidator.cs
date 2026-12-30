@@ -35,7 +35,8 @@ public static class StartupConfigurationValidator
         KasmOptions kasm,
         SentinelOptions sentinel,
         DefenderOptions defender,
-        NotificationOptions? notifications = null)
+        NotificationOptions? notifications = null,
+        NekoOptions? neko = null)
     {
         var errors = new List<string>();
         var warnings = new List<string>();
@@ -81,6 +82,28 @@ public static class StartupConfigurationValidator
         if ((sentinel.Enabled || notifications?.Address is not null) && HostOfTemplate(sentinel.PublicPortalBaseUrl) is { } host)
         {
             warnings.Add($"Sentinel:PublicPortalBaseUrl still names the host of the template, {host}, so the links in Sentinel comments and in messages to Teams lead nowhere. In Docker Compose, NINELIVES_DOMAIN is enough.");
+        }
+
+        if (saml.Enabled && NonTemplateHost(saml.AssertionConsumerServiceUrl) is { } samlHost)
+        {
+            if (NonTemplateHost(sentinel.PublicPortalBaseUrl) is { } portalHost &&
+                !string.Equals(portalHost, samlHost, StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add($"Sentinel:PublicPortalBaseUrl names '{portalHost}', while Saml2:AssertionConsumerServiceUrl names '{samlHost}'. Exported case reports, Teams messages, and Sentinel writebacks will link to '{portalHost}' until both match the server's current domain.");
+            }
+
+            if (NonTemplateHost(saml.SingleLogoutUrl) is { } sloHost &&
+                !string.Equals(sloHost, samlHost, StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add($"Saml2:SingleLogoutUrl names '{sloHost}', while Saml2:AssertionConsumerServiceUrl names '{samlHost}'. Single logout from your identity provider will fail until both match the server's current domain.");
+            }
+
+            if (!kasm.Enabled && neko is { DryRunMode: false } &&
+                NonTemplateHost(neko.PublicBaseUrl) is { } nekoHost &&
+                !string.Equals(nekoHost, samlHost, StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add($"Neko:PublicBaseUrl names '{nekoHost}', while Saml2:AssertionConsumerServiceUrl names '{samlHost}'. Detonation chamber URLs will point to '{nekoHost}' until both match.");
+            }
         }
 
         var destination = new[] { sentinel.DceEndpoint, sentinel.DcrImmutableId };
@@ -240,6 +263,14 @@ public static class StartupConfigurationValidator
 
     private static string? HostOfTemplate(string address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.Host.Equals("example.com", StringComparison.OrdinalIgnoreCase) || uri.Host.EndsWith(".example.com", StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("ninelives.local", StringComparison.OrdinalIgnoreCase)) ? uri.Host : null;
+
+    private static string? NonTemplateHost(string address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) &&
+        !string.IsNullOrWhiteSpace(uri.Host) &&
+        !uri.IsLoopback &&
+        HostOfTemplate(address) is null
+            ? uri.Host
+            : null;
 
     private static bool IsUnset(string? value) => string.IsNullOrWhiteSpace(value) || IsPlaceholder(value) || (Guid.TryParse(value, out var id) && id == Guid.Empty);
 

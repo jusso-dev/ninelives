@@ -136,6 +136,8 @@ The page shows the person a reason. For you, there is more in the audit ledger u
 4. Activate the new signing certificate in Entra ID and test SSO sign-in.
 5. Move the new certificate to `SAML2_IDP_SIGNING_CERT_PEM`, clear `SAML2_IDP_SIGNING_CERT_PEM_NEXT`, and run `docker compose up -d ninelives-api` again.
 
+If you are switching to a **different identity provider** (for example Entra ID to Okta or Ping) or moving to a new server and hostname at the same time, follow the step-by-step migration and halfway-rollback checklist in [Operate it → On another host](/getting-started/operations#on-another-host) — in particular, keep the `NameID` email/UPN format consistent so existing case assignments and `End Sessions` cutoffs continue to match, update `Saml2__GroupToRoleMap`, and rotate `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`.
+
 ## 5. Local Development Testing with `test-saml-idp`
 
 ```bash

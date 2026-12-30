@@ -24,6 +24,7 @@ using Xunit;
 namespace NineLives.Tests;
 
 /// <summary>Running NineLives for a long time: audit shipping, chain verification, backup and monitoring.</summary>
+[Collection("DatabaseMaintenance")]
 public sealed class OperationsTests : IDisposable
 {
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("ninelives-ops-");

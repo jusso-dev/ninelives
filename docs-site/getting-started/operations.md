@@ -195,6 +195,7 @@ exit "$result"
 ```
 
 - With `-`, the backup goes straight to your disk. NineLives needs room for one more copy of the database while it runs, and removes it afterwards. With a path such as `/data/copy.db` instead, the file stays in the volume, with every case in it, until you delete it.
+- Both `--backup` and `--restore` print the backup's verified newest audit entry (`<sequenceId> <entryHash>`) on stderr. Record that value and an out-of-band SHA-256 checksum (or signed archive) alongside your backup so you can verify before restoring that nobody replaced or modified the backup file on disk.
 - `2` means that the copy is complete, but that somebody has [changed the ledger](#the-audit-chain-is-broken). It gets another name, so that it never replaces the last good one, and nothing is deleted. Everything else is a failure, and the message says which.
 - The file contains case evidence and the names of your users. Encrypt it, restrict who can read it, and store it on another machine.
 - Back up `.env` separately in your secret manager.
@@ -207,7 +208,12 @@ docker compose run --rm -T --no-deps ninelives-api --restore - < /srv/backups/ni
   docker compose up -d --no-build
 ```
 
-NineLives refuses a damaged backup, one whose ledger was changed, and a restore while it is running. Nothing changes then, and `docker compose start ninelives-api` starts it again as it was. Somebody who computes a [new chain](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) or alters only the cases is not noticed, so protect your backups like the server.
+NineLives refuses a damaged backup, one whose ledger was changed, one whose `cases` verdicts/classifications contradict the ledger or its columns, one whose cases were modified after the newest ledger entry (catching audit-log tail truncation even if `sqlite_sequence` was rewritten), and a restore while it is running. Nothing changes then, and `docker compose start ninelives-api` starts it again as it was. `--restore` also discards any rows in the backup's `sessions` table before merging the host's live sessions, so an attacker who edits a backup file cannot smuggle extra active sessions into the restored host (API keys and SAML role mappings live in `.env` and `docker-compose.override.yml`, not in SQLite).
+
+**What `--restore` cannot catch on its own, and what you must verify:** Somebody who controls the backup file and recomputes a whole [new hash chain](/actions/audit-and-compliance#what-the-chain-proves-and-what-it-does-not) — or truncates both the ledger and cases together to an earlier consistent point — cannot be detected from the file alone. Before restoring an untrusted or off-site backup:
+1. Verify the backup file's out-of-band SHA-256 checksum or signature recorded when the backup ran.
+2. Compare the `newest ledger entry in backup` (`<sequenceId> <entryHash>`) printed by `--restore` against `NineLivesAudit_CL` in Sentinel (or your SIEM copy) to confirm no entries were dropped or rewritten.
+3. After starting NineLives, inspect **System** (for configuration warnings and API keys), **Access control** (for active sessions and mapped SAML roles), and `.env` / `docker-compose.override.yml` (to verify no unauthorized API keys or `Saml2__GroupToRoleMap` entries were added).
 
 What was there before stays in the volume, with the time in its name: the database as `ninelives.db.before-restore-…`, and the copy for log collectors as `audit.jsonl.before-restore-…`. Both have cases or notes in them, so [delete them](#files-that-stay-in-the-volume) when you are sure that you do not need them.
 
@@ -217,16 +223,28 @@ Sessions that were ended since the backup stay ended. When NineLives cannot know
 
 Entries written after the backup are gone from the ledger but remain in Sentinel, so the *Audit Hash Chain Integrity Break* rule reports the point where the two differ. The new entry `platform.restore` says which entries were replaced.
 
-### On another host
+### On another host (new server, hostname, TLS certificate, or identity provider) {#on-another-host}
 
-Copy these to it, and give `.env` a **new** `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`:
+When moving NineLives to a new server — especially if you are also changing the hostname, TLS certificate, or SAML 2.0 identity provider at the same time — follow this order so you can roll back cleanly if a setting is wrong halfway through:
 
-- `docker-compose.yml`, `deploy/` and `.env`
-- what you have added: `docker-compose.override.yml`, `tls/` (your own certificate), `certs/` (the certificate of Kasm)
-
-Without a new key, whoever was signed out since the backup is signed in again, because this host does not know about it. Then use the commands above. Send the name in DNS to the new host only when the old one is off: two of them would write two different ledgers.
-
-With `CADDY_TLS_DIRECTIVE=tls internal`, the new host makes a certificate authority of its own, which your browsers and Sentinel do not know yet.
+1. **Before cutover (on the old host):**
+   - Burn any running detonation chambers (**Chambers → Burn**) so active sessions are not left stranded on the old Docker or Kasm host.
+   - Keep the old host stopped — **do not wipe it** — until sign-ins, roles, cases, and connections are confirmed working on the new host. Lower DNS TTL beforehand if possible.
+   - Stop `ninelives-api` on the old host (so no split-brain ledger writes happen), or take a final verified `--backup -` right before stopping it and record its SHA-256 digest and `newest ledger entry`.
+2. **Copy configuration to the new host and update host-specific settings:**
+   - Copy `docker-compose.yml`, `deploy/`, `.env`, and any `docker-compose.override.yml`, `tls/` (new server certificate and key), and `certs/` (Kasm/proxy CA certificates).
+   - **Generate a new `SECURITY_SESSION_ENCRYPTION_KEY_BASE64`** (`openssl rand -base64 32`) on the new host so old-host or old-IdP session cookies are invalidated immediately.
+   - **Update the hostname and TLS certificate:** Set `NINELIVES_DOMAIN` to the new domain, and check for any explicit overrides in `.env` or `docker-compose.override.yml` (`SAML2_ENTITY_ID`, `SAML2_ACS_URL`, `SAML2_SLO_URL`, `SENTINEL_PUBLIC_PORTAL_BASE_URL`, `NEKO_PUBLIC_BASE_URL`, `KASM_PUBLIC_BASE_URL`). NineLives checks these at start-up and warns in **System → Settings to correct** if `Sentinel:PublicPortalBaseUrl` (used for Case Reports, Teams cards, and Sentinel comments) or `Neko:PublicBaseUrl` still names the old domain. With `CADDY_TLS_DIRECTIVE=tls internal`, the new host generates a new internal CA that browsers and Sentinel do not trust yet; mount your new signed certificate in `tls/` instead if using a corporate CA.
+   - **Switching SAML identity providers at the same time:** Update `SAML2_IDP_ENTITY_ID`, `SAML2_IDP_SSO_URL`, `SAML2_IDP_SLO_URL`, `SAML2_IDP_SIGNING_CERT_PEM`, and your `Saml2__GroupToRoleMap__*` entries (for example replacing Entra ID group GUIDs with Okta/Ping/Authentik group names, or assigning `NineLives.*` App Roles) while keeping `SAML2_REQUIRE_MAPPED_ROLE=true`. **Keep the `NameID` format identical** (for example lowercase work email `alice@example.com`): NineLives matches `assignedTo`, **Changed by others**, and `ended_people` session cutoffs by `NameID`.
+   - **Restore and start:** Run `--restore - < backup.db` and `docker compose up -d --no-build`.
+3. **Verify before pointing everyone over:**
+   - Have a `PlatformAdmin` and a `SocAnalyst` sign in via the new IdP, verify their roles and email under **Your session**, open an existing migrated case, and run **System → Check Connections** (confirming Kasm/Docker, Sentinel, Defender, Cyberbro, and zero unexpected warnings under **Settings to correct**).
+   - **API keys & playbooks:** API keys live in `.env` / `docker-compose.override.yml` and continue working with the same secrets once copied, but every external caller (Sentinel Logic Apps, SIEM pollers, Prometheus, firewall block-list fetcher) must be updated to the new hostname and trust the new TLS certificate.
+   - **Links in old notifications (Sentinel, Teams, emails):** Keep a lightweight redirect on the old hostname for browser `GET` links (`/` and `/cases/*` → `308 https://<new-domain>{uri}`), and **never** blindly 301/308-redirect `/api/*` or `/saml/acs` `POST` endpoints (which can strip bodies or send `X-Api-Key` headers unexpectedly).
+4. **If you make a mistake halfway and need to go back:**
+   - **Never run both the old and new servers accepting traffic at the same time** — two instances write two diverging audit ledgers.
+   - **If no real SOC traffic or playbook writes reached the new host yet:** Stop the new host (`docker compose stop ninelives-api`), point DNS back to the old host, and start the old host with its unchanged database and old IdP config.
+   - **If new cases or analyst decisions were already written on the new host:** Stop the new host, take a `--backup -` from the new host, stop the old host, run `--restore -` of that backup onto the old host, rotate `SECURITY_SESSION_ENCRYPTION_KEY_BASE64` on the old host (so new-IdP cookies cannot replay), and start the old host with the old `.env` and old IdP settings. Verify `/readyz` and **System** before resuming playbooks.
 
 ### Files that stay in the volume
 

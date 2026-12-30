@@ -36,8 +36,9 @@ internal static partial class EmailFingerprint
 
     /// <param name="reporter">The address of the person who has reported the email. Its sender does not choose who does.</param>
     /// <param name="reporterName">Optional display name of the reporter from the outer report wrapper, never from attacker-controlled headers.</param>
+    /// <param name="greetingOnlyDisplayName">When true (e.g. Defender:ProtectedDomains is unset), normalize <paramref name="reporterName"/> only immediately after a greeting word so an unverified external sender cannot scrub arbitrary prose.</param>
     /// <returns>Null for an email that cannot be compared, because something of it was not read or it is very long.</returns>
-    public static string? Of(ParsedEmail email, string shown, IReadOnlyList<HtmlLink> links, string? reporter, string? reporterName = null)
+    public static string? Of(ParsedEmail email, string shown, IReadOnlyList<HtmlLink> links, string? reporter, string? reporterName = null, bool greetingOnlyDisplayName = false)
     {
         const int maxText = 4_000_000;
         if (email.Html.Length + email.PlainText.Length > maxText || email.IsIncomplete || email.IsContradictory || email.HasUnrecognizedEncoding || email.RichText is not null || email.Unread is { Count: > 0 } || email.Attachments.Any(a => a.Message is not null || a.Object is not null))
@@ -45,8 +46,8 @@ internal static partial class EmailFingerprint
             return null;
         }
 
-        var names = NamesOf(reporter, reporterName);
-        var greetingNames = GreetingNamesOf(reporter, reporterName);
+        var names = NamesOf(reporter, greetingOnlyDisplayName ? null : reporterName);
+        var greetingNames = GreetingNamesOf(reporter, reporterName, includeSafeDisplayName: greetingOnlyDisplayName);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(ReadOnlySpan<byte> bytes) => hash.AppendData(SHA256.HashData(bytes));
         string ScrubProse(string prose)
@@ -198,7 +199,7 @@ internal static partial class EmailFingerprint
         {
             var sanitized = StripReporterEmail(current, reporterAddress);
             var collapsed = ControlSpace().Replace(sanitized, string.Empty);
-            if (NavigationParamName().IsMatch(collapsed) || EmbeddedTarget().IsMatch(collapsed) || ContainsEncodedTarget(collapsed))
+            if (NavigationParamName().IsMatch(collapsed) || EmbeddedTarget().IsMatch(collapsed) || ContainsEncodedTarget(collapsed, reporterAddress))
             {
                 // If an earlier pass only matched because the reporter's own email was percent-encoded (e.g. %40),
                 // decode once before deciding so ?u=user%40contoso.example still collapses while real targets stay kept.
@@ -310,11 +311,18 @@ internal static partial class EmailFingerprint
 
         if (displayName is { Length: > 0 })
         {
-            foreach (Match m in NameWord().Matches(displayName))
+            var words = NameWord().Matches(displayName).Select(m => m.Value).ToList();
+            var hasDistinctiveWord = words.Any(w => !CommonWords.Contains(w) && !HomonymNames.Contains(w));
+            if (TryGetSafeDisplayPhrase(displayName, hasDistinctiveWord) is { } safePhrase)
             {
-                if (!CommonWords.Contains(m.Value) && !HomonymNames.Contains(m.Value))
+                tokens.Add(safePhrase);
+            }
+
+            foreach (var word in words)
+            {
+                if (!CommonWords.Contains(word) && !HomonymNames.Contains(word))
                 {
-                    tokens.Add(m.Value);
+                    tokens.Add(word);
                 }
             }
         }
@@ -329,8 +337,8 @@ internal static partial class EmailFingerprint
             : new Regex($@"(?<![\p{{L}}\p{{N}}])(?:{string.Join('|', parts.Select(Regex.Escape))})(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
-    /// <summary>Normalizes personal/family name homonyms (e.g. "Will", "May") only in greeting positions, never generic role/department nouns like "Team".</summary>
-    private static Regex? GreetingNamesOf(string? address, string? displayName)
+    /// <summary>Normalizes personal/family name homonyms (e.g. "Will", "May") — and safe colleague display names in greeting-only mode — strictly immediately after a greeting word.</summary>
+    private static Regex? GreetingNamesOf(string? address, string? displayName, bool includeSafeDisplayName = false)
     {
         var candidates = new List<string>();
         if (address is { Length: > 0 })
@@ -347,11 +355,31 @@ internal static partial class EmailFingerprint
 
         if (displayName is { Length: > 0 })
         {
-            foreach (Match m in NameWord().Matches(displayName))
+            var words = NameWord().Matches(displayName).Select(m => m.Value).ToList();
+            var hasDistinctiveWord = words.Any(w => !CommonWords.Contains(w) && !HomonymNames.Contains(w));
+            if (includeSafeDisplayName)
             {
-                if (HomonymNames.Contains(m.Value))
+                if (TryGetSafeDisplayPhrase(displayName, hasDistinctiveWord) is { } safePhrase)
                 {
-                    candidates.Add(m.Value);
+                    candidates.Add(safePhrase);
+                }
+
+                foreach (var word in words)
+                {
+                    if (!CommonWords.Contains(word))
+                    {
+                        candidates.Add(word);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var word in words)
+                {
+                    if (HomonymNames.Contains(word))
+                    {
+                        candidates.Add(word);
+                    }
                 }
             }
         }
@@ -364,6 +392,51 @@ internal static partial class EmailFingerprint
         return homonyms.Count == 0
             ? null
             : new Regex($@"(?<=\b(?:hi|hello|dear|hey|attn|attention|welcome|greetings)[\s,:-]{{1,4}})(?:{string.Join('|', homonyms.Select(Regex.Escape))})(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    /// <summary>
+    /// Accepts a short personal display name (e.g. "Alice Smith", "Employee 001") only when it contains &lt;= 4 tokens,
+    /// &lt;= 40 chars, no URL/phone punctuation, and at least one distinctive non-common word (rejecting generic phrases
+    /// such as "Security Team", "Help Desk", or "Call 1-800-555-0199").
+    /// </summary>
+    private static string? TryGetSafeDisplayPhrase(string displayName, bool hasDistinctiveWord)
+    {
+        var trimmed = displayName.Trim();
+        if (!hasDistinctiveWord || trimmed.Length is < 4 or > 40)
+        {
+            return null;
+        }
+
+        var parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is 0 or > 4)
+        {
+            return null;
+        }
+
+        // Reject phone numbers, URLs, or punctuation-heavy strings.
+        if (trimmed.Any(c => !char.IsLetterOrDigit(c) && c is not (' ' or '\'' or '.' or '-')))
+        {
+            return null;
+        }
+
+        // Reject strings with long digit runs (>= 5 consecutive digits, e.g. phone/account numbers).
+        var digitRun = 0;
+        foreach (var ch in trimmed)
+        {
+            if (char.IsDigit(ch))
+            {
+                if (++digitRun >= 5)
+                {
+                    return null;
+                }
+            }
+            else if (ch != '-')
+            {
+                digitRun = 0;
+            }
+        }
+
+        return string.Join(' ', parts);
     }
 
     private static readonly string[] ActiveTagNames = ["form", "iframe", "object", "embed", "meta", "base"];
@@ -584,7 +657,7 @@ internal static partial class EmailFingerprint
         return null;
     }
 
-    private static bool ContainsEncodedTarget(string text)
+    private static bool ContainsEncodedTarget(string text, string? reporterAddress)
     {
         foreach (Match match in Base64Candidate().Matches(text))
         {
@@ -594,9 +667,15 @@ internal static partial class EmailFingerprint
                 return true;
             }
 
-            if (TryDecodeBase64Utf8(token, out var decoded) && EmbeddedTarget().IsMatch(decoded))
+            if (TryDecodeBase64Utf8(token, out var decoded))
             {
-                return true;
+                var scrubbed = reporterAddress is { Length: > 0 }
+                    ? decoded.Replace(reporterAddress, "\u00A4", StringComparison.OrdinalIgnoreCase)
+                    : decoded;
+                if (EmbeddedTarget().IsMatch(scrubbed))
+                {
+                    return true;
+                }
             }
         }
 

@@ -664,9 +664,15 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
             changes.Clear();
             var next = current;
 
-            if (principal.AuthMethod == "ApiKey" && request.Status is not null && current.Resolution is { IsByAPerson: true })
+            var changesClosedCase = request.Status is not null ||
+                request.AssignedTo is not null ||
+                request.Severity is not null ||
+                request.Classification is not null ||
+                request.IsReporterAnswered is not null ||
+                request.MaliciousIndicators is not null;
+            if (principal.AuthMethod == "ApiKey" && changesClosedCase && current.Resolution is { IsByAPerson: true })
             {
-                throw new InvalidOperationException($"{current.Resolution.ClosedBy} has closed this case, and a script cannot change the decision of a person. Add a note instead.");
+                throw new InvalidOperationException($"{current.Resolution.ClosedBy} has closed this case, and a script cannot change the decision of a person or alter a closed case's assignee, severity, or reporter-answered state. Add a note instead.");
             }
 
             if (listed is not null && (current.Status == CaseStatus.Closed || !string.Equals(listed.AssignedTo ?? string.Empty, current.AssignedTo ?? string.Empty, StringComparison.OrdinalIgnoreCase)))
@@ -2059,8 +2065,10 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 ExtractedIocs = IndicatorLimits.Merge([c.ExtractedIocs, sampleIocs]),
                 Reporter = CaseReporter.Of(c.Reporter, reporter),
 
-                // Somebody else waits now
-                ReporterAnswer = reporter?.Message is null ? c.ReporterAnswer : null
+                // Somebody else waits now (unless an API key attaches a sample to a case a person already closed)
+                ReporterAnswer = reporter?.Message is null || (principal.AuthMethod == "ApiKey" && c.Resolution is { IsByAPerson: true })
+                    ? c.ReporterAnswer
+                    : null
             }, artifacts, inspections, cyberbroReport)
                 .WithActivity(actor, $"Analysed {safeFileName}: {sampleCase.Verdict}{(reporter is null ? string.Empty : $". {StaticArtifactAnalyzer.Describe(reporter)}")}"),
             _ => entry,

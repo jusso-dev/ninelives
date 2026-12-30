@@ -298,9 +298,16 @@ public sealed partial class StaticArtifactAnalyzer
 
         var reporter = budget.Reporter;
         var reporterName = budget.ReporterName;
+        var reporterNameGreetingOnly = budget.ReporterNameGreetingOnly;
         budget.Reporter = isReport ? sender.Address : null;
-        // Only trust display-name words from a verified colleague on the organisation's own domain so an external sender cannot poison name scrubbing.
-        budget.ReporterName = isReport && isFromUs ? sender.Name : null;
+        // Trust full prose display-name scrubbing only for a verified colleague on a configured OwnDomain (or internal Exchange).
+        // When Defender:ProtectedDomains is unset, allow greeting-only normalization only when an authenticated outer-report sender
+        // matches the receiving reporting mailbox domain (and is not emailing themselves via BCC).
+        var inferredColleague = !isFromUs && isConfirmed && budget.OwnDomains.Count == 0 &&
+            WellKnownDomains.IsWithin(DomainOf(sender.Address), ours) &&
+            !EmailAddress().Matches($"{email.All("To")}\n{email.All("Cc")}").Any(m => m.Value.Equals(sender.Address, StringComparison.OrdinalIgnoreCase));
+        budget.ReporterName = isReport && (isFromUs || inferredColleague) ? sender.Name : null;
+        budget.ReporterNameGreetingOnly = isReport && !isFromUs && inferredColleague;
         budget.TrustsHeaders = isTrusted && (isFromUs || (isReport && WellKnownDomains.IsWithin(DomainOf(sender.Address), budget.OwnDomains) && !CheckedFromOutside().IsMatch(authentication)));
         foreach (var attachment in depth < MaxNesting ? email.Attachments.Take(MaxAttachments) : [])
         {
@@ -340,6 +347,7 @@ public sealed partial class StaticArtifactAnalyzer
         budget.TrustsHeaders = isTrusted;
         budget.Reporter = reporter;
         budget.ReporterName = reporterName;
+        budget.ReporterNameGreetingOnly = reporterNameGreetingOnly;
         findings.AddRange(DescribeCodes(codesInPage));
         findings.AddRange(pictureProblems);
         var linksInCodes = codesInPage.Concat(attachments.Where(a => a.Email is null).SelectMany(a => a.WithAttachments()).SelectMany(a => a.QrCodes ?? []))
@@ -463,7 +471,7 @@ public sealed partial class StaticArtifactAnalyzer
             {
                 Text = BeginningOf(asSeen),
                 IsReport = isReport && attachments is [{ Email: not null }] ? true : null,
-                Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter, reporterName), null),
+                Fingerprint = depth > 1 ? null : steps.Run(() => EmailFingerprint.Of(email, shown, links, reporter, reporterName, reporterNameGreetingOnly), null),
                 IsFromColleague = isFromUs ? true : null,
                 HasUnprovenChecks = !isTrusted && authentication.Length > 0 ? true : null,
                 MessageId = MessageId().Match(email.Header("Message-ID")) is { Success: true } id ? id.Value : null,

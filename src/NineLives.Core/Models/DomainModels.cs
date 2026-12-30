@@ -601,7 +601,7 @@ public sealed record InvestigationCase(
     /// </summary>
     public IReadOnlyList<CaseResolution>? PriorResolutions { get; init; }
 
-    /// <summary>Returns all earlier closures in chronological order, falling back to <see cref="FirstResolution"/> for older cases.</summary>
+    /// <summary>Returns all earlier closures in chronological order, reconstructing intermediate pre-v1.2.11 closures from <see cref="Activity"/> when <see cref="PriorResolutions"/> was not recorded.</summary>
     public IReadOnlyList<CaseResolution> AllPriorResolutions()
     {
         if (PriorResolutions is { Count: > 0 } history)
@@ -609,7 +609,75 @@ public sealed record InvestigationCase(
             return history;
         }
 
-        return FirstResolution is { } first && first != Resolution ? [first] : [];
+        var reconstructed = new List<CaseResolution>();
+        if (Activity is { Count: > 0 })
+        {
+            const string closedPrefix = "Closed as ";
+            var closeEntries = new List<(CaseActivity Activity, CaseClassification Classification)>();
+            foreach (var entry in Activity)
+            {
+                if (entry.Summary.StartsWith(closedPrefix, StringComparison.Ordinal) &&
+                    Enum.TryParse<CaseClassification>(entry.Summary[closedPrefix.Length..].Trim(), ignoreCase: true, out var classification) &&
+                    Enum.IsDefined(classification))
+                {
+                    closeEntries.Add((entry, classification));
+                }
+            }
+
+            // Exclude at most ONE matching entry for the currently active Resolution (preferring the newest matching close)
+            // so rapid close/reopen/re-close cycles within 2 seconds never lose an earlier closure.
+            var activeIndex = -1;
+            if (Resolution is { } active)
+            {
+                for (var i = closeEntries.Count - 1; i >= 0; i--)
+                {
+                    var (entry, cls) = closeEntries[i];
+                    if (cls == active.Classification &&
+                        string.Equals(active.ClosedBy, entry.Actor, StringComparison.OrdinalIgnoreCase) &&
+                        Math.Abs((active.ClosedAtUtc - entry.AtUtc).TotalSeconds) <= 2)
+                    {
+                        activeIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            var matchedFirst = false;
+            for (var i = 0; i < closeEntries.Count; i++)
+            {
+                if (i == activeIndex)
+                {
+                    continue;
+                }
+
+                var (entry, classification) = closeEntries[i];
+                if (!matchedFirst && FirstResolution is { } first &&
+                    first.Classification == classification &&
+                    string.Equals(first.ClosedBy, entry.Actor, StringComparison.OrdinalIgnoreCase) &&
+                    Math.Abs((first.ClosedAtUtc - entry.AtUtc).TotalSeconds) <= 2)
+                {
+                    reconstructed.Add(first);
+                    matchedFirst = true;
+                }
+                else
+                {
+                    reconstructed.Add(new CaseResolution(classification, entry.Comment ?? string.Empty, entry.Actor, entry.AtUtc));
+                }
+            }
+        }
+
+        if (reconstructed.Count > 0)
+        {
+            if (FirstResolution is { } first && first != Resolution &&
+                !reconstructed.Any(r => r == first))
+            {
+                reconstructed.Insert(0, first);
+            }
+
+            return reconstructed;
+        }
+
+        return FirstResolution is { } fallback && fallback != Resolution ? [fallback] : [];
     }
 
     public int? ReopenCount { get; init; }

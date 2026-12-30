@@ -33,6 +33,9 @@ internal sealed class AnalysisBudget
     /// <summary>The display name of the person who has reported the email that is read now (from the outer report wrapper only).</summary>
     public string? ReporterName { get; set; }
 
+    /// <summary>When true, <see cref="ReporterName"/> is normalized only immediately after a greeting word.</summary>
+    public bool ReporterNameGreetingOnly { get; set; }
+
     /// <summary>How often a password can be hashed. Each document decides how often it has to be.</summary>
     public int HashRoundsLeft { get; set; } = 1_500_000;
 

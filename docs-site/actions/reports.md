@@ -4,9 +4,9 @@
 
 ## Choose a period
 
-Choose the last 7, 30 or 90 days, this month, last month, or **Other period** with your own dates, up to a year. Days are in UTC, and the last one counts. The address keeps the period, so you can send a link: `/#reportsCard?period=last-month`.
+Choose the last 7, 30 or 90 days, this month, last month, or **Other period** with your own dates, up to a year (365 days, or 366 for a leap year — for a full calendar year on 2 January, pick **Other period** with `YYYY-01-01` to `YYYY-12-31`). Days are in **UTC** across the report heading, chart, CSV export, and case timestamps (so analysts and managers in different time zones or across daylight saving see identical figures), and the last day counts. The address keeps the period, so you can send a link: `/#reportsCard?period=last-month`.
 
-**Print** leaves out the menu and the buttons. In the print window of a browser, you can also save the page as a PDF. **Download CSV** has every case of the period with all its times (using inclusive `createdFrom` and exclusive `createdBefore`, matching **Reports**). If you pull monthly figures from your own script, use `createdFrom=<first-day>&createdBefore=<next-month-first-day>` rather than `createdAfter` (which is strictly exclusive for polling cursors and omits cases at exact `00:00:00Z`); see [Reading the queue with a script](/reference/api#reading-the-queue-with-a-script).
+**Print** leaves out the menu and the buttons. In the print window of a browser, you can also save the page as a PDF. **Download CSV** has every case of the period with all its times (using inclusive `createdFrom` and exclusive `createdBefore`, matching **Reports**; note that filtering the **Cases** queue with **Status = Closed** uses **closed** dates instead, so cases opened on 31 December and closed on 1 January appear in December's **Reports** and its CSV, while a queue filter of `Closed` in December shows only cases closed in December). If you pull monthly or annual figures from your own script, use `createdFrom=<first-day>&createdBefore=<next-period-first-day>` rather than `createdAfter` (which is strictly exclusive for polling cursors and omits cases at exact `00:00:00Z`); see [Reading the queue with a script](/reference/api#reading-the-queue-with-a-script).
 
 ## What is counted
 

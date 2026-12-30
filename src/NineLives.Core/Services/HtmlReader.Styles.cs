@@ -14,7 +14,7 @@ internal static partial class HtmlReader
         private const int MaxRules = 2_000;
         private const int MaxKnown = 20_000;
 
-        private static readonly string[] Properties = ["display", "visibility", "opacity", "font-size", "max-height", "overflow", "white-space"];
+        private static readonly string[] Properties = ["display", "visibility", "opacity", "color", "font-size", "max-height", "height", "max-width", "width", "overflow", "overflow-x", "overflow-y", "position", "left", "top", "right", "margin-left", "text-indent", "clip", "clip-path", "transform", "white-space"];
 
         // By the last of its names, each with the place in the page
         private readonly Dictionary<string, List<(int Order, string[] Names, string Declarations)>> _rules = new(StringComparer.OrdinalIgnoreCase);
@@ -23,7 +23,7 @@ internal static partial class HtmlReader
         // Every element can have names of its own, and each of them is compared with the rules
         private int _workLeft = 5_000_000;
 
-        public PageStyles(string html)
+        public PageStyles(string html, bool allowCombinators = true)
         {
             var order = 0;
             foreach (var (selector, declarations) in RulesOf(FrameStylesOf(html), withOtherScreens: false))
@@ -35,9 +35,17 @@ internal static partial class HtmlReader
 
                 foreach (var part in selector.Split(',').Distinct(StringComparer.OrdinalIgnoreCase))
                 {
+                    // In single-pass preview extraction (allowCombinators = false), skip combinator selectors such as
+                    // ".mobile-only p" because we do not track ancestor context and matching "p" alone would hide every <p>.
+                    var segments = part.Split([' ', '>', '+', '~', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+                    if (segments.Length == 0 || (!allowCombinators && segments.Length != 1))
+                    {
+                        continue;
+                    }
+
+                    var last = segments[^1];
                     // With ":hover" and the like, it is not always so
-                    var last = part.Split([' ', '>', '+', '~', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
-                    if (last is null || last.AsSpan().IndexOfAny(':', '[', '*') >= 0 || ++order > MaxRules)
+                    if (last.AsSpan().IndexOfAny(':', '[', '*') >= 0 || ++order > MaxRules)
                     {
                         continue;
                     }
@@ -97,13 +105,17 @@ internal static partial class HtmlReader
         /// <summary>Only what is looked at here, and each only as it counts in the end.</summary>
         private static string Shortened(string declarations)
         {
-            const int maxValue = 30;
+            const int maxValue = 64;
             var result = new StringBuilder();
             foreach (var property in Properties)
             {
-                if (LastValueOf(declarations, property, out var isImportant) is { Length: > 0 and <= maxValue } value)
+                if (LastValueOf(declarations, property, out var isImportant) is { Length: > 0 } raw)
                 {
-                    result.Append(property).Append(':').Append(value).Append(isImportant ? "!important;" : ";");
+                    var value = string.Join(' ', raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                    if (value.Length is > 0 and <= maxValue)
+                    {
+                        result.Append(property).Append(':').Append(value).Append(isImportant ? "!important;" : ";");
+                    }
                 }
             }
 

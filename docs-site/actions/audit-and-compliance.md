@@ -47,7 +47,7 @@ Every entry has a number, the hash of the entry before it, and a hash of its own
 - In Sentinel, the rule for a broken chain compares each entry that arrives with the one before it. So it also notices a ledger that was rewritten or replaced together with `audit.jsonl`.
 
 ::: warning Somebody who can write to the database can compute a new chain
-The hashes need no secret, so the chain alone does not prove that the ledger is the original one. An administrator of the host can stop NineLives, replace the ledger, and compute every hash again. **Only a copy that they cannot change shows it:** [send the ledger to Sentinel](#continuous-shipping-to-microsoft-sentinel), or write down the number and the hash of the newest entry regularly. For the same reason, the chain does not cover the cases, only what the ledger says about them.
+The hashes need no secret, so the chain alone does not prove that the ledger is the original one. An administrator of the host can stop NineLives, replace the ledger, and compute every hash again. **Only a copy that they cannot change shows it:** [send the ledger to Sentinel](#continuous-shipping-to-microsoft-sentinel), or write down the number and the hash of the newest entry regularly (printed by `--backup` and `--restore`). While `--restore` cross-checks `cases` verdicts, classifications, and timestamps against `audit_ledger` and discards backup `sessions` rows, an adversary who rewrites both the cases and the entire hash chain can only be caught by comparing the restored newest entry against Sentinel or an out-of-band backup checksum; see [Restore](/getting-started/operations#restore).
 :::
 
 ### Checking the ledger without NineLives

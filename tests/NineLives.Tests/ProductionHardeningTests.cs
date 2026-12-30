@@ -915,6 +915,7 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
         Assert.Contains("the host of the template, soar.example.com.", Only(s => s.AssertionConsumerServiceUrl = "https://soar.example.com/saml/acs"));
         var own = ProductionSaml();
         own.AssertionConsumerServiceUrl = "https://soar.my-example.com/saml/acs";
+        own.SingleLogoutUrl = "https://soar.my-example.com/saml/slo";
         Assert.Empty(StartupConfigurationValidator.Validate(ProductionSecurity(), own, ProductionKasm(), new SentinelOptions(), new DefenderOptions()).Warnings);
         Assert.Contains("the role 'SocAnalist', which does not exist", Only(s => s.GroupToRoleMap["g"] = "SocAnalist"));
         Assert.Contains("gets the role SocViewer (Saml2:DefaultRole) and can read every case", Only(s => s.RequireMappedRole = false));

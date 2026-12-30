@@ -63,6 +63,9 @@
 
   let currentPrincipal = null;
   let currentPermissions = new Set();
+  let lastDevBootstrapEnabled = false;
+  let linkedCaseIdOwner = null;
+  let isSigningOut = false;
   let cachedChambers = [];
   let cachedCases = [];
   let caseQueue = { total: 0, verdictCounts: {} };
@@ -369,7 +372,7 @@
     const text = await response.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
-    if (response.status === 401 && currentPrincipal) {
+    if (response.status === 401 && currentPrincipal && !isSigningOut) {
       // Without this, an expired session leaves the console showing old data as if it were current.
       endExpiredSession();
     }
@@ -393,8 +396,13 @@
 
   function endExpiredSession() {
     linkedCaseId = activeDrawerCase?.caseId ?? null;
-    const hasDraft = Object.keys(window.sessionStorage).some((key) => key.startsWith(draftPrefix()));
-    applyUnauthenticatedView(false);
+    linkedCaseIdOwner = linkedCaseId && currentPrincipal?.email ? currentPrincipal.email.toLowerCase() : null;
+    let hasDraft = false;
+    try {
+      if (linkedCaseId && currentPrincipal?.email) window.sessionStorage.setItem(`${draftPrefix()}returnCase`, linkedCaseId);
+      hasDraft = Object.keys(window.sessionStorage).some((key) => key.startsWith(draftPrefix()) && !key.endsWith(":returnCase"));
+    } catch { /* ignore storage restrictions */ }
+    applyUnauthenticatedView(lastDevBootstrapEnabled);
     setText("authError", hasDraft
       ? "Your session has ended. Your unsaved text is kept in this tab. Sign in again to continue."
       : "Your session has ended. Sign in again to continue.");
@@ -733,6 +741,38 @@
       if (node) node.inert = Boolean(open) && id !== open;
     }
   }
+
+  const FOCUSABLE_SELECTOR = 'a[href], button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
+
+  document.addEventListener("keydown", (evt) => {
+    if (evt.key !== "Tab") return;
+    const openId = DIALOGS.find(([id]) => isOpen(id))?.[0];
+    if (!openId) return;
+    const dialog = el(openId);
+    if (!dialog) return;
+    const focusables = [...dialog.querySelectorAll(FOCUSABLE_SELECTOR)].filter((node) =>
+      node.getClientRects().length > 0 &&
+      !node.closest(".hidden, [hidden], [inert]") &&
+      window.getComputedStyle(node).visibility !== "hidden"
+    );
+    if (!focusables.length) {
+      evt.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (evt.shiftKey) {
+      if (active === first || active === dialog || !dialog.contains(active)) {
+        evt.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !dialog.contains(active)) {
+      evt.preventDefault();
+      first.focus();
+    }
+  });
 
   function openDialog(id, backdropId, focusId) {
     if (!isOpen(id)) dialogOpeners.set(id, document.activeElement);
@@ -1268,13 +1308,59 @@
     if (Array.isArray(caseData.priorResolutions) && caseData.priorResolutions.length > 0) {
       return caseData.priorResolutions;
     }
-    if (!caseData.firstResolution) return [];
     const cur = caseData.resolution;
-    const differs = !cur
-      || caseData.firstResolution.closedAtUtc !== cur.closedAtUtc
-      || caseData.firstResolution.classification !== cur.classification
-      || caseData.firstResolution.closedBy !== cur.closedBy;
-    return differs ? [caseData.firstResolution] : [];
+    const sameClose = (a, b) => a && b
+      && a.classification === b.classification
+      && String(a.closedBy || "").toLowerCase() === String(b.closedBy || "").toLowerCase()
+      && Math.abs(Date.parse(a.closedAtUtc) - Date.parse(b.closedAtUtc)) <= 2000;
+    const exactSame = (a, b) => a && b
+      && a.closedAtUtc === b.closedAtUtc
+      && a.classification === b.classification
+      && String(a.closedBy || "").toLowerCase() === String(b.closedBy || "").toLowerCase()
+      && (a.comment || "") === (b.comment || "");
+    const closeEntries = [];
+    if (Array.isArray(caseData.activity)) {
+      for (const item of caseData.activity) {
+        const match = /^Closed as (TruePositive|BenignPositive|FalsePositive|Undetermined)$/i.exec(item?.summary || "");
+        if (!match) continue;
+        closeEntries.push({
+          classification: Object.keys(CLASSIFICATION_LABELS).find((k) => k.toLowerCase() === match[1].toLowerCase()) || match[1],
+          comment: item.comment || "",
+          closedBy: item.actor || "",
+          closedAtUtc: item.atUtc
+        });
+      }
+    }
+    // Exclude at most ONE matching entry for the currently active resolution (newest matching close).
+    let activeIndex = -1;
+    if (cur) {
+      for (let i = closeEntries.length - 1; i >= 0; i--) {
+        if (sameClose(closeEntries[i], cur)) {
+          activeIndex = i;
+          break;
+        }
+      }
+    }
+    const reconstructed = [];
+    let matchedFirst = false;
+    for (let i = 0; i < closeEntries.length; i++) {
+      if (i === activeIndex) continue;
+      const candidate = closeEntries[i];
+      if (!matchedFirst && sameClose(candidate, caseData.firstResolution)) {
+        reconstructed.push(caseData.firstResolution);
+        matchedFirst = true;
+      } else {
+        reconstructed.push(candidate);
+      }
+    }
+    if (reconstructed.length > 0) {
+      if (caseData.firstResolution && !exactSame(caseData.firstResolution, cur) && !reconstructed.some((r) => exactSame(r, caseData.firstResolution))) {
+        reconstructed.unshift(caseData.firstResolution);
+      }
+      return reconstructed;
+    }
+    if (!caseData.firstResolution) return [];
+    return !cur || !exactSame(caseData.firstResolution, cur) ? [caseData.firstResolution] : [];
   }
 
   function buildUnsavedFieldNotice(caseData) {
@@ -1410,7 +1496,8 @@
     if (isWorking) bar.prepend(openClose);
     else bar.appendChild(openClose);
     host.appendChild(bar);
-    if (window.sessionStorage.getItem(`${draftPrefix()}${caseData.caseId}:finding`)) showCloseForm();
+    if (window.sessionStorage.getItem(`${draftPrefix()}${caseData.caseId}:finding`)
+      || window.sessionStorage.getItem(`${draftPrefix()}${caseData.caseId}:classification`)) showCloseForm();
 
     section.append(...buildUnsavedFieldNotice(caseData), host, buildCaseFieldsForm(caseData));
     return [...sections, section];
@@ -3917,6 +4004,8 @@
       authPill.textContent = "Sign in required";
       authPill.className = "topbar-account status-warn";
     }
+    const focusTarget = (devBootstrapEnabled && el("devEmail")) || el("samlLoginBtn");
+    focusTarget?.focus();
   }
 
   function applyRolePermissions() {
@@ -4028,11 +4117,22 @@
   async function loadAuthStatus() {
     try {
       const status = await apiFetch("/api/v1/auth/status");
+      lastDevBootstrapEnabled = Boolean(status && status.devBootstrapEnabled);
       if (status && status.authenticated && status.principal) {
         currentPrincipal = { ...status.principal, nekoFirewallWarning: status.nekoFirewallWarning || null };
         currentPermissions = new Set(status.permissions || []);
         showToast(window.sessionStorage.getItem("ninelives:notice"), "warn");
         window.sessionStorage.removeItem("ninelives:notice");
+        if (linkedCaseIdOwner && linkedCaseIdOwner !== status.principal.email.toLowerCase()) {
+          linkedCaseId = null;
+        }
+        linkedCaseIdOwner = null;
+        if (!linkedCaseId) {
+          try {
+            linkedCaseId = window.sessionStorage.getItem(`${draftPrefix()}returnCase`) || null;
+          } catch { /* ignore */ }
+        }
+        try { window.sessionStorage.removeItem(`${draftPrefix()}returnCase`); } catch { /* ignore */ }
 
         const authPill = el("authPill");
         if (authPill) {
@@ -5710,7 +5810,7 @@
     const { outcomes } = report;
     const before = report.before || { received: 0 };
     const days = report.days.length;
-    setText("reportHeading", `Cases that came in from ${from} to ${to}`);
+    setText("reportHeading", `Cases that came in from ${from} to ${to} (UTC)`);
     setText("reportCounted", `Counted at ${formatUtcTimestamp(drawnReport.at)}`);
     const csv = new URLSearchParams({ status: "all", createdFrom: from, createdBefore: dayAfter(to) });
     el("reportCsvLink").href = `/api/v1/cases/export.csv?${csv}`;
@@ -6859,9 +6959,14 @@
   });
 
   el("logoutBtn").addEventListener("click", async () => {
-    for (const key of Object.keys(window.sessionStorage)) {
-      if (key.startsWith(draftPrefix())) window.sessionStorage.removeItem(key);
-    }
+    isSigningOut = true;
+    linkedCaseId = null;
+    linkedCaseIdOwner = null;
+    try {
+      for (const key of Object.keys(window.sessionStorage)) {
+        if (key.startsWith(draftPrefix())) window.sessionStorage.removeItem(key);
+      }
+    } catch { /* ignore storage restrictions */ }
     let providerUrl;
     let problem = "";
     try {
@@ -6870,7 +6975,8 @@
       // A session that has ended already is fine. One that could not be ended is something that a person has to know.
       if (err.status !== 401) problem = err.message;
     } finally {
-      applyUnauthenticatedView(false);
+      isSigningOut = false;
+      applyUnauthenticatedView(lastDevBootstrapEnabled);
       await loadAuthStatus();
       if (problem) setText("authError", problem);
       if (/^https?:\/\//i.test(providerUrl || "")) {

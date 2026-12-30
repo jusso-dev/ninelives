@@ -323,7 +323,8 @@ static bool ConfigurationIsSafe(WebApplication app)
         app.Services.GetRequiredService<IOptions<KasmOptions>>().Value,
         app.Services.GetRequiredService<IOptions<SentinelOptions>>().Value,
         app.Services.GetRequiredService<IOptions<DefenderOptions>>().Value,
-        app.Services.GetRequiredService<IOptions<NotificationOptions>>().Value);
+        app.Services.GetRequiredService<IOptions<NotificationOptions>>().Value,
+        app.Services.GetRequiredService<IOptions<NekoOptions>>().Value);
 
     var (_, outboundProxyWarning) = OutboundProxy.InspectEnvironment();
     string[] warnings = [.. findings.Warnings, .. UnknownSettings.Find(app.Configuration), .. outboundProxyWarning is null ? [] : new[] { outboundProxyWarning }];

@@ -902,7 +902,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
 
     // The report of a period leads to its cases, with the mouse and with the keyboard
     await openWorkspace(page, 'reportsCard');
-    await expect(page.locator('#reportHeading')).toHaveText(/^Cases that came in from \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d$/);
+    await expect(page.locator('#reportHeading')).toHaveText(/^Cases that came in from \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d \(UTC\)$/);
     const received = await page.getByTestId('report-figures').getByRole('button').first().innerText();
     await expect(page.locator('.chart-column')).toHaveCount(30);
     await page.locator('.chart-column').first().focus();
@@ -2061,5 +2061,58 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       await page.getByTestId('burn-confirm-btn').click();
       await expect(row).toContainText('Burned');
     }
+  });
+
+  test('Case drawer traps Shift+Tab focus and mid-decision session expiry returns to the case with saved draft', async ({ page, context }) => {
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'keyboard-analyst@contoso.com',
+      displayName: 'Keyboard Analyst',
+      entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+
+    const created = await page.request.post('/api/v1/cases', {
+      headers: { 'X-Requested-With': 'NineLives' },
+      data: {
+        title: 'Keyboard Expiry Recovery Case',
+        rawInput: 'https://keyboard-expiry.invalid/login',
+        runPhishingInspection: false,
+        runCyberbro: false
+      }
+    });
+    expect(created.status()).toBe(201);
+    const { caseId } = (await created.json()) as { caseId: string };
+
+    await page.goto(`/cases/${caseId}`);
+    await expect(page.locator('#caseDetailDrawer')).toBeVisible();
+
+    // Shift+Tab from initial drawer focus must wrap inside #caseDetailDrawer rather than escaping to <body>.
+    await page.keyboard.press('Shift+Tab');
+    const trappedInDrawer = await page.evaluate(() => Boolean(document.activeElement?.closest('#caseDetailDrawer')));
+    expect(trappedInDrawer).toBe(true);
+
+    // Start closing decision, then expire the session cookie mid-decision.
+    await page.getByTestId('case-close-btn').click();
+    await page.locator('#caseDrawerBody select[name="classification"]').selectOption('TruePositive');
+    await page.locator('#caseDrawerBody textarea[name="finding"]').fill('Mid-decision draft preserved across expiry.');
+
+    await context.clearCookies();
+    await page.getByTestId('case-close-confirm-btn').click();
+    await expect(page.locator('#authGate')).toBeVisible();
+    await expect(page.locator('#authError')).toContainText('Your unsaved text is kept in this tab');
+    await expect(page.locator('#samlLoginBtn')).toHaveAttribute('href', `/saml/login?relayState=${encodeURIComponent(`/cases/${caseId}`)}`);
+    const focusedInGate = await page.evaluate(() => Boolean(document.activeElement?.closest('#authGate')));
+    expect(focusedInGate).toBe(true);
+
+    // Sign back in in the same tab — drawer reopens automatically on the same case with classification & finding intact.
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'keyboard-analyst@contoso.com',
+      displayName: 'Keyboard Analyst',
+      entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    await expect(page.locator('#caseDetailDrawer')).toBeVisible();
+    await expect(page.locator('#caseDrawerTitle')).toContainText('Keyboard Expiry Recovery Case');
+    await expect(page.locator('#caseDrawerBody select[name="classification"]')).toHaveValue('TruePositive');
+    await expect(page.locator('#caseDrawerBody textarea[name="finding"]')).toHaveValue('Mid-decision draft preserved across expiry.');
   });
 });

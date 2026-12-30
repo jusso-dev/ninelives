@@ -1,8 +1,11 @@
+using System.Globalization;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NineLives.Core.Configuration;
 using NineLives.Core.Models;
+using NineLives.Core.Serialization;
 using NineLives.Core.Services;
 using NineLives.Orchestrator.Persistence;
 
@@ -87,11 +90,12 @@ internal static class DatabaseMaintenance
                 return Fail($"The backup is not usable, so it was deleted: {problem}");
             }
 
+            var newest = await DescribeNewestEntryAsync(ConnectionString(target));
             // Whoever has the file has all cases, so the ledger says that there is one. A running service adds the entry to
             // its file for log collectors with the next one.
             try
             {
-                await RecordAsync("platform.backup", new() { ["file"] = name, ["newestEntry"] = await DescribeNewestEntryAsync(ConnectionString(target)) });
+                await RecordAsync("platform.backup", new() { ["file"] = name, ["newestEntry"] = newest });
             }
             catch (Exception ex) when (ex is SqliteException or LedgerException && !isLedger)
             {
@@ -109,7 +113,7 @@ internal static class DatabaseMaintenance
                 return ChangedLedger;
             }
 
-            return Succeed($"Backup written to {name} and verified.");
+            return Succeed($"Backup written to {name} and verified (newest ledger entry: {newest}).");
         }
         catch (SqliteException ex)
         {
@@ -174,6 +178,7 @@ internal static class DatabaseMaintenance
 
             details["restoredNewestEntry"] = await DescribeNewestEntryAsync(ConnectionString(candidate));
             await CopyAsync(ConnectionString(candidate), live);
+            await ClearRestoredSessionsAsync(live);
 
             // From here on the backup is in use, so each step has to happen whatever becomes of the others
             if (previous is not null)
@@ -205,7 +210,7 @@ internal static class DatabaseMaintenance
 
             // The entries after the backup are gone, and the chain of the older ones is valid. Only this says what happened.
             await RecordAsync("platform.restore", details, export);
-            return Succeed($"Restored {name}. Start NineLives to use it.");
+            return Succeed($"Restored {name} (newest ledger entry in backup: {details["restoredNewestEntry"]}). Start NineLives to use it.");
         }
         catch (Exception ex) when (ex is SqliteException or LedgerException or IOException or UnauthorizedAccessException)
         {
@@ -448,7 +453,257 @@ internal static class DatabaseMaintenance
 
         await using var store = OpenStore(ConnectionString(path));
         var chain = await store.VerifyAuditChainAsync();
-        return (chain.IsValid ? null : chain.FailureReason ?? "it cannot be verified.", !chain.IsValid);
+        if (!chain.IsValid)
+        {
+            return (chain.FailureReason ?? "it cannot be verified.", true);
+        }
+
+        if (await FindCaseLedgerMismatchAsync(path) is { } mismatch)
+        {
+            return (mismatch, false);
+        }
+
+        return (null, false);
+    }
+
+    /// <summary>
+    /// Drops any session rows stored inside the backup itself so an attacker who edits a backup file cannot plant bogus
+    /// active sessions; <see cref="KeepEndedSessionsAsync"/> immediately merges the host's real live sessions back in.
+    /// </summary>
+    private static async Task ClearRestoredSessionsAsync(string live)
+    {
+        try
+        {
+            await using var connection = new SqliteConnection(live);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions';";
+            if (await command.ExecuteScalarAsync() is 1L)
+            {
+                command.CommandText = "DELETE FROM main.sessions;";
+                await command.ExecuteNonQueryAsync();
+            }
+        }
+        catch (SqliteException)
+        {
+            // Older backups predating the sessions table have nothing to clear
+        }
+    }
+
+    /// <summary>
+    /// Cross-checks the <c>cases</c> table against its own columns and against <c>audit_ledger</c> to catch backup edits
+    /// such as altered verdicts/classifications or tail-truncated audit ledgers with a rewritten <c>sqlite_sequence</c>,
+    /// while ignoring unaudited internal metadata syncs (such as Teams notification suppression or chamber opens).
+    /// </summary>
+    private static async Task<string?> FindCaseLedgerMismatchAsync(string path)
+    {
+        await using var connection = new SqliteConnection(ConnectionString(path));
+        await connection.OpenAsync();
+
+        DateTimeOffset? newestLedgerAt = null;
+        await using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT timestamp_utc FROM audit_ledger ORDER BY sequence_id DESC LIMIT 1;";
+            if (await cmd.ExecuteScalarAsync() is string ts && DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+            {
+                newestLedgerAt = parsed;
+            }
+        }
+
+        // Load audited status, classification, and verdict/riskScore state per case_id in ledger sequence order.
+        var ledgerStatus = new Dictionary<string, (string Status, string? Classification, string? CloseVerdict, int? CloseRiskScore)>(StringComparer.Ordinal);
+        var ledgerVerdict = new Dictionary<string, (string Verdict, int? RiskScore)>(StringComparer.Ordinal);
+        var hasLaterEvidenceAfterClose = new Dictionary<string, bool>(StringComparer.Ordinal);
+        await using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT action, resource_id, details_json
+                FROM audit_ledger
+                WHERE action IN ('case.create', 'case.update', 'case.links.rechecked', 'sample.analyze', 'phishing.inspect', 'cyberbro.enrich', 'sentinel.incident.ingest')
+                ORDER BY sequence_id ASC;
+                """;
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var action = reader.GetString(0);
+                var resourceId = reader.GetString(1);
+                var detailsRaw = reader.GetString(2);
+
+                Dictionary<string, string>? details;
+                try
+                {
+                    details = JsonSerializer.Deserialize<Dictionary<string, string>>(detailsRaw, NineLivesJsonContext.Default.DictionaryStringString);
+                }
+                catch (JsonException)
+                {
+                    continue;
+                }
+
+                if (details is null)
+                {
+                    continue;
+                }
+
+                var targetCaseId = action is "sample.analyze" or "cyberbro.enrich"
+                    ? details.GetValueOrDefault("caseId") ?? string.Empty
+                    : resourceId;
+                if (string.IsNullOrWhiteSpace(targetCaseId) || targetCaseId == "standalone")
+                {
+                    continue;
+                }
+
+                static int? ParseRisk(Dictionary<string, string> d) =>
+                    d.TryGetValue("riskScore", out var rsStr) && int.TryParse(rsStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedRs) ? parsedRs : null;
+
+                if (action is "case.create" or "sentinel.incident.ingest")
+                {
+                    ledgerStatus.TryAdd(targetCaseId, (nameof(CaseStatus.Open), null, null, null));
+                    if (details.TryGetValue("verdict", out var cv) && !string.IsNullOrWhiteSpace(cv))
+                    {
+                        ledgerVerdict[targetCaseId] = (cv, ParseRisk(details));
+                    }
+                }
+                else if (action == "sample.analyze")
+                {
+                    var isNewCase = ledgerStatus.TryAdd(targetCaseId, (nameof(CaseStatus.Open), null, null, null));
+                    if (isNewCase && details.TryGetValue("verdict", out var sv) && !string.IsNullOrWhiteSpace(sv))
+                    {
+                        ledgerVerdict[targetCaseId] = (sv, ParseRisk(details));
+                    }
+                    else
+                    {
+                        // Attaching another sample to an existing case recomputes composite verdict.
+                        ledgerVerdict.Remove(targetCaseId);
+                        hasLaterEvidenceAfterClose[targetCaseId] = true;
+                    }
+                }
+                else if (action == "case.update")
+                {
+                    if (details.TryGetValue("status", out var st) && !string.IsNullOrWhiteSpace(st))
+                    {
+                        details.TryGetValue("classification", out var cls);
+                        details.TryGetValue("verdict", out var v);
+                        var rs = ParseRisk(details);
+                        ledgerStatus[targetCaseId] = (st, cls, v, rs);
+                        if (st == nameof(CaseStatus.Closed))
+                        {
+                            hasLaterEvidenceAfterClose[targetCaseId] = false;
+                            if (!string.IsNullOrWhiteSpace(v))
+                            {
+                                ledgerVerdict[targetCaseId] = (v, rs);
+                            }
+                        }
+                    }
+                }
+                else if (action == "case.links.rechecked")
+                {
+                    hasLaterEvidenceAfterClose[targetCaseId] = true;
+                    if (details.TryGetValue("verdict", out var rv) && !string.IsNullOrWhiteSpace(rv))
+                    {
+                        ledgerVerdict[targetCaseId] = (rv, ParseRisk(details));
+                    }
+                }
+                else if (action is "phishing.inspect" or "cyberbro.enrich")
+                {
+                    // Standalone check attached to an existing case recomputes composite verdict.
+                    ledgerVerdict.Remove(targetCaseId);
+                    hasLaterEvidenceAfterClose[targetCaseId] = true;
+                }
+            }
+        }
+
+        await using var caseCmd = connection.CreateCommand();
+        caseCmd.CommandText = "SELECT case_id, created_at_utc, verdict, risk_score, payload_json FROM cases;";
+        await using var caseReader = await caseCmd.ExecuteReaderAsync();
+        while (await caseReader.ReadAsync())
+        {
+            var caseId = caseReader.GetString(0);
+            var createdRaw = caseReader.GetString(1);
+            var colVerdict = caseReader.GetString(2);
+            var colRisk = caseReader.GetInt32(3);
+            var payloadJson = caseReader.GetString(4);
+
+            InvestigationCase? item;
+            try
+            {
+                item = JsonSerializer.Deserialize(payloadJson, NineLivesJsonContext.Default.InvestigationCase);
+            }
+            catch (JsonException)
+            {
+                return $"Case {caseId} contains unreadable JSON.";
+            }
+
+            if (item is null || !string.Equals(item.CaseId, caseId, StringComparison.Ordinal))
+            {
+                return $"Case {caseId} does not match its stored payload.";
+            }
+
+            if (!string.Equals(colVerdict, item.Verdict.ToString(), StringComparison.Ordinal) || colRisk != item.RiskScore)
+            {
+                return $"Case {caseId} has verdict/risk columns ({colVerdict}/{colRisk}) that do not match its payload ({item.Verdict}/{item.RiskScore}), indicating the backup was edited outside NineLives.";
+            }
+
+            if (newestLedgerAt is { } maxLedger)
+            {
+                // Compare only audited case timestamps (never raw updated_at_utc, which unaudited metadata syncs such as
+                // Teams notification suppression or chamber openings may bump without writing an audit ledger entry).
+                var tolerance = maxLedger.AddSeconds(5);
+                var latestAuditedActivity = item.Activity?
+                    .Where(a => !a.IsAboutChamber)
+                    .Select(a => (DateTimeOffset?)a.AtUtc)
+                    .DefaultIfEmpty()
+                    .Max();
+                if ((DateTimeOffset.TryParse(createdRaw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var crt) && crt > tolerance) ||
+                    item.CreatedAtUtc > tolerance ||
+                    (item.Resolution is { } res && res.ClosedAtUtc > tolerance) ||
+                    (latestAuditedActivity is { } actAt && actAt > tolerance))
+                {
+                    return $"Case {caseId} has audited activity newer than the newest audit ledger entry ({maxLedger:O}), indicating the audit ledger in the backup was shortened or out of sync.";
+                }
+            }
+
+            if (ledgerStatus.TryGetValue(caseId, out var expected))
+            {
+                if (!string.Equals(item.Status.ToString(), expected.Status, StringComparison.Ordinal))
+                {
+                    return $"Case {caseId} status '{item.Status}' contradicts the audit ledger ('{expected.Status}').";
+                }
+
+                if (expected.Status == nameof(CaseStatus.Closed) && !string.IsNullOrWhiteSpace(expected.Classification))
+                {
+                    if (item.Resolution is null || !string.Equals(item.Resolution.Classification.ToString(), expected.Classification, StringComparison.Ordinal))
+                    {
+                        return $"Case {caseId} closing classification '{item.Resolution?.Classification.ToString() ?? "none"}' contradicts the audit ledger ('{expected.Classification}').";
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(expected.CloseVerdict) && item.Resolution.Verdict is { } resVerdict &&
+                        !string.Equals(resVerdict.ToString(), expected.CloseVerdict, StringComparison.Ordinal))
+                    {
+                        return $"Case {caseId} verdict-when-closed '{resVerdict}' contradicts the audit ledger ('{expected.CloseVerdict}').";
+                    }
+
+                    if (expected.CloseRiskScore is { } closeRisk && item.Resolution.RiskScore is { } resRisk && resRisk != closeRisk)
+                    {
+                        return $"Case {caseId} risk-when-closed '{resRisk}' contradicts the audit ledger ('{closeRisk}').";
+                    }
+                }
+            }
+
+            if (ledgerVerdict.TryGetValue(caseId, out var evCheck) && !hasLaterEvidenceAfterClose.GetValueOrDefault(caseId))
+            {
+                if (!string.Equals(item.Verdict.ToString(), evCheck.Verdict, StringComparison.Ordinal))
+                {
+                    return $"Case {caseId} verdict '{item.Verdict}' contradicts the audit ledger ('{evCheck.Verdict}').";
+                }
+
+                if (evCheck.RiskScore is { } expectedRisk && item.RiskScore != expectedRisk)
+                {
+                    return $"Case {caseId} risk score '{item.RiskScore}' contradicts the audit ledger ('{expectedRisk}').";
+                }
+            }
+        }
+
+        return null;
     }
 
     private static SqliteAuditAndCaseStore OpenStore(string connectionString, string exportPath = "") => new(
