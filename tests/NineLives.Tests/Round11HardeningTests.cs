@@ -63,12 +63,13 @@ public sealed class Round11HardeningTests
 
         var blockedSsh = await guard.ValidateUrlAsync("https://portal.example:22/");
         Assert.False(blockedSsh.IsAllowed);
-        Assert.Contains("Security:AllowedOutboundWebPorts", blockedSsh.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("Security:AllowedOutboundWebPorts", blockedSsh.Reason, StringComparison.Ordinal);
         Assert.Contains("Threat Intelligence", blockedSsh.Reason, StringComparison.Ordinal);
 
         var blockedUnconfigured = await guard.ValidateUrlAsync("https://portal.example:9443/signin");
         Assert.False(blockedUnconfigured.IsAllowed);
         Assert.Contains("9443", blockedUnconfigured.Reason, StringComparison.Ordinal);
+        Assert.Contains("Security:AllowedOutboundWebPorts", blockedUnconfigured.Reason, StringComparison.Ordinal);
         Assert.Contains("8444", blockedUnconfigured.Reason, StringComparison.Ordinal);
     }
 
@@ -238,7 +239,7 @@ public sealed class Round11HardeningTests
         Assert.Contains(result.Findings, f => f.Contains("chars)", StringComparison.Ordinal) && f.Length < 400);
         Assert.DoesNotContain(result.CarvedIocs, i => i.Value.Contains('\u202e'));
 
-        // HTML numeric entity BiDi override (&#x202e;) must also trigger NL-MAIL-017 -> T1036.002
+        // HTML numeric entity BiDi overrides — including semicolonless &#8238fdp.exe — must trigger NL-MAIL-017 -> T1036.002
         var htmlEntityEml =
             "From: \"Billing\" <billing@partner-acme.example>\r\n" +
             "To: alice@contoso.example\r\n" +
@@ -246,10 +247,22 @@ public sealed class Round11HardeningTests
             "Date: Wed, 30 Dec 2026 10:15:00 +0000\r\n" +
             "MIME-Version: 1.0\r\n" +
             "Content-Type: text/html; charset=utf-8\r\n\r\n" +
-            "<html><body><p>Open Invoice_&#x202e;fdp.exe</p></body></html>\r\n";
+            "<html><body><p>Open Invoice_&#8238fdp.exe</p></body></html>\r\n";
         var htmlEntityResult = analyzer.Analyze("entity.eml", Encoding.UTF8.GetBytes(htmlEntityEml));
         Assert.Contains(htmlEntityResult.MatchedRules, r => r.RuleId == "NL-MAIL-017");
         Assert.Contains(AttackTechniqueMapper.Map([], [htmlEntityResult]), t => t.Id == "T1036.002");
+
+        // Subject truncation must never split a UTF-16 surrogate pair at index 180
+        var emojiSubject = new string('A', 179) + "\U0001F512" + "Z";
+        var emojiEml =
+            "From: \"Notice\" <notice@partner-acme.example>\r\n" +
+            "To: alice@contoso.example\r\n" +
+            $"Subject: =?utf-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes(emojiSubject))}?=\r\n" +
+            "Date: Wed, 30 Dec 2026 10:20:00 +0000\r\n" +
+            "MIME-Version: 1.0\r\n" +
+            "Content-Type: text/plain; charset=utf-8\r\n\r\nHello\r\n";
+        var emojiResult = analyzer.Analyze("emoji.eml", Encoding.UTF8.GetBytes(emojiEml));
+        Assert.All(emojiResult.Findings, f => Assert.DoesNotContain(f, ch => char.IsSurrogate(ch)));
     }
 
     // =========================================================================
@@ -280,6 +293,12 @@ public sealed class Round11HardeningTests
         Assert.Contains("Looked like routine IT mail", html, StringComparison.Ordinal);
         Assert.Contains("Earlier decision before reopening", html, StringComparison.Ordinal);
         Assert.Contains("4 other reports of this same email", html, StringComparison.Ordinal);
+
+        // External report (withNotes: false) must exclude First closed / Reopened decision history
+        var externalHtml = Encoding.UTF8.GetString(CaseReport.Write(c, new CaseReportOrigin("lead@contoso.example", originEntry, "1.2.10", "https://soar.example", []), withNotes: false, otherCampaignReports: 4));
+        Assert.DoesNotContain("First closed", externalHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Reopened", externalHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Looked like routine IT mail", externalHtml, StringComparison.Ordinal);
     }
 
     // =========================================================================

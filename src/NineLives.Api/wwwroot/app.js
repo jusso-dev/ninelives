@@ -5366,7 +5366,7 @@
     }
 
     // Drawing the same list again would take the keyboard focus from it
-    const content = JSON.stringify(items);
+    const content = JSON.stringify([items, whenEmpty]);
     if (list.dataset.content === content) return;
     list.dataset.content = content;
     list.replaceChildren(...rows);
@@ -5406,14 +5406,17 @@
     renderChanges();
   }
 
+  let changesRequestId = 0;
+
   /** What colleagues have done in the cases of whoever is signed in, until they have opened the case. */
   async function loadChanges() {
     if (!hasPerm("cases:update")) return;
     const reader = currentPrincipal;
+    const requestId = ++changesRequestId;
     const days = Number(el("changesDaysSelect")?.value || "14") || 14;
     try {
       const changes = await apiFetch(`/api/v1/cases/changes?days=${encodeURIComponent(String(days))}`);
-      if (reader !== currentPrincipal) return;
+      if (reader !== currentPrincipal || requestId !== changesRequestId) return;
       caseChanges = changes;
       renderChanges();
     } catch { /* The lists of cases say when nothing can be loaded */ }

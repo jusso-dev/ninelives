@@ -177,7 +177,18 @@ public sealed class ConnectionChecker(
                 }
 
                 var parts = statusLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length >= 2 && parts[0].StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase) && parts[1] == "407")
+                var isValidHttpStatus = parts.Length >= 2
+                    && parts[0].StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase)
+                    && parts[1].Length == 3
+                    && parts[1].All(char.IsAsciiDigit);
+                if (!isValidHttpStatus)
+                {
+                    var invalidProblem = $"Outbound proxy {proxyHost} did not return a valid HTTP response.";
+                    monitor?.Failed(ConnectionMonitor.OutboundProxy, proxyHost, invalidProblem, isOutage: true);
+                    return invalidProblem;
+                }
+
+                if (parts[1] == "407")
                 {
                     var authProblem = $"Outbound proxy {proxyHost} requires sign-in (HTTP 407). Add credentials to OUTBOUND_PROXY_URL or allow NineLives without proxy authentication.";
                     monitor?.Failed(ConnectionMonitor.OutboundProxy, proxyHost, authProblem, isOutage: false);
@@ -219,7 +230,7 @@ public sealed class ConnectionChecker(
         }
     }
 
-    private static async Task<string> ReadStatusLineAsync(Stream stream, CancellationToken ct)
+    private static async Task<string?> ReadStatusLineAsync(Stream stream, CancellationToken ct)
     {
         var buffer = new byte[512];
         var total = 0;
@@ -239,7 +250,8 @@ public sealed class ConnectionChecker(
             }
         }
 
-        return total > 0 ? System.Text.Encoding.ASCII.GetString(buffer, 0, total).TrimEnd('\r', '\n') : string.Empty;
+        // Only a newline-terminated HTTP status line proves a complete response; an early EOF after partial bytes is invalid.
+        return total == 0 ? string.Empty : null;
     }
 
     /// <summary>Null when the token is not one that can be read, because then it says nothing.</summary>

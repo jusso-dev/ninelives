@@ -155,9 +155,17 @@ public sealed partial class StaticArtifactAnalyzer
         }
 
         const int maxFindingSubject = 180;
-        var summarySubject = email.Subject.Length > maxFindingSubject
-            ? $"{email.Subject[..maxFindingSubject]}… ({email.Subject.Length} chars)"
-            : email.Subject;
+        var summarySubject = email.Subject;
+        if (summarySubject.Length > maxFindingSubject)
+        {
+            var cut = maxFindingSubject;
+            if (char.IsHighSurrogate(summarySubject[cut - 1]))
+            {
+                cut--;
+            }
+
+            summarySubject = $"{summarySubject[..cut]}… ({summarySubject.Length} chars)";
+        }
         var findings = new List<string> { $"Email from {email.All("From")}, subject \"{summarySubject}\". Sender checks: {(isInternal && isFromUs ? "none, because Exchange marked it as sent inside the organisation" : authentication.Length == 0 ? "none recorded" : isTrusted ? authentication : $"{authentication}, which whoever attached the email can have written")}." };
         findings.AddRange(matches.Select(Describe));
         if (named.Where(m => matches.TrueForAll(known => known.RuleId != m.RuleId)).SelectMany(m => m.MatchedIndicators).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToList() is { Count: > 0 } mentioned)

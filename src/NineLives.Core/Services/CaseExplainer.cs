@@ -136,9 +136,11 @@ public static partial class CaseExplainer
         }
 
         // Surface SSRF-blocked links (including direct non-standard ports and redirects from :80/:443 to odd ports or internal hosts)
-        // explicitly in "Not checked" so an analyst never mistakes an uninspected link for a clean one. Skip any inspection
-        // that already emits an AnalysisGap finding below (e.g. internal-network links) to avoid duplicate bullets.
-        foreach (var blocked in inspections.Where(i => !string.IsNullOrWhiteSpace(i.BlockedReason) && !i.Findings.Any(AnalysisGap.IsIn)))
+        // explicitly in "Not checked" so an analyst never mistakes an uninspected link for a clean one. Suppress a duplicate only
+        // when an AnalysisGap finding already carries the exact same BlockedReason (e.g. internal-network links).
+        foreach (var blocked in inspections.Where(i =>
+            !string.IsNullOrWhiteSpace(i.BlockedReason)
+            && !i.Findings.Any(f => AnalysisGap.IsIn(f) && f.Contains(i.BlockedReason, StringComparison.Ordinal))))
         {
             gaps.Add($"{Defang(blocked.OriginalUrl)}: not opened — {blocked.BlockedReason}");
         }

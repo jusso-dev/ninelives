@@ -84,8 +84,8 @@ public static class CaseReport
             }),
             ("Created", $"{Time(c.CreatedAtUtc)}, {c.CreatedBy}"),
             ("Assigned to", c.AssignedTo),
-            ("First closed", c.FirstResolution is { } first && first != c.Resolution ? $"{Time(first.ClosedAtUtc)}, {first.ClosedBy} ({first.Classification}{DescribeVerdictAtClose(first)})" : null),
-            ("Reopened", c.ReopenCount is > 0 and var reopens ? $"{reopens.ToString(CultureInfo.InvariantCulture)} {(reopens == 1 ? "time" : "times")}" : null),
+            ("First closed", withNotes && c.FirstResolution is { } first && first != c.Resolution ? $"{Time(first.ClosedAtUtc)}, {first.ClosedBy} ({first.Classification}{DescribeVerdictAtClose(first)})" : null),
+            ("Reopened", withNotes && c.ReopenCount is > 0 and var reopens ? $"{reopens.ToString(CultureInfo.InvariantCulture)} {(reopens == 1 ? "time" : "times")}" : null),
             ("Closed", c.Resolution is { } closed ? $"{Time(closed.ClosedAtUtc)}, {closed.ClosedBy}" : null)
         ]);
         page.Append("</header>\n");

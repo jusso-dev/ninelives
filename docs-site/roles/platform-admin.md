@@ -54,7 +54,7 @@ When something is wrong with a running browser, or it has to be kept as evidence
 ## Does everything work?
 **System** answers this without a look at the log:
 
-- **Connections** shows what Entra ID, Sentinel, Defender, Kasm (or Docker + **Neko chamber firewall** when using the legacy Neko backend), Cyberbro, Microsoft Teams, and any configured **Outbound proxy** answered last. A red number in the menu counts those that fail, for example because a client secret has expired, an outbound proxy returned `HTTP 407 Proxy Authentication Required` or went offline, or Neko host firewall rules are missing. Failing connections (including the outbound proxy) are automatically retried every 2 minutes by the background connection watch and clear on their own once the service recovers.
+- **Connections** shows what Entra ID, Sentinel, Defender, Kasm (or Docker + **Neko chamber firewall** when using the legacy Neko backend), Cyberbro, Microsoft Teams, and any configured **Outbound proxy** answered last. A red number in the menu counts those that fail, for example because a client secret has expired, an outbound proxy returned `HTTP 407 Proxy Authentication Required` or went offline, or Neko host firewall rules are missing. Failing watched connections (Entra ID, Sentinel, Defender, Kasm, Cyberbro, and Outbound proxy) are automatically retried every 2 minutes by the background connection watch and clear on their own once the service recovers (Docker, Neko chamber firewall, and Teams are checked on demand via **Check Connections** / **Send Test Message** or normal use).
 - **Check Connections** tries each enabled service once. It only reads (except when legacy Neko is live, where it runs a 2-second self-cleaning firewall probe container on `ninelives_detonation_net`), and names what is missing: a role on the Sentinel workspace, a permission without consent, a browser that Kasm does not have, an outbound proxy requiring sign-in (`HTTP 407`), or missing `INPUT`/`DOCKER-USER` firewall rules.
 - **Send Test Message** (visible when `Notifications__WebhookUrl` is configured) sends a test card to Microsoft Teams and reports whether the workflow accepted it.
 - **Where cases come from** shows each API key or signed webhook that can create cases, how many cases it brought in over the last 7 days, and warns when a previously active playbook has been quiet for 3 days.
@@ -80,11 +80,16 @@ If you inherit a running NineLives deployment from a colleague who left with no 
    - **Connections:** click **Check Connections** to verify live credentials and reachability across every enabled integration.
 3. **Find every external scheduled job feeding NineLives:**
    - **System → Where cases come from** shows every active Sentinel Logic App playbook or script creating cases. In Azure Portal, inspect the corresponding Logic Apps (`NineLives-Reported-Email`, `NineLives-AutoTriage-Phishing`, `NineLives-Malware-Detonation`) and their Key Vault secret references.
-   - On the Docker host, check `crontab -l` / `systemctl list-timers` for scheduled `--backup -` jobs (see [Backups](/getting-started/operations#backups-and-restore)).
+   - On the Docker host, check `crontab -l` / `systemctl list-timers` for scheduled `--backup -` jobs (see [Backup](/getting-started/operations#backup)).
 4. **Compare startup history in Audit ledger:**
    - Search **Audit ledger** for `platform.startup` to see the exact non-secret configuration snapshot from every boot and spot recent changes.
 5. **Verify backups and restore path:**
-   - Run a live backup test (`docker compose exec ninelives-api /app/NineLives.Api --backup - > /tmp/check.db && sqlite3 /tmp/check.db 'PRAGMA integrity_check;' && rm -f /tmp/check.db`) and confirm where encrypted backups are stored off-host.
+   - Run a live backup check into a private temporary file that is always cleaned up on exit (and confirm where encrypted backups are stored off-host):
+     ```bash
+     (umask 077 && tmp="$(mktemp /tmp/ninelives-check.XXXXXX.db)" && trap 'rm -f "$tmp"' EXIT && \
+       docker compose exec -T ninelives-api /app/NineLives.Api --backup - > "$tmp" && \
+       sqlite3 "$tmp" 'PRAGMA integrity_check;')
+     ```
 
 ## When somebody leaves, or loses a role
 NineLives asks Entra ID at sign-in only. A session keeps its roles until it ends, 8 hours after the sign-in unless you change `SECURITY_SESSION_TTL_MINUTES`, also when the account was disabled in the meantime.

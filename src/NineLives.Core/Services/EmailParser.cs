@@ -104,7 +104,7 @@ internal static partial class EmailParser
             || parts.Attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name))
             || CaseExplainer.HasDirectionOverride(parts.PlainText.ToString())
             || CaseExplainer.HasDirectionOverride(rawHtml)
-            || (rawHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasDirectionOverride(System.Net.WebUtility.HtmlDecode(rawHtml)));
+            || (rawHtml.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasDirectionOverride(HtmlReader.Decode(rawHtml)));
         return new ParsedEmail(
             decodedHeaders.Select(h => (h.Name, OnOneLine(h.Raw))).ToList(),
             parts.PlainText.ToString(), rawHtml, parts.Attachments, parts.Count >= maxParts || parts.IsTooDeep, parts.Unread, IsContradictory: parts.IsContradictory, HasUnrecognizedEncoding: parts.HasUnrecognizedEncoding, HasDirectionOverride: hasDirectionOverride);

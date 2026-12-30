@@ -121,9 +121,12 @@ public sealed class SsrfGuard : ISsrfGuard
         if (!IsAllowedWebPort(uri.Port))
         {
             var portText = uri.Port.ToString(CultureInfo.InvariantCulture);
+            var adminHint = ForbiddenInfrastructurePorts.Contains(uri.Port)
+                ? string.Empty
+                : $"ask a PlatformAdmin to allow port {portText} via Security:AllowedOutboundWebPorts if legitimate, ";
             return new SsrfValidationResult(
                 false,
-                $"Port {portText} is blocked by SSRF policy (allowed web ports: {_allowedPortsDisplay}). The link was not opened — look up its domain or IP in Threat Intelligence, ask a PlatformAdmin to allow port {portText} via Security:AllowedOutboundWebPorts if legitimate, or inspect it in an isolated browser outside NineLives.",
+                $"Port {portText} is blocked by SSRF policy (allowed web ports: {_allowedPortsDisplay}). The link was not opened — look up its domain or IP in Threat Intelligence, {adminHint}or inspect it in an isolated browser outside NineLives.",
                 []);
         }
 

@@ -142,7 +142,7 @@ internal static class OutlookMessage
             || CaseExplainer.HasDirectionOverride(Text(message, Subject))
             || CaseExplainer.HasDirectionOverride(text)
             || CaseExplainer.HasDirectionOverride(html)
-            || (html.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasDirectionOverride(System.Net.WebUtility.HtmlDecode(html)))
+            || (html.Contains("&#", StringComparison.Ordinal) && CaseExplainer.HasDirectionOverride(HtmlReader.Decode(html)))
             || attachments.Any(a => CaseExplainer.HasDirectionOverride(a.Name));
 
         return new ParsedEmail(headers, text, html, attachments, isIncomplete, unread, rich, FindSound(message, reminderSound), HasUnrecognizedEncoding: hasUnrecognizedEncoding, HasDirectionOverride: hasDirectionOverride);

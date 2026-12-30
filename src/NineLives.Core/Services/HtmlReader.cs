@@ -496,7 +496,7 @@ internal static partial class HtmlReader
         string.Join(' ', string.Concat(ReadableText.InOrder(text).Where(ch => char.GetUnicodeCategory(ch) != UnicodeCategory.Format).Select(ch => EmailParser.IsVisible(ch) ? ch : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Also decodes the names that HTML 5 added for characters of an address, which .NET does not know.</summary>
-    private static string Decode(string value) => !value.Contains('&') ? value : WebUtility.HtmlDecode(UnfinishedNumber().Replace(value, "$0;")
+    internal static string Decode(string value) => !value.Contains('&') ? value : WebUtility.HtmlDecode(UnfinishedNumber().Replace(value, "$0;")
         .Replace("&colon;", ":").Replace("&sol;", "/").Replace("&period;", ".").Replace("&quest;", "?").Replace("&equals;", "=")
         .Replace("&commat;", "@").Replace("&percnt;", "%").Replace("&num;", "#").Replace("&Tab;", "").Replace("&NewLine;", ""));
 

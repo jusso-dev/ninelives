@@ -264,12 +264,14 @@ public static partial class NineLivesEndpoints
                         aborted = true;
                         try
                         {
-                            await writer.WriteLineAsync($"# INCOMPLETE: NineLives stopped this export at sequence {sequenceWritten.ToString(CultureInfo.InvariantCulture)} of {end.SequenceId.ToString(CultureInfo.InvariantCulture)} because the session ended.");
-                            await writer.FlushAsync(CancellationToken.None);
+                            using var markerTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            markerTimeout.CancelAfter(TimeSpan.FromSeconds(2));
+                            await writer.WriteLineAsync($"# INCOMPLETE: NineLives stopped this export at sequence {sequenceWritten.ToString(CultureInfo.InvariantCulture)} of {end.SequenceId.ToString(CultureInfo.InvariantCulture)} because the session ended.".AsMemory(), markerTimeout.Token);
+                            await writer.FlushAsync(markerTimeout.Token);
                         }
                         catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
                         {
-                            // Client already disconnected before the incomplete marker could be written.
+                            // Best-effort marker: client already disconnected or stalled under backpressure.
                         }
 
                         http.Abort();
