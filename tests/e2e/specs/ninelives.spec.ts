@@ -2144,6 +2144,42 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#caseDrawerBody textarea[name="finding"]')).toHaveValue('Mid-decision draft preserved across expiry.');
   });
 
+  test('Report refresh keeps contrast and never exports a superseded period', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'reports@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_VIEWER]
+    });
+    await page.goto('/#reportsCard?period=own&from=2026-10-01&to=2026-12-31');
+    const card = page.getByTestId('reports-card');
+    const csv = page.locator('#reportCsvLink');
+    await expect(csv).toHaveAttribute('href', /createdFrom=2026-10-01/);
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/v1/reports/period?*', async route => {
+      await held;
+      await route.continue();
+    });
+    try {
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await expect(card).toHaveAttribute('aria-busy', 'true');
+      await expect(card.locator('.report-progress')).toBeVisible();
+      await expect(card.locator('section.deck').first()).toHaveCSS('opacity', '1');
+      await page.locator('#reportFrom').fill('2026-11-01');
+      await expect(csv).toBeHidden();
+      await expect(page.locator('#reportFigures')).toBeHidden();
+      await page.locator('#reportTo').fill('');
+      await expect(card).not.toHaveAttribute('aria-busy', 'true');
+      await expect(page.locator('#reportNotice')).toContainText('Choose both dates');
+      await expect(card.locator('.report-progress')).toBeHidden();
+    } finally {
+      release();
+    }
+    await page.unrouteAll({ behavior: 'wait' });
+    await expect(csv).toBeHidden();
+    await page.locator('#reportTo').fill('2026-11-30');
+    await expect(csv).toHaveAttribute('href', /createdFrom=2026-11-01&createdBefore=2026-12-01/);
+    await expect(csv).toBeVisible();
+  });
+
   test('Quarterly report keeps second precision and all four tables on a short A4 printout', async ({ page }) => {
     await loginViaSamlPost(page, E2E_BASE_URL, {
       email: 'board@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_VIEWER]

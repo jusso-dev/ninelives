@@ -3944,6 +3944,8 @@
     for (const id of ["casesNotice", "uncheckedIcsNotice", "chambersNotice", "nekoFirewallNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
     reportRequest++;
     drawnReport = null;
+    el("reportsCard").removeAttribute("aria-busy");
+    el("reportsCard").classList.add("is-empty");
     caseChanges = [];
     selectedCases.clear();
     expandedCampaigns.clear();
@@ -5837,15 +5839,23 @@
   async function loadReport() {
     const { from, to } = reportRange();
     setVisible("reportRange", el("reportPeriod").value === "own");
-    if (!from || !to) return true;
+    // Even a cleared date supersedes an in-flight request and its export links.
     const request = ++reportRequest;
+    const card = el("reportsCard");
+    card.removeAttribute("aria-busy");
+    card.classList.toggle("is-empty", drawnReport?.from !== from || drawnReport?.to !== to);
+    setVisible("reportNotice", false);
+    if (!from || !to) {
+      setText("reportNotice", "Choose both dates to see the report.");
+      setVisible("reportNotice", true);
+      return true;
+    }
     const maxDays = 366;
     if (from > to || (Date.parse(to) - Date.parse(from)) / 86_400_000 >= maxDays) {
       setText("reportNotice", from > to ? "The first day must not come after the last one." : `A period can have up to ${maxDays} days.`);
       setVisible("reportNotice", true);
       return true;
     }
-    const card = el("reportsCard");
     card.setAttribute("aria-busy", "true");
     try {
       const before = dayAfter(to);
@@ -5861,7 +5871,6 @@
       setText("reportNotice", err.status === 400 ? err.message : `The report could not be loaded. ${err.message} `);
       if (err.status !== 400) el("reportNotice").appendChild(createButton("Try Again", "btn-secondary", loadReport));
       setVisible("reportNotice", true);
-      card.classList.toggle("is-empty", !drawnReport);
       return false;
     } finally {
       if (request === reportRequest) card.removeAttribute("aria-busy");

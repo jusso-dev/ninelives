@@ -665,7 +665,7 @@
         </section>
 
         <!-- REPORTS: what became of the cases of a period -->
-        <div class="view view-stack" data-view="reports" id="reportsCard" data-testid="reports-card">
+        <div class="view view-stack is-empty" data-view="reports" id="reportsCard" data-testid="reports-card">
           <div class="toolbar-controls report-bar">
             <select id="reportPeriod" class="filter-select" aria-label="Period">
               <option value="7">Last 7 days</option>
@@ -679,6 +679,7 @@
               <label class="date-filter">From <input type="date" id="reportFrom" class="filter-input"></label>
               <label class="date-filter">To <input type="date" id="reportTo" class="filter-input"></label>
             </span>
+            <span class="cell-sub report-progress" role="status">Updating report…</span>
             <span class="btn-group report-actions">
               <a class="btn btn-secondary btn-sm" id="reportCsvLink" href="/api/v1/cases/export.csv?status=all" download title="Every case of this period, as a table for a spreadsheet">Download CSV</a>
               <button class="btn btn-secondary btn-sm" id="printReportBtn" type="button">Print</button>

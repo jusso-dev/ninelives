@@ -3744,8 +3744,8 @@ tbody tr.is-open {
   font-weight: 400;
 }
 
-#reportsCard[aria-busy] > :not(.report-bar) {
-  opacity: 0.6;
+#reportsCard:not([aria-busy]) .report-progress {
+  display: none;
 }
 
 .chart {
