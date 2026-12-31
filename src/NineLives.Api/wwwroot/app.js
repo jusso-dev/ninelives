@@ -198,10 +198,12 @@
         helper.style.opacity = "0";
         document.body.appendChild(helper);
         helper.select();
-        document.execCommand("copy");
+        const copied = document.execCommand("copy");
         helper.remove();
+        if (!copied) throw new Error("Copy failed");
       }
       showToast(`${label} copied to clipboard.`, "ok");
+      return true;
     } catch {
       showToast(`Unable to copy ${label.toLowerCase()}.`, "warn");
     }
@@ -2170,6 +2172,11 @@
     const section = createDrawerSection("Reply to the reporter", "caseReplyHeading");
     section.dataset.testid = "reporter-reply";
     if (caseData.reporterAnswer) section.appendChild(createParagraph(describeAnswer(caseData.reporterAnswer)));
+    section.appendChild(createParagraph("Send the reply in your email app, then mark it answered. NineLives sends nothing. An answer before closing is an acknowledgement only.", "cell-sub"));
+    if (caseData.reporterAnswer && hasPerm("cases:update")) {
+      section.appendChild(createButton("Undo Answered", "btn-secondary", () =>
+        updateCase(caseData, { isReporterAnswered: false }, { message: "Answer mark removed. Sent mail is unchanged.", focusId: "caseReplyHeading" })));
+    }
     const start = createButton("Draft Reply", "btn-secondary", async () => {
       try {
         const reply = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/reply`);
@@ -2189,16 +2196,17 @@
     const others = document.createElement("section");
     others.className = "drawer-section campaign-replies hidden";
     others.dataset.testid = "campaign-replies";
-    loadCampaignReplies(caseData.caseId, others);
+    loadCampaignReplies(caseData, others);
     return [section, others];
   }
 
   /** Shows every other reporter in the same campaign so closing reports together still leaves each person an answer. */
-  async function loadCampaignReplies(caseId, container, focusHeading = false) {
+  async function loadCampaignReplies(parent, container, focusHeading = false) {
+    const caseId = parent.caseId;
     try {
       const found = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/same-email/replies`);
       if (!found?.reporters?.length || !container.isConnected) return;
-      renderCampaignReplies(caseId, container, found.reporters, found.total ?? found.reporters.length, found.unansweredTotal);
+      renderCampaignReplies(parent, container, found.reporters, found.total ?? found.reporters.length, found.unansweredTotal);
       container.classList.remove("hidden");
       if (focusHeading) container.querySelector("h3")?.focus({ preventScroll: true });
     } catch {
@@ -2206,10 +2214,20 @@
     }
   }
 
-  function renderCampaignReplies(parentCaseId, container, reporters, totalCount = reporters.length, unansweredTotal = null) {
+  async function markCampaignReply(item) {
+    await apiFetch(`/api/v1/cases/${encodeURIComponent(item.caseId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ isReporterAnswered: true, expectedActivityCount: item.activityCount })
+    });
+    clearDrafts(item.caseId, `reply:${item.reply.text}`);
+  }
+
+  function renderCampaignReplies(parent, container, reporters, totalCount = reporters.length, unansweredTotal = null) {
     const waiting = reporters.filter((r) => !r.reply?.answered);
     const totalWaiting = unansweredTotal ?? waiting.length;
-    const verifiedWaiting = waiting.filter((r) => Boolean(r.reply?.to));
+    const decision = parent.resolution?.classification;
+    const decisions = new Set([decision, ...reporters.map((r) => r.classification)].filter(Boolean));
+    const verifiedWaiting = waiting.filter((r) => decision && r.classification === decision && r.reply?.to);
     const uniqueVerifiedAddresses = [...new Map(verifiedWaiting.map((r) => [r.reply.to.toLowerCase(), r.reply.to])).values()];
     const heading = document.createElement("h3");
     heading.className = "drawer-section-title";
@@ -2228,8 +2246,13 @@
 
     const bulkBar = document.createElement("div");
     bulkBar.className = "btn-group";
+    const notices = [];
+    if (decisions.size > 1) {
+      notices.push(createParagraph("Different decisions in this campaign. Compare the evidence before replying. Open each disputed case to correct it.", "response-notice response-notice-warn"));
+    }
     if (verifiedWaiting.length) {
-      bulkBar.appendChild(createButton(`Copy ${pluralise(uniqueVerifiedAddresses.length, "Verified Address")}`, "btn-secondary", () => {
+      notices.push(createParagraph(`Bulk actions apply only to verified, unanswered reports shown below closed as ${classificationName(decision)}, like this case. Use Bcc and leave out individual details.`, "cell-sub"));
+      bulkBar.appendChild(createButton(`Copy ${pluralise(uniqueVerifiedAddresses.length, "Verified Address", "Verified Addresses")}`, "btn-secondary", () => {
         copyToClipboard(uniqueVerifiedAddresses.join("; "), "Verified reporter addresses");
       }, "copy-campaign-addresses-btn"));
       if (hasPerm("cases:update")) {
@@ -2239,16 +2262,14 @@
           for (const item of verifiedWaiting) {
             if (!currentPrincipal || !container.isConnected) break;
             try {
-              await apiFetch(`/api/v1/cases/${encodeURIComponent(item.caseId)}`, {
-                method: "PATCH",
-                body: JSON.stringify({ isReporterAnswered: true })
-              });
+              await markCampaignReply(item);
               marked++;
             } catch { /* Continue marking the rest */ }
           }
           if (!currentPrincipal) return;
-          showToast(`Marked ${pluralise(marked, "reporter")} as answered.`, marked === verifiedWaiting.length ? "ok" : "warn");
-          await loadCampaignReplies(parentCaseId, container, true);
+          const left = verifiedWaiting.length - marked;
+          showToast(`Marked ${pluralise(marked, "reporter")} as answered.${left ? ` ${left} could not be marked. Check their current decisions.` : ""}`, left ? "warn" : "ok");
+          await loadCampaignReplies(parent, container, true);
           await loadCases();
         }, "mark-all-campaign-answered-btn");
         bulkBar.appendChild(markAll);
@@ -2268,7 +2289,8 @@
       const openBtn = createButton(item.reporter || item.caseId, "btn-link", () => openCaseDrawer(item.caseId));
       openBtn.id = labelId;
       const state = item.reply?.answered ? describeAnswer(item.reply.answered) : "Not answered yet";
-      who.append(openBtn, createCellNote(`${item.caseId} · ${state}`));
+      const outcome = item.classification ? CLASSIFICATION_LABELS[item.classification] : STATUS_LABELS[item.status];
+      who.append(openBtn, createCellNote(`${item.caseId} · ${outcome} · ${state}`));
       const draftHolder = document.createElement("div");
       draftHolder.className = "campaign-replies-draft hidden";
       const draftBtn = createButton("Draft Reply", "btn-secondary", () => {
@@ -2277,12 +2299,21 @@
           draftBtn.setAttribute("aria-expanded", "false");
           return;
         }
-        const syntheticCase = {
-          caseId: item.caseId,
-          reporter: item.reporter ? { name: item.reporter, isConfirmed: Boolean(item.isReporterConfirmed) } : null,
-          reporterAnswer: item.reply?.answered || null
+        const mark = async (button) => {
+          button.disabled = true;
+          try {
+            await markCampaignReply(item);
+            showToast(`${item.caseId} marked as answered.`, "ok");
+          } catch (err) {
+            showToast(`Could not mark as answered: ${err.message}`, "danger");
+            button.disabled = false;
+            if (err.status !== 409) return;
+          }
+          await loadCampaignReplies(parent, container, true);
+          await loadCases();
         };
-        draftHolder.replaceChildren(...createCampaignMemberReply(syntheticCase, item.reply, parentCaseId, container));
+        const member = { caseId: item.caseId, reporter: item.reporter && { name: item.reporter }, reporterAnswer: item.reply.answered };
+        draftHolder.replaceChildren(...createReply(member, item.reply, mark));
         draftHolder.classList.remove("hidden");
         draftBtn.setAttribute("aria-expanded", "true");
         draftHolder.querySelector("textarea")?.focus();
@@ -2294,66 +2325,19 @@
       list.appendChild(li);
     }
 
-    container.replaceChildren(heading, summary, ...(bulkBar.children.length ? [bulkBar] : []), list);
-  }
-
-  function createCampaignMemberReply(memberCase, reply, parentCaseId, container) {
-    const { to, subject, text } = reply;
-    const field = document.createElement("label");
-    field.className = "field";
-    const label = document.createElement("span");
-    label.className = "field-label";
-    label.textContent = to ? `To ${to}` : "Text (unverified sender — address omitted)";
-    const message = document.createElement("textarea");
-    message.rows = 7;
-    message.value = text;
-    field.append(label, message);
-
-    const open = document.createElement("a");
-    open.className = "btn btn-secondary btn-sm";
-    open.textContent = "Open in Email App";
-    const syncHref = () => {
-      open.href = `mailto:${encodeURIComponent(to || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message.value.replace(/\r?\n/g, "\r\n"))}`;
-    };
-    syncHref();
-    message.addEventListener("input", syncHref);
-
-    const actions = document.createElement("div");
-    actions.className = "btn-group";
-    actions.append(createButton("Copy Reply", "btn-secondary", () => copyToClipboard(message.value, "Reply")), open);
-    if (hasPerm("cases:update")) {
-      const markBtn = createButton("Mark as Answered", "btn-secondary", async () => {
-        markBtn.disabled = true;
-        try {
-          await apiFetch(`/api/v1/cases/${encodeURIComponent(memberCase.caseId)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ isReporterAnswered: true })
-          });
-          showToast(`${memberCase.caseId} marked as answered.`, "ok");
-          await loadCampaignReplies(parentCaseId, container, true);
-          await loadCases();
-        } catch (err) {
-          showToast(`Could not mark as answered: ${err.message}`, "danger");
-          markBtn.disabled = false;
-        }
-      });
-      actions.appendChild(markBtn);
-    }
-    const cleanName = memberCase.reporter?.name?.replace(/ \(unverified sender\)$/, "") || "";
-    const warning = cleanName && !to ? [createParagraph(`The sender of the report is unverified, so the address is left out: ${cleanName}`, "response-notice response-notice-warn")] : [];
-    return [...warning, field, actions];
+    container.replaceChildren(heading, summary, ...notices, ...(bulkBar.children.length ? [bulkBar] : []), list);
   }
 
   const describeAnswer = ({ by, atUtc }) => `Answered by ${by}, ${formatUtcTimestamp(atUtc)}`;
 
-  function createReply(caseData, { to, subject, text, answered }) {
+  function createReply(caseData, { to, subject, text, answered }, markMember = null) {
     const field = document.createElement("label");
     field.className = "field";
     const label = document.createElement("span");
     label.className = "field-label";
     label.textContent = to ? `To ${to}` : "Text";
     const message = document.createElement("textarea");
-    message.rows = 11;
+    message.rows = markMember ? 7 : 11;
     message.value = text;
     // What somebody has changed belongs to this reply. Another outcome needs another one.
     message.name = `reply:${text}`;
@@ -2376,12 +2360,13 @@
     const actions = document.createElement("div");
     actions.className = "btn-group";
     actions.append(createButton("Copy Reply", "btn-secondary", async () => {
-      await copyToClipboard(message.value, "Reply");
-      clearDrafts(caseData.caseId, message.name);
+      if (await copyToClipboard(message.value, "Reply")) clearDrafts(caseData.caseId, message.name);
     }), open);
     if (hasPerm("cases:update")) {
-      actions.append(createButton("Mark as Answered", "btn-secondary", () =>
-        updateCase(caseData, { isReporterAnswered: true }, { message: "The case says that you have answered.", focusId: "caseReplyHeading" })));
+      const mark = createButton("Mark as Answered", "btn-secondary", () => markMember
+        ? markMember(mark)
+        : updateCase(caseData, { isReporterAnswered: true }, { message: "The case says that you have answered.", focusId: "caseReplyHeading", drafts: [message.name] }));
+      actions.append(mark);
     }
     const warning = caseData.reporter && !to ? [createParagraph(`The sender of the report is unverified, so the address is left out: ${caseData.reporter.name}`, "response-notice response-notice-warn")] : [];
     // The case can have been open for a while
@@ -5033,7 +5018,7 @@
       }
       const { message, tone } = describeClosed(result, chosen);
       showToast(message, tone);
-      showCampaignReplyPrompt(chosen.filter((c) => result.closed.includes(c.caseId) && c.reportedBy && !c.reporterAnsweredAtUtc));
+      showCampaignReplyPrompt(chosen.filter((c) => result.closed.includes(c.caseId) && c.reportedBy));
       await loadCases();
       const refreshedCases = cachedCases.flatMap(casesForRow);
       // What is still open keeps its finding. Whoever closes it now has read that somebody has changed it.
@@ -5053,7 +5038,7 @@
         if (hasEarlierBatch) {
           // Drop cases already refused as modified in earlier batches so retry never bypasses colleague changes.
           for (const caseId of result.left) selectedCases.delete(caseId);
-          showCampaignReplyPrompt(chosen.filter((c) => result.closed.includes(c.caseId) && c.reportedBy && !c.reporterAnsweredAtUtc));
+          showCampaignReplyPrompt(chosen.filter((c) => result.closed.includes(c.caseId) && c.reportedBy));
           const reloaded = await loadCases();
           if (!currentPrincipal) return;
           if (reloaded) {
@@ -6033,6 +6018,7 @@
       assignedTo && ["Assigned", `Assigned to ${assignedTo}`],
       assignedTo === "" && ["Unassigned", "Unassigned"],
       reporterAnswered === "true" && ["Answered the reporter of", "Reporter answered"],
+      reporterAnswered === "false" && ["Undid the answer mark for", "Answer mark removed"],
       severity && ["Changed the severity of", `Severity ${severity.toLowerCase()}`],
       comment && status !== "Closed" && ["Added a note to", "Note added"]
     ].filter(Boolean);

@@ -736,12 +736,9 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     next = next.WithActivity(actor, $"Named {(named.Count == 1 ? "1 indicator" : $"{named.Count} indicators")} as malicious: {string.Join(", ", named.Select(i => i.DefangedValue))}", atUtc: now);
                 }
 
-                // If the case was already closed and its classification changed (e.g. FalsePositive -> TruePositive),
-                // any earlier reply told the reporter the old decision, so clear ReporterAnswer unless explicitly set.
-                var classificationChanged = current.Status == CaseStatus.Closed &&
-                    current.Resolution is { } previousResolution &&
-                    previousResolution.Classification != classification;
-                var updatedReporterAnswer = request.IsReporterAnswered is null && classificationChanged
+                // An acknowledgement while open cannot cover a decision that had not yet been made.
+                var needsFinalReply = current.Status != CaseStatus.Closed || current.Resolution?.Classification != classification;
+                var updatedReporterAnswer = request.IsReporterAnswered is null && needsFinalReply
                     ? null
                     : next.ReporterAnswer;
 

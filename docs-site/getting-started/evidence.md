@@ -1,10 +1,18 @@
 # Verification evidence
 
-What was tested for **v1.2.16** (on 31 December 2026), the observed results, and what remains untested.
+## Test Round 18
+
+On 31 December 2026 we ran the 1.2.16 Release build and the follow-up build locally with synthetic messages, an in-memory database and signed test SAML sessions. The shared Colima daemon was unavailable. We did not install the published image, connect a tenant, send mail or measure a real working week.
+
+- **First week.** Access control showed one administrator, two analysts, a detonation operator and a viewer. A stand-in submitted four reports as MIME with the playbook’s filename and external ID. Replaying the invoice returned its original case. A viewer selected Monday 28 December through Friday 1 January in UTC. At the time of the check, Reports showed four received, two confirmed threats, one no threat and one open. This tests the date filter and counts, not time saved.
+- **Employee contact.** The genuine invoice draft thanked the reporter. A phone-only click report had no reply address or reminder. On 1.2.16 marking an acknowledgement hid the need for a final reply. Repeated after the fix, closing cleared the mark, and undoing a mistaken final mark worked. Collapsing another reporter’s edited draft also lost the text on 1.2.16.
+- **Conflicting decisions.** Two analysts closed matching reports differently. The old address list combined decisions. The updated console showed the disagreement and excluded the open and differently classified reports from bulk actions. Reopening and correcting the mistaken decision produced an update draft. Reports counted one reopening and one changed decision.
+
+## Release 1.2.16 (31 December 2026)
 
 ## Automated checks
 
-For `v1.2.16`, every check below was run on a clean `git archive` checkout of the exact release commit via `scripts/verify-ci.sh`. In GitHub Actions, `.github/workflows/ci.yml` runs on pull requests and pushes to `main`, `.github/workflows/security-audit.yml` runs weekly and on demand, and `.github/workflows/release.yml` runs `scripts/smoke-container.sh` before publishing a release image:
+The checks below describe the 1.2.16 release. [GitHub CI](https://github.com/jusso-dev/ninelives/actions/runs/52913812849) passed all eight jobs. The shared Docker daemon was unavailable for a complete local run of `scripts/verify-ci.sh`. In GitHub Actions, `.github/workflows/ci.yml` runs on pull requests and pushes to `main`, `.github/workflows/security-audit.yml` runs weekly and on demand, and `.github/workflows/release.yml` runs `scripts/smoke-container.sh` before publishing a release image:
 
 | Check | Scope | Result |
 | :--- | :--- | :--- |
@@ -28,7 +36,7 @@ Run against fresh published-release installations following [Install it](/gettin
 | **Adversarial & security checks** | Tested live against `v1.1.0`: browser UI & HTML report XSS/Bidi encoding (held), CSV formula neutralization (held), 17 SSRF edge cases including decimal/hex/octal/IPv6-mapped/NAT64/6to4/WireServer/single-label/userinfo (all 17 blocked), chamber network isolation and 7 Squid SSRF blocks (held), 10 SAML attacks including XSW, replay, cross-browser login CSRF, XXE, expiry, wrong audience, and open-redirect `RelayState` (all held), cross-origin CSRF `Origin` check (blocked `403`), RBAC across all 4 roles and scoped API keys (held), 15-level nested `.eml` and 30 MiB zip bomb (bounded, never `Benign`), email HTML comment / zero-width / SVG / `data:` URI / padding checks (none called `Benign`), and modified/deleted-row SQLite backup restore refusal (refused exit `1`). Found and fixed 1 security issue in `v1.1.1`: authentication and RBAC now run before Minimal API JSON body binding so unauthenticated, revoked, or low-role callers receive `401`/`403` instead of `400` schema errors. |
 | **Crash recovery, outages, backup/restore & upgrade** | Across two `SIGKILL` crashes of `ninelives-api` (a `Terminating` chamber during a Kasm destroy outage and a 1-minute TTL chamber expiring while crashed), the startup reaper destroyed both sessions in `<1s` and wiped `accessUrl` in SQLite. Cyberbro/Microsoft outages degraded safely and recovered cleanly. Live `--backup -` and `--restore -` preserved data and the audit hash chain. Upgrading from a local pre-release `1.0.9` build to `1.1.0` preserved all cases, chambers, and the 61-entry hash chain. |
 
-When `v1.2.16` is tagged, `.github/workflows/release.yml` builds the `linux/amd64` container image (`ninelives:release-test`), runs `scripts/smoke-container.sh` against it, and only on success pushes and attests `ghcr.io/jusso-dev/ninelives:1.2.16`.
+For the `v1.2.16` tag, `.github/workflows/release.yml` builds the `linux/amd64` container image (`ninelives:release-test`), runs `scripts/smoke-container.sh` against it, and only on success pushes and attests `ghcr.io/jusso-dev/ninelives:1.2.16`.
 
 ## Test Round 17
 

@@ -72,14 +72,14 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
 1. **Download the release.** No Entire account is required; releases and container images are published on GitHub:
 
    ```bash
-   git clone --branch v1.2.9 --depth 1 https://github.com/jusso-dev/ninelives.git
+   git clone --branch v1.2.17 --depth 1 https://github.com/jusso-dev/ninelives.git
    cd ninelives
    ```
 
    Optionally verify the published container image before pulling it:
 
    ```bash
-   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.9 --repo jusso-dev/ninelives
+   gh attestation verify oci://ghcr.io/jusso-dev/ninelives:1.2.17 --repo jusso-dev/ninelives
    ```
 
 2. **Settings.** Copy the template, and keep it readable for you alone:
@@ -92,7 +92,7 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
    These are enough for the first start. Everything else in the template can wait:
 
    ```dotenv
-   NINELIVES_VERSION=1.2.9
+   NINELIVES_VERSION=1.2.17
    SECURITY_SESSION_ENCRYPTION_KEY_BASE64=<the output of the command above>
    # The name of the server. The addresses for the sign-in follow from it.
    NINELIVES_DOMAIN=soar.example.com
@@ -149,6 +149,12 @@ NineLives sends nothing to its authors. If your servers only reach the internet 
 7. **Connect** [Sentinel](/integrations/sentinel-soar), [Defender](/integrations/defender) and [threat intelligence](/actions/live-threat-intel) as you need them.
 
 8. **Before you give it to your team,** work through the [operations runbook](/getting-started/operations): the go-live checklist, monitoring, backup and upgrades.
+
+### First week with a reporting mailbox
+
+1. On Monday give one administrator **PlatformAdmin**, two investigators **SocAnalyst**, one browser operator **DetonationOperator** and a reporting lead **SocViewer** for read-only review. Assign the matching [app roles](/integrations/saml-entra-id) in your identity provider. The lead needs SocAnalyst instead to correct decisions. Keep **SoarAutomation** for the playbook. Ask each person to sign in and check their access. If a person cannot sign in, check their assignment and the role claim before changing defaults.
+2. Follow [Before you start](/integrations/sentinel-soar#_1-before-you-start) for the API key and [Playbook C](/integrations/sentinel-soar#playbook-c-emails-that-users-report-ninelives-reported-email-json) for a dedicated reporting mailbox. Test with a harmless message. Check the mailbox category and find the case by subject in **Cases**. If missing, check the playbook run, mailbox scope and key access. A retry with the same message ID should return the existing case.
+3. Have one analyst acknowledge the report and another close it and [send the final reply](/actions/investigation-cases#answer-a-reporter). On Friday [review the first week](/actions/reports#review-the-first-week) with the team.
 
 ### A certificate of your own
 

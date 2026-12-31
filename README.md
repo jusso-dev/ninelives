@@ -115,7 +115,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 ```bash
 cp .env.example .env
-# 1. Pin NINELIVES_VERSION=1.2.3 and set SECURITY_SESSION_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
+# 1. Pin NINELIVES_VERSION=1.2.17 and set SECURITY_SESSION_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
 # 2. Configure NINELIVES_DOMAIN, SAML2_* (Entra ID), SENTINEL_*, and the API of Kasm:
 #    KASM_ENABLED=true
 #    KASM_BASE_URL=https://kasm.example.com

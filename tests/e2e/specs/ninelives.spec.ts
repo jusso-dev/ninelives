@@ -1659,8 +1659,21 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.reload();
     await reply.getByRole('button', { name: 'Draft Reply' }).click();
     await expect(reply.getByLabel('Text')).toHaveValue('Hello Bo,\nthank you & good night');
+    // A denied clipboard write must not discard the only edited copy.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('Denied'); } } });
+    });
     await reply.getByRole('button', { name: 'Copy Reply' }).click();
-    await expect(page.locator('.toast').filter({ hasText: /cop(y|ied)/i }).first()).toBeVisible();
+    await expect(page.locator('.toast').filter({ hasText: 'Unable to copy reply.' })).toBeVisible();
+    await page.reload();
+    await reply.getByRole('button', { name: 'Draft Reply' }).click();
+    await expect(reply.getByLabel('Text')).toHaveValue('Hello Bo,\nthank you & good night');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.body.dataset.copied = text; } } });
+    });
+    await reply.getByRole('button', { name: 'Copy Reply' }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-copied', 'Hello Bo,\nthank you & good night');
+    await expect(page.locator('.toast').filter({ hasText: 'Reply copied to clipboard.' })).toBeVisible();
     await page.reload();
     await reply.getByRole('button', { name: 'Draft Reply' }).click();
     await expect(reply.getByLabel('Text')).toHaveValue(/^Hello,/);
@@ -2129,5 +2142,65 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#caseDrawerTitle')).toContainText('Keyboard Expiry Recovery Case');
     await expect(page.locator('#caseDrawerBody select[name="classification"]')).toHaveValue('TruePositive');
     await expect(page.locator('#caseDrawerBody textarea[name="finding"]')).toHaveValue('Mid-decision draft preserved across expiry.');
+  });
+
+  test('Campaign replies keep edits, separate decisions and reject stale marks', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'lead@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    const headers = { 'X-Requested-With': 'NineLives' };
+    const ids: string[] = [];
+    for (const name of ['pat', 'lee', 'mo', 'sam']) {
+      const mail = [
+        `From: ${name} <${name}@office.example>`, 'To: reports@office.example',
+        'Received: from a by b.eurprd04.prod.outlook.com with HTTPS; Mon, 21 Dec 2026 15:20:15 +0000',
+        'X-MS-Exchange-Organization-AuthAs: Internal',
+        'Subject: 3|a|b', 'Content-Type: multipart/mixed; boundary="r"', '',
+        '--r', 'Content-Type: text/plain', '', '', '--r', 'Content-Type: message/rfc822', '',
+        'From: notices@vendor.example', `To: ${name}@office.example`, 'Subject: Payroll reminder',
+        'Content-Type: text/plain', '', 'Please review your payroll details today.', '--r--', ''
+      ].join('\r\n');
+      const r = await page.request.post('/api/v1/artifacts/analyze?fileName=user-report.eml&runPhishingInspection=false', {
+        headers: { ...headers, 'Content-Type': 'message/rfc822' }, data: Buffer.from(mail)
+      });
+      expect(r.ok()).toBe(true);
+      ids.push((await r.json()).caseId);
+    }
+    async function close(id: string, classification: string) {
+      const data = { status: 'Closed', classification, comment: 'Checked with payroll' };
+      expect((await page.request.patch(`/api/v1/cases/${id}`, { headers, data })).ok()).toBe(true);
+    }
+    await close(ids[0], 'TruePositive');
+    await close(ids[1], 'FalsePositive');
+    await close(ids[2], 'TruePositive');
+    await page.goto(`/cases/${ids[0]}`);
+    const others = page.getByTestId('campaign-replies');
+    const mo = others.locator(`[data-campaign-reply-case="${ids[2]}"]`);
+    const draft = mo.getByRole('button', { name: 'Draft Reply' });
+    await draft.click();
+    await mo.locator('textarea').fill('Please call payroll before opening this.');
+    await draft.click();
+    await draft.click();
+    await expect(mo.locator('textarea')).toHaveValue('Please call payroll before opening this.');
+    await expect(others.getByTestId('copy-campaign-addresses-btn')).toHaveText('Copy 1 Verified Address');
+    await expect(others).toContainText('Different decisions');
+    await close(ids[2], 'FalsePositive');
+    await mo.getByRole('button', { name: 'Mark as Answered' }).click();
+    await expect(others.getByTestId('copy-campaign-addresses-btn')).toHaveCount(0);
+    await draft.click();
+    await expect(mo.locator('textarea')).toHaveValue(/it is not dangerous/);
+    await expect(mo).toContainText('Not answered yet');
+    // Only the newly matching decision is eligible. An earlier draft must not mark a different decision.
+    await close(ids[3], 'TruePositive');
+    await page.reload();
+    await others.getByTestId('mark-all-campaign-answered-btn').click();
+    await expect(others.locator(`[data-campaign-reply-case="${ids[3]}"]`)).toContainText('Answered by');
+    await expect(mo).toContainText('Not answered yet');
+    await expect(others.locator(`[data-campaign-reply-case="${ids[1]}"]`)).toContainText('Not answered yet');
+    const primary = page.getByTestId('reporter-reply');
+    await primary.getByRole('button', { name: 'Draft Reply' }).click();
+    await primary.getByRole('button', { name: 'Mark as Answered' }).click();
+    await primary.getByRole('button', { name: 'Undo Answered' }).click();
+    await expect(primary).not.toContainText('Answered by');
   });
 });

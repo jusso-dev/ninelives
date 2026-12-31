@@ -790,6 +790,28 @@ public sealed class DocumentedBehaviourTests
         }
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public async Task ClosingAfterAcknowledgement_RequiresFinalReplyUnlessSentWithDecision(bool? sentAtClose)
+    {
+        using var factory = new ApiFactory();
+        using var analyst = await SignInAsync(factory, NineLivesRoles.SocAnalyst);
+        var reported = await UploadAsync(analyst, factory, "user-report.eml", ReportedEmail("Ana", "Is this real?"), visits: false);
+        var url = $"/api/v1/cases/{reported.CaseId}";
+        using var receipt = await analyst.PatchAsJsonAsync(url, new UpdateCaseRequest { IsReporterAnswered = true }, NineLivesJsonContext.Default.UpdateCaseRequest);
+        receipt.EnsureSuccessStatusCode();
+        using var close = await analyst.PatchAsJsonAsync(url,
+            new UpdateCaseRequest(CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "Confirmed")
+            { IsReporterAnswered = sentAtClose }, NineLivesJsonContext.Default.UpdateCaseRequest);
+        close.EnsureSuccessStatusCode();
+        var saved = (await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetCaseAsync(reported.CaseId))!;
+        Assert.Contains(saved.Activity!, entry => entry.Summary == "Answered the reporter");
+        Assert.Equal(sentAtClose == true, saved.ReporterAnswer is not null);
+        var queue = await analyst.GetFromJsonAsync("/api/v1/cases/queue?status=all&needsFollowUp=reply", NineLivesJsonContext.Default.CaseQueueResponse);
+        Assert.Equal(sentAtClose != true, queue!.Cases.Any(c => c.CaseId == reported.CaseId));
+    }
+
     /// <summary>Forty newsletters in a morning get one finding, but nothing is closed that has changed since somebody saw the list.</summary>
     [Fact]
     public async Task SelectedCases_AreClosedTogetherUnlessSomebodyHasChangedThem()

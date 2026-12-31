@@ -444,7 +444,8 @@ public sealed record CampaignReporterReply(
     bool? IsReporterConfirmed,
     CaseStatus Status,
     CaseClassification? Classification,
-    ReporterReply Reply);
+    ReporterReply Reply,
+    int ActivityCount);
 
 public sealed record CampaignRepliesResponse(IReadOnlyList<CampaignReporterReply> Reporters, int Total, int UnansweredTotal = 0);
 

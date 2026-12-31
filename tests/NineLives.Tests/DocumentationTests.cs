@@ -21,6 +21,19 @@ public sealed partial class DocumentationTests
     private static readonly string Root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", ".."));
 
     [Fact]
+    public void ProductionInstall_UsesTheReleaseInTheChangelog()
+    {
+        var version = Regex.Match(Read("CHANGELOG.md"), @"(?m)^## (\d+\.\d+\.\d+) ").Groups[1].Value;
+        Assert.NotEmpty(version);
+        var guide = Read("docs-site/getting-started/quickstart.md");
+        Assert.Contains($"--branch v{version} ", guide, StringComparison.Ordinal);
+        Assert.Contains($"oci://ghcr.io/jusso-dev/ninelives:{version} ", guide, StringComparison.Ordinal);
+        Assert.Contains($"NINELIVES_VERSION={version}\n", guide.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains($"NINELIVES_VERSION={version}`", Read("docs-site/getting-started/operations.md"), StringComparison.Ordinal);
+        Assert.Contains($"NINELIVES_VERSION={version} ", Read("README.md"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void EverySetting_IsInTheReference()
     {
         var reference = Read("docs-site/reference/configuration.md");

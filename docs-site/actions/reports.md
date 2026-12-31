@@ -29,6 +29,19 @@ A click on a bar, on **Received** or on **Still open** shows those cases in the 
 - **Emails that several people reported** shows the campaigns. A report whose sender is unverified does not count, because anybody can send one with any name and subject.
 - **Where the cases came from** separates Microsoft Sentinel, uploaded files and what was entered by hand.
 
+## Review the first week
+
+On Friday choose **Other period** from Monday through Friday in UTC. Save the CSV and record the time. Check the reporting mailbox against the cases, including failures in the playbook. **Email or file** includes manual uploads too, so the source total alone cannot prove that every message arrived.
+
+Record how many reports still need a decision, the two median times and how many confirmed threats started as Benign or Unknown. In **Cases**, choose **Reply needed to reporter** and check the dates for outstanding final replies. Compare the same measures and working hours with a previous week if you have a baseline. A faster first look does not establish that a threat was contained. Without a baseline, keep this week for the next comparison.
+
+## When analysts disagree
+
+1. Choose a period covering the reviews. Look in **Emails that several people reported** for rows with both **True positive** and **No threat**. This is a reason to compare evidence. The same subject can occur in different messages and a destination can change.
+2. In **Cases**, select **All statuses**, search the subject and check the sender, attachments, links, time of inspection and **Seen before**. Compare the findings in **Activity**. Use the CSV and ledger for attribution. Only compare like evidence.
+3. Have a second analyst check the disputed cases. A person with `cases:update` can reopen a mistaken decision, record the evidence and close it again. Correct each affected case separately. Check **Reply needed to reporter** and send corrections in the mail client. Changing a case does not recall mail or undo a block.
+4. Agree on a short decision rule for the next shift, including which evidence requires escalation. Record the reason in the finding. Repeat the comparison next week and check earlier decisions in the ledger. Reports reflects current decisions, so save the original CSV before making corrections.
+
 ## What is not in it
 
 The report does not compare the people who work on the cases, and it does not name those who reported an email.

@@ -2,6 +2,13 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.17 (2026-12-31)
+
+- Closing a case after an acknowledgement now puts the final decision in **Reply needed to reporter**. An explicit `isReporterAnswered` on the closing request still wins. Earlier answers stay in Activity. **Undo Answered** corrects an accidental mark without recalling mail.
+- Campaign drafts keep edits in the current tab. Each report shows its decision, and bulk actions include only verified, unanswered reports closed with the same classification as the case being viewed. A changed case requires another look before it can be marked.
+- Installation, image verification and upgrade examples now agree on the release. The guides cover a first week, a phone-only click report and conflicting decisions.
+- No new settings, schema migration or playbook changes from 1.2.16. Refresh open consoles after upgrading. Check older closed cases manually for acknowledgements that preceded the decision. Existing marks are unchanged. The campaign replies API adds `activityCount`.
+
 ## 1.2.16 (2026-12-31)
 
 Patch release from Test Round 17 (auditing Round 16 fallout across 57 honest non-clicker reports in 7 languages, external report team contact & pre-export disclosure, and `Re-check Links` recovery on timed-out redirect chains; real-user journeys for an IT admin renewing expired secrets and certificates, a first-week analyst triaging 10 mixed emails, and a privacy officer fulfilling a 4-role Subject Access Request with selective erasure keeping one investigation case; and adversarial probes for a compromised employee mailbox flooding fake `"I clicked"` reports, a broken/dishonest Cyberbro stand-in, and personal-token one-click action links against running `v1.2.15`).

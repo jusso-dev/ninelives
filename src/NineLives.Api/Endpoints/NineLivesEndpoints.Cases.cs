@@ -467,7 +467,8 @@ public static partial class NineLivesEndpoints
                     other.Reporter?.IsConfirmed,
                     other.Status,
                     other.Resolution?.Classification,
-                    ReporterReply.For(other)))
+                    ReporterReply.For(other),
+                    other.Activity?.Count ?? 0))
                 .ToList();
             var otherTotal = Math.Max(replies.Count, totalMatches - 1);
             var unansweredTotal = await store.CountUnansweredCampaignCasesAsync(campaignKey, caseId, ct);
