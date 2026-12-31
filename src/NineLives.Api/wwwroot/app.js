@@ -2196,21 +2196,28 @@
     const others = document.createElement("section");
     others.className = "drawer-section campaign-replies hidden";
     others.dataset.testid = "campaign-replies";
-    loadCampaignReplies(caseData, others);
+    loadCampaignReplies(caseData.caseId, others);
     return [section, others];
   }
 
   /** Shows every other reporter in the same campaign so closing reports together still leaves each person an answer. */
-  async function loadCampaignReplies(parent, container, focusHeading = false) {
-    const caseId = parent.caseId;
+  async function loadCampaignReplies(caseId, container, focusHeading = false) {
     try {
       const found = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/same-email/replies`);
-      if (!found?.reporters?.length || !container.isConnected) return;
-      renderCampaignReplies(parent, container, found.reporters, found.total ?? found.reporters.length, found.unansweredTotal);
+      if (!container.isConnected) return;
+      if (!found?.reporters?.length) {
+        container.replaceChildren();
+        container.classList.add("hidden");
+        return;
+      }
+      renderCampaignReplies(caseId, container, found);
       container.classList.remove("hidden");
       if (focusHeading) container.querySelector("h3")?.focus({ preventScroll: true });
     } catch {
-      // Optional enhancement; the primary case's own reply above still works.
+      // A failed refresh must not leave the previous batch available for bulk actions.
+      if (focusHeading && container.isConnected) {
+        container.replaceChildren(createParagraph("Campaign replies could not be refreshed. Reopen the case to try again.", "response-notice response-notice-warn"));
+      }
     }
   }
 
@@ -2222,10 +2229,9 @@
     clearDrafts(item.caseId, `reply:${item.reply.text}`);
   }
 
-  function renderCampaignReplies(parent, container, reporters, totalCount = reporters.length, unansweredTotal = null) {
+  function renderCampaignReplies(caseId, container, { reporters, total: totalCount, unansweredTotal, parentClassification: decision }) {
     const waiting = reporters.filter((r) => !r.reply?.answered);
     const totalWaiting = unansweredTotal ?? waiting.length;
-    const decision = parent.resolution?.classification;
     const decisions = new Set([decision, ...reporters.map((r) => r.classification)].filter(Boolean));
     const verifiedWaiting = waiting.filter((r) => decision && r.classification === decision && r.reply?.to);
     const uniqueVerifiedAddresses = [...new Map(verifiedWaiting.map((r) => [r.reply.to.toLowerCase(), r.reply.to])).values()];
@@ -2269,7 +2275,7 @@
           if (!currentPrincipal) return;
           const left = verifiedWaiting.length - marked;
           showToast(`Marked ${pluralise(marked, "reporter")} as answered.${left ? ` ${left} could not be marked. Check their current decisions.` : ""}`, left ? "warn" : "ok");
-          await loadCampaignReplies(parent, container, true);
+          await loadCampaignReplies(caseId, container, true);
           await loadCases();
         }, "mark-all-campaign-answered-btn");
         bulkBar.appendChild(markAll);
@@ -2309,7 +2315,7 @@
             button.disabled = false;
             if (err.status !== 409) return;
           }
-          await loadCampaignReplies(parent, container, true);
+          await loadCampaignReplies(caseId, container, true);
           await loadCases();
         };
         const member = { caseId: item.caseId, reporter: item.reporter && { name: item.reporter }, reporterAnswer: item.reply.answered };

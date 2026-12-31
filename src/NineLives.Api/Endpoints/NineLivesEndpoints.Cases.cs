@@ -453,7 +453,7 @@ public static partial class NineLivesEndpoints
             var campaignKey = investigationCase.CampaignKey ?? SameEmail.CampaignKeyOf(investigationCase);
             if (campaignKey is null)
             {
-                return Results.Ok(new CampaignRepliesResponse([], 0));
+                return Results.Ok(new CampaignRepliesResponse([], 0, ParentClassification: investigationCase.Resolution?.Classification));
             }
 
             var (matches, totalMatches) = await store.FindCasesByCampaignKeyAsync(campaignKey, MaxSameEmail + 1, ct);
@@ -472,7 +472,7 @@ public static partial class NineLivesEndpoints
                 .ToList();
             var otherTotal = Math.Max(replies.Count, totalMatches - 1);
             var unansweredTotal = await store.CountUnansweredCampaignCasesAsync(campaignKey, caseId, ct);
-            return Results.Ok(new CampaignRepliesResponse(replies, otherTotal, unansweredTotal));
+            return Results.Ok(new CampaignRepliesResponse(replies, otherTotal, unansweredTotal, investigationCase.Resolution?.Classification));
         }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapPost("/api/v1/cases/{caseId}/same-email/close", async (

@@ -37,7 +37,7 @@ Record how many reports still need a decision, the two median times and how many
 
 ## When analysts disagree
 
-1. Choose a period covering the reviews. Look in **Emails that several people reported** for rows with both **True positive** and **No threat**. This is a reason to compare evidence. The same subject can occur in different messages and a destination can change.
+1. Choose the UTC dates when the disputed reports arrived. If the team reviewed last week's reports today, include last week. Look in **Emails that several people reported** for rows with both **True positive** and **No threat**. This is a reason to compare evidence. The same subject can occur in different messages and a destination can change.
 2. In **Cases**, select **All statuses**, search the subject and check the sender, attachments, links, time of inspection and **Seen before**. Compare the findings in **Activity**. Use the CSV and ledger for attribution. Only compare like evidence.
 3. Have a second analyst check the disputed cases. A person with `cases:update` can reopen a mistaken decision, record the evidence and close it again. Correct each affected case separately. Check **Reply needed to reporter** and send corrections in the mail client. Changing a case does not recall mail or undo a block.
 4. Agree on a short decision rule for the next shift, including which evidence requires escalation. Record the reason in the finding. Repeat the comparison next week and check earlier decisions in the ledger. Reports reflects current decisions, so save the original CSV before making corrections.

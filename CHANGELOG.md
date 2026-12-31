@@ -7,7 +7,7 @@ What changes for the people who run NineLives, use its API or act on its verdict
 - Closing a case after an acknowledgement now puts the final decision in **Reply needed to reporter**. An explicit `isReporterAnswered` on the closing request still wins. Earlier answers stay in Activity. **Undo Answered** corrects an accidental mark without recalling mail.
 - Campaign drafts keep edits in the current tab. Each report shows its decision, and bulk actions include only verified, unanswered reports closed with the same classification as the case being viewed. A changed case requires another look before it can be marked.
 - Installation, image verification and upgrade examples now agree on the release. The guides cover a first week, a phone-only click report and conflicting decisions.
-- No new settings, schema migration or playbook changes from 1.2.16. Refresh open consoles after upgrading. Check older closed cases manually for acknowledgements that preceded the decision. Existing marks are unchanged. The campaign replies API adds `activityCount`.
+- No new settings, schema migration or playbook changes from 1.2.16. Refresh open consoles after upgrading. Check older closed cases manually for acknowledgements that preceded the decision. Existing marks are unchanged. The campaign replies API adds `activityCount` and `parentClassification` so a refreshed list reflects corrections made while the drawer was open.
 
 ## 1.2.16 (2026-12-31)
 

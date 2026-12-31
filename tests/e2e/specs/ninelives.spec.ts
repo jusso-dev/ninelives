@@ -2184,13 +2184,24 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(mo.locator('textarea')).toHaveValue('Please call payroll before opening this.');
     await expect(others.getByTestId('copy-campaign-addresses-btn')).toHaveText('Copy 1 Verified Address');
     await expect(others).toContainText('Different decisions');
+    // A colleague corrects both cases while the original drawer and sibling draft are still open.
+    await close(ids[0], 'FalsePositive');
     await close(ids[2], 'FalsePositive');
     await mo.getByRole('button', { name: 'Mark as Answered' }).click();
-    await expect(others.getByTestId('copy-campaign-addresses-btn')).toHaveCount(0);
+    await expect(others.getByTestId('copy-campaign-addresses-btn')).toHaveText('Copy 2 Verified Addresses');
+    await expect(others).not.toContainText('Different decisions');
+    await expect(others).toContainText('closed as false positive');
     await draft.click();
     await expect(mo.locator('textarea')).toHaveValue(/it is not dangerous/);
     await expect(mo).toContainText('Not answered yet');
+    // Reopening clears the parent decision. A second conflict must remove the old bulk controls.
+    expect((await page.request.patch(`/api/v1/cases/${ids[0]}`, { headers, data: { status: 'Open' } })).ok()).toBe(true);
+    expect((await page.request.patch(`/api/v1/cases/${ids[2]}`, { headers, data: { comment: 'Checking again' } })).ok()).toBe(true);
+    await mo.getByRole('button', { name: 'Mark as Answered' }).click();
+    await expect(others.getByTestId('copy-campaign-addresses-btn')).toHaveCount(0);
+    await expect(mo).toContainText('Not answered yet');
     // Only the newly matching decision is eligible. An earlier draft must not mark a different decision.
+    await close(ids[0], 'TruePositive');
     await close(ids[3], 'TruePositive');
     await page.reload();
     await others.getByTestId('mark-all-campaign-answered-btn').click();

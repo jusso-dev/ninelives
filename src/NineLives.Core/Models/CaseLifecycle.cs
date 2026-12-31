@@ -447,7 +447,11 @@ public sealed record CampaignReporterReply(
     ReporterReply Reply,
     int ActivityCount);
 
-public sealed record CampaignRepliesResponse(IReadOnlyList<CampaignReporterReply> Reporters, int Total, int UnansweredTotal = 0);
+public sealed record CampaignRepliesResponse(
+    IReadOnlyList<CampaignReporterReply> Reporters,
+    int Total,
+    int UnansweredTotal = 0,
+    CaseClassification? ParentClassification = null);
 
 /// <summary>Gives cases of the queue to somebody, optionally with one shared handover note. Whoever does that has not looked at them.</summary>
 /// <param name="AssignedTo">Empty for nobody.</param>
