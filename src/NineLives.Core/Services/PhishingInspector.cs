@@ -474,9 +474,10 @@ public sealed class PhishingInspector : IPhishingInspector
                 BlockedReason: reason);
         }
 
-        // Personal one-click state-changing links (unsubscribe, workflow approval, password reset, meeting RSVP) carrying
-        // a query token/parameter or path token are never fetched automatically so NineLives does not act in the
-        // recipient's name or burn a single-use token. URL heuristics still run and Benign is lifted to Unknown.
+        // Recognized personal one-click state-changing link patterns (unsubscribe, workflow approval, password reset,
+        // meeting RSVP) carrying a query parameter or opaque path token are skipped during automatic fetching so
+        // NineLives avoids acting on those recognized patterns or burning their tokens. URL heuristics still run and
+        // Benign is lifted to Unknown; unrecognized custom URL patterns may still be fetched like any other link.
         if (Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsedInitial) && IsPersonalActionLink(parsedInitial))
         {
             findings.Add($"The link {PersonalActionNotice} (unsubscribe, approval, password reset, or meeting reply), so it was not opened automatically and what is there {AnalysisGap.Marker}.");
@@ -781,10 +782,32 @@ public sealed class PhishingInspector : IPhishingInspector
         return false;
     }
 
-    private static bool LooksLikePathToken(string segment) =>
-        segment.Length >= 12 &&
-        !segment.Contains('.', StringComparison.Ordinal) &&
-        segment.Any(char.IsAsciiDigit);
+    private static bool LooksLikePathToken(string segment)
+    {
+        if (segment.Length < 12)
+        {
+            return false;
+        }
+
+        // Exclude ordinary static web/document page names (e.g. /unsubscribe/index.html or /approval/policy.pdf),
+        // while recognizing opaque alphabetic tokens (/reset-password/abcdefghijklmnop), JWT/dotted tokens
+        // (/magic-link/header.payload.signature), hex/UUID tokens, and high-entropy slugs.
+        var lastDot = segment.LastIndexOf('.');
+        if (lastDot > 0 && StaticPageExtensions.Contains(segment[lastDot..]))
+        {
+            return false;
+        }
+
+        return !segment.Contains('-', StringComparison.Ordinal)
+            || segment.Length >= 16
+            || segment.Any(char.IsAsciiDigit);
+    }
+
+    private static readonly FrozenSet<string> StaticPageExtensions = FrozenSet.ToFrozenSet(
+    [
+        ".html", ".htm", ".php", ".asp", ".aspx", ".jsp", ".css", ".js",
+        ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".pdf", ".txt", ".xml", ".json"
+    ], StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenSet<string> PersonalActionPathSegments = FrozenSet.ToFrozenSet(
     [

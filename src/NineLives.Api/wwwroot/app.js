@@ -3606,7 +3606,7 @@
       }
 
       const exportNote = createParagraph(
-        "Export Without Notes leaves out analyst notes, history, earlier decisions, and raw hidden HTML text, but still includes the case ID, the configured external report contact (or your sign-in address), verdict, evidence, Defender user/device sightings, and mailbox-copy recipients — review before sharing outside the team.",
+        "Export Without Notes leaves out analyst notes, history, earlier decisions, and raw hidden HTML text, but still includes the case ID, the configured external report contact (or, if unset, the exporter, creator, assignee, closing analyst, and action operators), verdict, evidence, Defender user/device sightings, and mailbox-copy recipients — review before sharing outside the team.",
         "muted"
       );
       exportNote.dataset.testid = "external-export-note";

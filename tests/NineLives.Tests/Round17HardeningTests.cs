@@ -98,6 +98,8 @@ public sealed class Round17HardeningTests
     [InlineData("Kliknąłem w przycisk Zgłoś phishing.")]
     [InlineData("Mijn manager vroeg of ik heb geklikt.")]
     [InlineData("Me preguntó si hice clic en el enlace.")]
+    [InlineData("Opened anything? No.")]
+    [InlineData("Has anyone clicked this link?")]
     [InlineData("Nie kliknąłem w link i nie otworzyłem załącznika.")]
     public void ReporterInteraction_DoesNotFalseAlarmOnHonestReportingAndMailClientNotes(string message)
     {
@@ -128,6 +130,15 @@ public sealed class Round17HardeningTests
     [InlineData("Ich habe auf den Link geklickt und wäre dankbar für Hilfe.")]
     [InlineData("Falls es wichtig ist: ich habe auf den Link geklickt.")]
     [InlineData("J'ai cliqué sur le lien et j'ai cliqué sur Signaler.")]
+    [InlineData("Can you help because I clicked the link and entered my password?")]
+    [InlineData("Is it bad that I clicked the link?")]
+    [InlineData("What should I do now that I clicked the link?")]
+    [InlineData("My manager asked if I clicked it and I told her I entered my password.")]
+    [InlineData("I clicked the Block link in the email.")]
+    [InlineData("I opened the email attachment.")]
+    [InlineData("Ich habe die E-Mail und den Anhang geöffnet.")]
+    [InlineData("Ik heb de mail en de bijlage geopend.")]
+    [InlineData("Ho inserito la password e il capo ha chiesto se qualcuno ha cliccato.")]
     [InlineData("Kliknąłem w link i wpisałem swoje hasło.")]
     public void ReporterInteraction_StillCatchesAllRealClickersAcrossSevenLanguages(string message)
     {
@@ -253,6 +264,72 @@ public sealed class Round17HardeningTests
             Assert.Equal(ThreatVerdict.Benign, refreshed.Verdict);
             Assert.Equal(200, refreshed.HttpStatusCode);
             Assert.DoesNotContain(refreshed.Findings, AnalysisGap.IsIn);
+        }
+        finally
+        {
+            CleanupDb(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task RecheckCaseLinks_PrioritizesUnvisitedUrlAheadOfTenIncompleteUrls()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"ninelives-r17-starve-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SqliteAuditAndCaseStore(
+                Options.Create(new StorageOptions { SqliteConnectionString = $"Data Source={dbPath};Cache=Shared", AuditLogExportPath = string.Empty }),
+                new AuditHashChain(),
+                NullLogger<SqliteAuditAndCaseStore>.Instance);
+            await store.InitializeAsync();
+
+            var ssrf = new SsrfGuard(dnsResolver: (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+            var calledUrls = new List<string>();
+            var inspector = new PhishingInspector(ssrf, (_, _) => new DelegateHandler(req =>
+            {
+                calledUrls.Add(req.RequestUri!.AbsoluteUri);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<!doctype html><html><body>OK</body></html>", Encoding.UTF8, "text/html")
+                };
+            }));
+
+            var iocExtractor = new IocExtractor();
+            var workflow = new DetonationWorkflowService(
+                iocExtractor,
+                inspector,
+                new StaticArtifactAnalyzer(iocExtractor),
+                new DisabledCyberbroClient(),
+                new DisabledNekoOrchestrator(),
+                new DisabledSentinelClient(),
+                new DisabledDefenderClient(),
+                new IndicatorPolicy(ssrf, Options.Create(new DefenderOptions()), Options.Create(new SentinelOptions())),
+                store,
+                Options.Create(new NineLivesSecurityOptions()),
+                Options.Create(new SentinelOptions()),
+                NullLogger<DetonationWorkflowService>.Instance);
+
+            var now = DateTimeOffset.UtcNow;
+            var incompleteUrls = Enumerable.Range(1, 10).Select(i => $"https://slow{i}.example.com/p").ToList();
+            var eleventhUnvisited = "https://eleventh.example.com/new";
+            var allIocs = incompleteUrls.Append(eleventhUnvisited)
+                .Select(u => new ExtractedIoc(IocType.Url, u, CaseExplainer.Defang(u)))
+                .ToList();
+            var incompleteResults = incompleteUrls.Select(u => new PhishingInspectionResult(
+                u, null, [u], ["93.184.216.34"], null, null, null, null, false, 0,
+                [$"Request timed out, so {AnalysisGap.Marker}."], 0, ThreatVerdict.Unknown, now)).ToList();
+
+            var existing = new InvestigationCase(
+                "CASE-20261231-R17STR01", "Eleven links", "Manual", null, null, null, null, null, "Low", CaseStatus.Open,
+                "analyst@corp.example", now, now, 0, ThreatVerdict.Unknown, string.Join('\n', incompleteUrls.Append(eleventhUnvisited)),
+                allIocs, incompleteResults, [], null, [], TriagedAtUtc: now);
+            await store.SaveCaseAsync(existing);
+
+            var principal = new AuthenticatedPrincipal("analyst@corp.example", "analyst@corp.example", "Analyst", [NineLivesRoles.SocAnalyst], "SAML2", "sid-r17s", now, now.AddHours(1));
+            var updated = await workflow.RecheckCaseLinksAsync(existing.CaseId, principal, "127.0.0.1");
+
+            Assert.NotNull(updated);
+            Assert.Contains(eleventhUnvisited, calledUrls);
         }
         finally
         {
@@ -423,6 +500,8 @@ public sealed class Round17HardeningTests
     [InlineData("https://workflow.vendor.example/approve?request=42&token=SECRET_2")]
     [InlineData("https://id.vendor.example/reset-password?code=SECRET_3")]
     [InlineData("https://id.vendor.example/reset-password/9f8a7b6c5d4e3f2a")]
+    [InlineData("https://id.vendor.example/reset-password/abcdefghijklmnop")]
+    [InlineData("https://id.vendor.example/magic-link/header.payload.signature")]
     [InlineData("https://cal.vendor.example/rsvp?invite=77&response=accept&key=SECRET_4")]
     [InlineData("https://app.vendor.example/link?action=approve&id=99")]
     public async Task PhishingInspector_DoesNotAutoFetchPersonalActionLinks_AndMarksUnknownNotChecked(string actionUrl)

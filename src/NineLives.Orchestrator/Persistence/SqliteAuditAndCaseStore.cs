@@ -2322,173 +2322,42 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         var cases = new List<CaseSummary>();
+        // Confirmed colleagues who affirmatively report clicking, opening/downloading/running, entering credentials,
+        // or paying/wiring receive a 75-point priority floor (and other unanswered colleague notes a 60-point floor),
+        // capped at 3 active cases per reporter (clickers first, then newest) so low-risk flood reports cannot
+        // monopolize the urgency floor. Computing the quota once in C# uses the full 7-language ReporterInteraction
+        // matcher (including for pre-v1.2.15 rows) and avoids compiling nested SQL expression trees on every queue poll.
+        var urgencyRiskSql = "risk_score";
+        if (query.MostUrgentFirst)
+        {
+            var (clickerFloorIds, noteFloorIds) = await LoadUrgentReporterFloorIdsAsync(connection, ct).ConfigureAwait(false);
+            if (clickerFloorIds.Count > 0 && noteFloorIds.Count > 0)
+            {
+                var clickerParam = Bind(SerializeStringArray(clickerFloorIds));
+                var noteParam = Bind(SerializeStringArray(noteFloorIds));
+                urgencyRiskSql = $"max(risk_score, iif(cases.case_id IN (SELECT value FROM json_each({clickerParam})), 75, iif(cases.case_id IN (SELECT value FROM json_each({noteParam})), 60, 0)))";
+            }
+            else if (clickerFloorIds.Count > 0)
+            {
+                var clickerParam = Bind(SerializeStringArray(clickerFloorIds));
+                urgencyRiskSql = $"max(risk_score, iif(cases.case_id IN (SELECT value FROM json_each({clickerParam})), 75, 0))";
+            }
+            else if (noteFloorIds.Count > 0)
+            {
+                var noteParam = Bind(SerializeStringArray(noteFloorIds));
+                urgencyRiskSql = $"max(risk_score, iif(cases.case_id IN (SELECT value FROM json_each({noteParam})), 60, 0))";
+            }
+        }
+
         await using (var select = connection.CreateCommand())
         {
-            // Confirmed colleagues who affirmatively report clicking, opening/downloading/running, entering credentials,
-            // or paying/wiring receive a 75-point priority floor even when a holiday link is already dead (risk_score = 0).
-            // v1.2.15+ reports precompute $.reporter.reportedInteraction via ReporterInteraction.WasReported (handling
-            // bottom-posting, inline replies between '>' lines, phone replies, Outlook blocks, and all 7 supported
-            // languages); older rows without reportedInteraction fall back to the SQL matcher below.
-            const string reporterInteractionSql = """
-                (json_extract(payload_json, '$.reporter.isConfirmed') = 1
-                 AND json_extract(payload_json, '$.reporter.message') IS NOT NULL
-                 AND json_extract(payload_json, '$.reporterAnswer') IS NULL
-                 AND CASE
-                     WHEN json_extract(payload_json, '$.reporter.reportedInteraction') IS NOT NULL
-                         THEN json_extract(payload_json, '$.reporter.reportedInteraction') = 1
-                     ELSE EXISTS (
-                    SELECT 1
-                    FROM (
-                        SELECT iif(ltrim(r, ' ' || char(9) || char(10)) LIKE '>%', '',
-                            substr(r, 2, max(0, min(
-                                length(r) + 1,
-                                iif(instr(r, char(10) || '>') > 0, instr(r, char(10) || '>'), length(r) + 1),
-                                iif(instr(r, char(10) || ' >') > 0, instr(r, char(10) || ' >'), length(r) + 1),
-                                iif(instr(r, char(10) || '  >') > 0, instr(r, char(10) || '  >'), length(r) + 1),
-                                iif(instr(r, char(10) || char(9) || '>') > 0, instr(r, char(10) || char(9) || '>'), length(r) + 1),
-                                iif(instr(r, char(10) || '-----') > 0, instr(r, char(10) || '-----'), length(r) + 1),
-                                iif(instr(r, char(10) || '_____') > 0, instr(r, char(10) || '_____'), length(r) + 1),
-                                iif(instr(r, char(10) || 'from:') > 0, instr(r, char(10) || 'from:'), length(r) + 1),
-                                iif(instr(r, char(10) || 'begin forwarded message:') > 0, instr(r, char(10) || 'begin forwarded message:'), length(r) + 1),
-                                iif(instr(r, char(10) || 'on ') > 0
-                                    AND (substr(r, instr(r, char(10) || 'on ') + 1) LIKE 'on %wrote:' || char(10) || '%'
-                                         OR substr(r, instr(r, char(10) || 'on ') + 1) LIKE 'on %wrote: ' || char(10) || '%')
-                                    AND instr(substr(r, instr(r, char(10) || 'on ') + 1), char(10))
-                                        >= iif(instr(substr(r, instr(r, char(10) || 'on ') + 1), 'wrote:') > 0,
-                                               instr(substr(r, instr(r, char(10) || 'on ') + 1), 'wrote:'),
-                                               length(r) + 1),
-                                    instr(r, char(10) || 'on '),
-                                    length(r) + 1)
-                            ) - 2))) AS m
-                        FROM (
-                            SELECT char(10) || replace(replace(replace(lower(json_extract(payload_json, '$.reporter.message')), char(13) || char(10), char(10)), char(13), char(10)), char(8217), '''') AS r
-                        )
-                    )
-                    WHERE
-                        ((m LIKE 'clicked %'
-                          OR m LIKE '% i clicked%'
-                          OR m LIKE '% accidentally clicked%'
-                          OR m LIKE '% already clicked%'
-                          OR m LIKE '% just clicked%'
-                          OR m LIKE '% have clicked%'
-                          OR m LIKE '% i''ve clicked%'
-                          OR m LIKE '% clicked the%'
-                          OR m LIKE '% clicked on%'
-                          OR m LIKE '% clicked it%'
-                          OR m LIKE '% clicked this%'
-                          OR m LIKE '% clicked that%')
-                         AND NOT (m LIKE '%did not click%'
-                               OR m LIKE '%didn''t click%'
-                               OR m LIKE '%have not click%'
-                               OR m LIKE '%haven''t click%'
-                               OR m LIKE '%never click%'
-                               OR m LIKE '%not clicked%'
-                               OR m LIKE '%don''t click%'
-                               OR m LIKE '%do not click%'
-                               OR m LIKE '%without clicking%'))
-                        OR ((m LIKE 'opened %'
-                          OR m LIKE '% i opened%'
-                          OR m LIKE '% accidentally opened%'
-                          OR m LIKE '% already opened%'
-                          OR m LIKE '% just opened%'
-                          OR m LIKE '% have opened%'
-                          OR m LIKE '% i''ve opened%'
-                          OR m LIKE '% opened the%'
-                          OR m LIKE '% opened it%'
-                          OR m LIKE '% opened this%'
-                          OR m LIKE '% i downloaded%'
-                          OR m LIKE '% downloaded the%'
-                          OR m LIKE '% downloaded it%'
-                          OR m LIKE '% i ran %'
-                          OR m LIKE '% ran the%')
-                         AND NOT (m LIKE '%did not open%'
-                               OR m LIKE '%didn''t open%'
-                               OR m LIKE '%have not open%'
-                               OR m LIKE '%haven''t open%'
-                               OR m LIKE '%never open%'
-                               OR m LIKE '%not opened%'
-                               OR m LIKE '%did not download%'
-                               OR m LIKE '%didn''t download%'
-                               OR m LIKE '%have not download%'
-                               OR m LIKE '%haven''t download%'
-                               OR m LIKE '%never download%'
-                               OR m LIKE '%not downloaded%'))
-                        OR ((m LIKE '%entered my%'
-                          OR m LIKE '%typed my%'
-                          OR m LIKE '%gave my password%'
-                          OR m LIKE '%gave them my%'
-                          OR m LIKE '%put in my password%'
-                          OR m LIKE '%submitted my%'
-                          OR m LIKE '%i signed in%'
-                          OR m LIKE '%signed in to%'
-                          OR m LIKE '%signed into%'
-                          OR m LIKE '%i logged in%'
-                          OR m LIKE '%logged in to%'
-                          OR m LIKE '%logged into%'
-                          OR (m LIKE '%my password%'
-                              AND (m LIKE '%enter%' OR m LIKE '%typ%' OR m LIKE '%put%' OR m LIKE '%gav%' OR m LIKE '%submit%' OR m LIKE '%sent%')))
-                         AND NOT (m LIKE '%did not enter%'
-                               OR m LIKE '%didn''t enter%'
-                               OR m LIKE '%have not enter%'
-                               OR m LIKE '%haven''t enter%'
-                               OR m LIKE '%never enter%'
-                               OR m LIKE '%not enter%'
-                               OR m LIKE '%did not sign in%'
-                               OR m LIKE '%didn''t sign in%'
-                               OR m LIKE '%did not log in%'
-                               OR m LIKE '%didn''t log in%'))
-                        OR ((m LIKE '%i paid%'
-                          OR m LIKE '%we paid%'
-                          OR m LIKE '%already paid%'
-                          OR m LIKE '%i wired%'
-                          OR m LIKE '%we wired%'
-                          OR m LIKE '%already wired%'
-                          OR m LIKE '%i transferred%'
-                          OR m LIKE '%we transferred%'
-                          OR m LIKE '%sent the payment%'
-                          OR m LIKE '%sent the money%'
-                          OR m LIKE '%paid the invoice%')
-                         AND NOT (m LIKE '%did not pay%'
-                               OR m LIKE '%didn''t pay%'
-                               OR m LIKE '%have not paid%'
-                               OR m LIKE '%haven''t paid%'
-                               OR m LIKE '%not paid%'
-                               OR m LIKE '%did not wire%'
-                               OR m LIKE '%didn''t wire%'
-                               OR m LIKE '%not wired%'))
-                 )
-                 END)
-                """;
-            // Cap the per-reporter urgency floor (75 for affirmative interaction, 60 for colleague message) to at most 3
-            // active cases per reporter (their 3 newest) so a hijacked employee mailbox flooding fake "I clicked" reports
-            // cannot push another colleague's real urgent report off page 1.
-            const int maxUrgentCasesPerReporter = 3;
-            var urgentQuotaCte = query.MostUrgentFirst
-                ? $"""
-                    reporter_urgent_quota AS (
-                        SELECT case_id FROM (
-                            SELECT case_id,
-                                   ROW_NUMBER() OVER (
-                                       PARTITION BY lower(coalesce(json_extract(payload_json, '$.reporter.address'), json_extract(payload_json, '$.reporter.name'), case_id))
-                                       ORDER BY iif({reporterInteractionSql}, 0, 1), created_at_utc DESC, case_id DESC
-                                   ) AS r_rank
-                            FROM cases
-                            WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')
-                              AND json_extract(payload_json, '$.reporter.isConfirmed') = 1
-                              AND json_extract(payload_json, '$.reporter.message') IS NOT NULL
-                              AND json_extract(payload_json, '$.reporterAnswer') IS NULL
-                        ) WHERE r_rank <= {maxUrgentCasesPerReporter}
-                    )
-                    """
-                : null;
-            var withinReporterQuota = "cases.case_id IN (SELECT case_id FROM reporter_urgent_quota)";
             // The case ID settles ties, so a page boundary never repeats or skips a case.
             var order = query.OldestFirst ? "created_at_utc, case_id" : query.OldestChangeFirst ? "updated_at_utc, case_id" : query.MostUrgentFirst
                 ? $"""
                   json_extract(payload_json, '$.assignedTo') IS NOT NULL,
                   iif(json_extract(payload_json, '$.isSeverityChosen'), CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END,
                       iif(json_extract(payload_json, '$.source') = 'MicrosoftSentinel' AND json_extract(payload_json, '$.severity') = 'High', 0, 1)),
-                  max(risk_score, iif({withinReporterQuota} AND {reporterInteractionSql}, 75, iif({withinReporterQuota} AND {wordsOfColleague} AND json_extract(payload_json, '$.reporterAnswer') IS NULL, 60, 0))) DESC,
+                  {urgencyRiskSql} DESC,
                   json_extract(payload_json, '$.reporter.message') IS NULL OR json_extract(payload_json, '$.reporterAnswer') IS NOT NULL,
                   CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
                   created_at_utc, case_id
@@ -2613,7 +2482,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             var pageOffset = Bind(Math.Max(query.Offset, 0));
             select.CommandText = groupCampaigns
                 ? $"""
-                    WITH {(urgentQuotaCte is null ? string.Empty : $"{urgentQuotaCte},\n")}ranked AS (
+                    WITH ranked AS (
                         SELECT case_id,
                                ({campaignBucketSql}) AS campaign_bucket,
                                coalesce(json_extract(payload_json, '$.reporter.isConfirmed'), 0) AS is_confirmed_reporter,
@@ -2640,7 +2509,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     LIMIT {pageLimit} OFFSET {pageOffset};
                     """
                 : $"""
-                    {(urgentQuotaCte is null ? string.Empty : $"WITH {urgentQuotaCte}\n")}SELECT {columnsSql},
+                    SELECT {columnsSql},
                            1,
                            NULL,
                            NULL
@@ -3520,6 +3389,104 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         return directory;
+    }
+
+    private static async Task<(List<string> ClickerIds, List<string> NoteIds)> LoadUrgentReporterFloorIdsAsync(
+        SqliteConnection connection,
+        CancellationToken ct)
+    {
+        const int maxUrgentCasesPerReporter = 3;
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT case_id,
+                   lower(coalesce(json_extract(payload_json, '$.reporter.address'), json_extract(payload_json, '$.reporter.name'), case_id)),
+                   json_extract(payload_json, '$.reporter.reportedInteraction'),
+                   json_extract(payload_json, '$.reporter.message')
+            FROM cases
+            WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')
+              AND json_extract(payload_json, '$.reporter.isConfirmed') = 1
+              AND json_extract(payload_json, '$.reporter.message') IS NOT NULL
+              AND json_extract(payload_json, '$.reporterAnswer') IS NULL
+            ORDER BY created_at_utc DESC, case_id DESC;
+            """;
+
+        var byReporter = new Dictionary<string, List<(string CaseId, bool IsClicker)>>(StringComparer.Ordinal);
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var caseId = reader.GetString(0);
+            var reporterKey = reader.IsDBNull(1) ? caseId : reader.GetString(1);
+            var isClicker = !reader.IsDBNull(2)
+                ? reader.GetInt64(2) == 1
+                : !reader.IsDBNull(3) && ReporterInteraction.WasReported(reader.GetString(3));
+
+            if (!byReporter.TryGetValue(reporterKey, out var list))
+            {
+                list = [];
+                byReporter[reporterKey] = list;
+            }
+
+            list.Add((caseId, isClicker));
+        }
+
+        var clickerIds = new List<string>();
+        var noteIds = new List<string>();
+        foreach (var items in byReporter.Values)
+        {
+            var taken = 0;
+            // Prioritize affirmative clicker/interaction reports ahead of ordinary colleague notes within the 3-case cap.
+            foreach (var item in items)
+            {
+                if (!item.IsClicker)
+                {
+                    continue;
+                }
+
+                clickerIds.Add(item.CaseId);
+                if (++taken >= maxUrgentCasesPerReporter)
+                {
+                    break;
+                }
+            }
+
+            if (taken >= maxUrgentCasesPerReporter)
+            {
+                continue;
+            }
+
+            foreach (var item in items)
+            {
+                if (item.IsClicker)
+                {
+                    continue;
+                }
+
+                noteIds.Add(item.CaseId);
+                if (++taken >= maxUrgentCasesPerReporter)
+                {
+                    break;
+                }
+            }
+        }
+
+        return (clickerIds, noteIds);
+    }
+
+    private static string SerializeStringArray(IReadOnlyList<string> values)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartArray();
+            foreach (var value in values)
+            {
+                writer.WriteStringValue(value);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
     }
 
     public void Dispose()

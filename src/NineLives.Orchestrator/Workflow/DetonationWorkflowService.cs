@@ -1628,16 +1628,18 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         var inspectedByUrl = existing.PhishingInspections
             .GroupBy(p => p.OriginalUrl, IndicatorComparer.Instance)
             .ToDictionary(g => g.Key, g => g.Last(), IndicatorComparer.Instance);
-        // Prioritize both unvisited URLs and previously incomplete/failed inspections (timeouts, DNS/connection errors,
-        // or unfinished redirect chains) so clicking "Re-check Links" retries failed hops even when other links are unvisited,
-        // while excluding deliberately skipped personal one-click action links so they never block cloaking re-checks of other URLs.
+        // Select unvisited URLs ahead of previously incomplete/failed inspections (timeouts, DNS/connection errors,
+        // or unfinished redirect chains) so repeated re-checks always make progress through unvisited links while
+        // also retrying incomplete links in the same batch (up to 10), excluding deliberately skipped personal action links.
         static bool IsIncompleteInspection(PhishingInspectionResult result) =>
             result.BlockedReason is null &&
             !PhishingInspector.IsPersonalActionSkipped(result) &&
             (result.HttpStatusCode == 0 || result.Findings.Any(AnalysisGap.IsIn));
-        var priorityTargets = allUrlIocs
-            .Where(ioc => !inspectedByUrl.TryGetValue(ioc.Value, out var prev) || IsIncompleteInspection(prev))
+        var unvisitedTargets = allUrlIocs.Where(ioc => !inspectedByUrl.ContainsKey(ioc.Value)).ToList();
+        var incompleteTargets = allUrlIocs
+            .Where(ioc => inspectedByUrl.TryGetValue(ioc.Value, out var prev) && IsIncompleteInspection(prev))
             .ToList();
+        var priorityTargets = unvisitedTargets.Concat(incompleteTargets).ToList();
         var targets = CollectDistinctUrls(null, priorityTargets.Count > 0 ? priorityTargets : allUrlIocs);
         var inspections = await InspectUrlsAsync(targets, ct).ConfigureAwait(false);
         await AuditBlockedLinksAsync(caseId, inspections, principal, sourceIp).ConfigureAwait(false);
@@ -1711,7 +1713,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         foreach (var block in targets)
         {
             // Defender has one entry for an indicator, whoever has asked for it
-            var keptFor = await FindOtherCaseWithBlockAsync(caseId, block.Value, now, CancellationToken.None).ConfigureAwait(false);
+            var keptFor = await FindOtherCaseWithBlockAsync(caseId, block.Value, block.IndicatorId, now, CancellationToken.None).ConfigureAwait(false);
             results.Add((block, keptFor, keptFor is null ? await _defenderClient.UnblockAsync(block.IndicatorId!).ConfigureAwait(false) : null));
         }
 
@@ -1744,12 +1746,15 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 })).ConfigureAwait(false);
     }
 
-    private async Task<string?> FindOtherCaseWithBlockAsync(string caseId, string indicator, DateTimeOffset now, CancellationToken ct)
+    private async Task<string?> FindOtherCaseWithBlockAsync(string caseId, string indicator, string? indicatorId, DateTimeOffset now, CancellationToken ct)
     {
         foreach (var candidate in await _store.FindCasesWithBlockAsync(indicator, now, ct).ConfigureAwait(false))
         {
             if (candidate != caseId && await _store.GetCaseAsync(candidate, ct).ConfigureAwait(false) is { DefenderBlocks: { } blocks } &&
-                blocks.Any(b => b.IsActive(now) && IndicatorComparer.Instance.Equals(SentLink.Of(b.Value), SentLink.Of(indicator))))
+                blocks.Any(b => b.IsActive(now) &&
+                    IndicatorComparer.Instance.Equals(SentLink.Of(b.Value), SentLink.Of(indicator)) &&
+                    (string.IsNullOrWhiteSpace(indicatorId) || string.IsNullOrWhiteSpace(b.IndicatorId) ||
+                     string.Equals(b.IndicatorId, indicatorId, StringComparison.OrdinalIgnoreCase))))
             {
                 return candidate;
             }

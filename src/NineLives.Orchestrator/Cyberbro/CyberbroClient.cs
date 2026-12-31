@@ -204,9 +204,12 @@ public sealed class CyberbroClient : ICyberbroClient
     {
         var client = CreateCyberbroHttpClient();
 
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(_options.TimeoutSeconds, 1, 300));
+        var deadline = DateTimeOffset.UtcNow + timeout;
+
         try
         {
-            // Step 1: Submit analysis job
+            // Step 1: Submit analysis job (bounded by the overall analysis deadline across both headers and body read)
             var analyzeRequest = new CyberbroAnalyzeRequest
             {
                 Text = string.Join('\n', indicators),
@@ -217,21 +220,22 @@ public sealed class CyberbroClient : ICyberbroClient
                 analyzeRequest,
                 OrchestratorJsonContext.Default.CyberbroAnalyzeRequest);
 
+            using var submitCts = CreateBoundedRequestCts(deadline, ct);
             using var submitRequest = new HttpRequestMessage(HttpMethod.Post, "api/analyze")
             {
                 Content = submitContent
             };
-            using var submitResponse = await client.SendAsync(submitRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            using var submitResponse = await client.SendAsync(submitRequest, HttpCompletionOption.ResponseHeadersRead, submitCts.Token).ConfigureAwait(false);
             if (!submitResponse.IsSuccessStatusCode)
             {
-                var errBytes = await ReadBoundedAsync(submitResponse.Content, MaxControlResponseBytes, ct).ConfigureAwait(false);
+                var errBytes = await ReadBoundedAsync(submitResponse.Content, MaxControlResponseBytes, submitCts.Token).ConfigureAwait(false);
                 var errBody = errBytes is null ? "response exceeded size limit" : System.Text.Encoding.UTF8.GetString(errBytes);
                 return FailedReport(
                     string.Empty,
                     $"Cyberbro /api/analyze returned HTTP {(int)submitResponse.StatusCode}: {Truncate(errBody, 200)}");
             }
 
-            var submitBytes = await ReadBoundedAsync(submitResponse.Content, MaxControlResponseBytes, ct).ConfigureAwait(false);
+            var submitBytes = await ReadBoundedAsync(submitResponse.Content, MaxControlResponseBytes, submitCts.Token).ConfigureAwait(false);
             if (submitBytes is null)
             {
                 return FailedReport(string.Empty, "Cyberbro /api/analyze response exceeded the 64 KiB safety limit.");
@@ -251,18 +255,26 @@ public sealed class CyberbroClient : ICyberbroClient
             // complete, and keeps no entry for an indicator whose lookup crashed, so "complete" without any result is
             // believed only when it stays that way.
             var pollInterval = TimeSpan.FromMilliseconds(Math.Clamp(_options.PollIntervalMs, 100, 10_000));
-            var timeout = TimeSpan.FromSeconds(Math.Clamp(_options.TimeoutSeconds, 1, 300));
-            var deadline = DateTimeOffset.UtcNow + timeout;
             var emptySince = default(DateTimeOffset?);
 
             while (true)
             {
+                if (deadline - DateTimeOffset.UtcNow <= TimeSpan.Zero)
+                {
+                    return FailedReport(analysisId, $"Cyberbro analysis '{analysisId}' did not complete within {timeout.TotalSeconds:0}s.");
+                }
+
                 CyberbroAnalysisReport? report = null;
                 try
                 {
-                    report = await IsCompleteAsync(client, analysisId, ct).ConfigureAwait(false)
-                        ? await ReadResultsAsync(client, analysisId, ct).ConfigureAwait(false)
+                    using var pollCts = CreateBoundedRequestCts(deadline, ct);
+                    report = await IsCompleteAsync(client, analysisId, pollCts.Token).ConfigureAwait(false)
+                        ? await ReadResultsAsync(client, analysisId, pollCts.Token).ConfigureAwait(false)
                         : null;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return FailedReport(analysisId, $"Cyberbro analysis '{analysisId}' did not complete within {timeout.TotalSeconds:0}s.");
                 }
                 catch (HttpRequestException ex)
                 {
@@ -308,11 +320,23 @@ public sealed class CyberbroClient : ICyberbroClient
         {
             throw;
         }
+        catch (OperationCanceledException)
+        {
+            return FailedReport(string.Empty, $"Cyberbro request timed out after {timeout.TotalSeconds:0}s.");
+        }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Cyberbro CTI lookup failed; continuing SOAR triage gracefully.");
             return FailedReport(string.Empty, $"Cyberbro unreachable or failed: {ex.Message}");
         }
+    }
+
+    private static CancellationTokenSource CreateBoundedRequestCts(DateTimeOffset deadline, CancellationToken callerCt)
+    {
+        var remaining = deadline - DateTimeOffset.UtcNow;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(callerCt);
+        cts.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(1));
+        return cts;
     }
 
     private static async Task<bool> IsCompleteAsync(HttpClient client, string analysisId, CancellationToken ct)

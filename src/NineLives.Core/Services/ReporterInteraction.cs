@@ -39,14 +39,7 @@ public static partial class ReporterInteraction
                     continue;
                 }
 
-                // Skip genuine questions ("Did someone click?", "Can you check if anyone clicked?"),
-                // but keep declarative first-person confessions that end with '?' ("I clicked the link so should I reset?").
-                if (isQuestion && InterrogativeStart().IsMatch(clause))
-                {
-                    continue;
-                }
-
-                if (MatchesClause(clause))
+                if (MatchesClause(clause, isQuestion))
                 {
                     return true;
                 }
@@ -111,23 +104,25 @@ public static partial class ReporterInteraction
         return clauses;
     }
 
-    private static bool MatchesClause(string rawClause)
+    private static bool MatchesClause(string rawClause, bool isQuestion)
     {
-        // Strip harmless mail-client/reporting/helpdesk actions first rather than discarding the entire clause,
-        // so "I clicked the link and then clicked Report" still catches "I clicked the link" while
-        // "I clicked Report in Outlook" becomes harmless.
+        // Strip harmless mail-client/reporting/helpdesk actions and hypothetical/indirect-question sub-clauses first
+        // rather than discarding the entire clause, so "I clicked the link and then clicked Report",
+        // "My manager asked if I clicked it and I told her I entered my password", and
+        // "Can you help because I clicked the link and entered my password?" all preserve their real confessions.
         var clause = StripHarmlessActions(rawClause);
-        clause = StripHypotheticalClauses(clause);
+        clause = StripHypotheticalClauses(clause, isQuestion);
         if (string.IsNullOrWhiteSpace(clause))
         {
             return false;
         }
 
         var deHyp = GermanHypothetical().IsMatch(clause);
-        var otherHyp = OtherLanguageHypothetical().IsMatch(clause);
 
-        return ((EnglishClickClaim().IsMatch(clause) || EnglishTerseClickClaim().IsMatch(clause)) && !EnglishClickNegation().IsMatch(clause))
-            || ((EnglishOpenClaim().IsMatch(clause) || EnglishTerseOpenClaim().IsMatch(clause)) && !EnglishOpenNegation().IsMatch(clause))
+        // On questions ("Opened anything?"), disallow bare terse claims ("Clicked X" / "Opened X" without subject)
+        // while keeping explicit first-person confessions ("Can you help because I clicked the link?").
+        return ((EnglishClickClaim().IsMatch(clause) || (!isQuestion && EnglishTerseClickClaim().IsMatch(clause))) && !EnglishClickNegation().IsMatch(clause))
+            || ((EnglishOpenClaim().IsMatch(clause) || (!isQuestion && EnglishTerseOpenClaim().IsMatch(clause))) && !EnglishOpenNegation().IsMatch(clause))
             || (EnglishDownloadClaim().IsMatch(clause) && !EnglishDownloadNegation().IsMatch(clause))
             || (EnglishRunClaim().IsMatch(clause) && !EnglishRunNegation().IsMatch(clause))
             || (EnglishCredClaim().IsMatch(clause) && !EnglishCredNegation().IsMatch(clause))
@@ -137,30 +132,39 @@ public static partial class ReporterInteraction
             || (!deHyp && GermanOpenClaim().IsMatch(clause) && !GermanOpenNegation().IsMatch(clause))
             || (!deHyp && GermanCredClaim().IsMatch(clause) && !GermanCredNegation().IsMatch(clause))
             || (!deHyp && GermanPayClaim().IsMatch(clause) && !GermanPayNegation().IsMatch(clause))
-            || (!otherHyp && FrenchClickClaim().IsMatch(clause) && !FrenchClickNegation().IsMatch(clause))
-            || (!otherHyp && FrenchOpenClaim().IsMatch(clause) && !FrenchOpenNegation().IsMatch(clause))
-            || (!otherHyp && FrenchCredClaim().IsMatch(clause) && !FrenchCredNegation().IsMatch(clause))
-            || (!otherHyp && FrenchPayClaim().IsMatch(clause) && !FrenchPayNegation().IsMatch(clause))
-            || (!otherHyp && SpanishClickClaim().IsMatch(clause) && !SpanishClickNegation().IsMatch(clause))
-            || (!otherHyp && SpanishOpenClaim().IsMatch(clause) && !SpanishOpenNegation().IsMatch(clause))
-            || (!otherHyp && SpanishCredClaim().IsMatch(clause) && !SpanishCredNegation().IsMatch(clause))
-            || (!otherHyp && SpanishPayClaim().IsMatch(clause) && !SpanishPayNegation().IsMatch(clause))
-            || (!otherHyp && ItalianClickClaim().IsMatch(clause) && !ItalianClickNegation().IsMatch(clause))
-            || (!otherHyp && ItalianOpenClaim().IsMatch(clause) && !ItalianOpenNegation().IsMatch(clause))
-            || (!otherHyp && ItalianCredClaim().IsMatch(clause) && !ItalianCredNegation().IsMatch(clause))
-            || (!otherHyp && ItalianPayClaim().IsMatch(clause) && !ItalianPayNegation().IsMatch(clause))
-            || (!otherHyp && DutchClickClaim().IsMatch(clause) && !DutchClickNegation().IsMatch(clause))
-            || (!otherHyp && DutchOpenClaim().IsMatch(clause) && !DutchOpenNegation().IsMatch(clause))
-            || (!otherHyp && DutchCredClaim().IsMatch(clause) && !DutchCredNegation().IsMatch(clause))
-            || (!otherHyp && DutchPayClaim().IsMatch(clause) && !DutchPayNegation().IsMatch(clause))
-            || (!otherHyp && PolishClickClaim().IsMatch(clause) && !PolishClickNegation().IsMatch(clause))
-            || (!otherHyp && PolishOpenClaim().IsMatch(clause) && !PolishOpenNegation().IsMatch(clause))
-            || (!otherHyp && PolishCredClaim().IsMatch(clause) && !PolishCredNegation().IsMatch(clause))
-            || (!otherHyp && PolishPayClaim().IsMatch(clause) && !PolishPayNegation().IsMatch(clause));
+            || (FrenchClickClaim().IsMatch(clause) && !FrenchClickNegation().IsMatch(clause))
+            || (FrenchOpenClaim().IsMatch(clause) && !FrenchOpenNegation().IsMatch(clause))
+            || (FrenchCredClaim().IsMatch(clause) && !FrenchCredNegation().IsMatch(clause))
+            || (FrenchPayClaim().IsMatch(clause) && !FrenchPayNegation().IsMatch(clause))
+            || (SpanishClickClaim().IsMatch(clause) && !SpanishClickNegation().IsMatch(clause))
+            || (SpanishOpenClaim().IsMatch(clause) && !SpanishOpenNegation().IsMatch(clause))
+            || (SpanishCredClaim().IsMatch(clause) && !SpanishCredNegation().IsMatch(clause))
+            || (SpanishPayClaim().IsMatch(clause) && !SpanishPayNegation().IsMatch(clause))
+            || (ItalianClickClaim().IsMatch(clause) && !ItalianClickNegation().IsMatch(clause))
+            || (ItalianOpenClaim().IsMatch(clause) && !ItalianOpenNegation().IsMatch(clause))
+            || (ItalianCredClaim().IsMatch(clause) && !ItalianCredNegation().IsMatch(clause))
+            || (ItalianPayClaim().IsMatch(clause) && !ItalianPayNegation().IsMatch(clause))
+            || (DutchClickClaim().IsMatch(clause) && !DutchClickNegation().IsMatch(clause))
+            || (DutchOpenClaim().IsMatch(clause) && !DutchOpenNegation().IsMatch(clause))
+            || (DutchCredClaim().IsMatch(clause) && !DutchCredNegation().IsMatch(clause))
+            || (DutchPayClaim().IsMatch(clause) && !DutchPayNegation().IsMatch(clause))
+            || (PolishClickClaim().IsMatch(clause) && !PolishClickNegation().IsMatch(clause))
+            || (PolishOpenClaim().IsMatch(clause) && !PolishOpenNegation().IsMatch(clause))
+            || (PolishCredClaim().IsMatch(clause) && !PolishCredNegation().IsMatch(clause))
+            || (PolishPayClaim().IsMatch(clause) && !PolishPayNegation().IsMatch(clause));
     }
 
-    private static string StripHypotheticalClauses(string clause) =>
-        EnglishHypothetical().Replace(clause, " ").Trim();
+    private static string StripHypotheticalClauses(string clause, bool isQuestion)
+    {
+        var s = EnglishHypothetical().Replace(clause, " ");
+        s = OtherLanguageHypothetical().Replace(s, " ");
+        if (isQuestion)
+        {
+            s = DirectInteractionQuestion().Replace(s, " ");
+        }
+
+        return s.Trim();
+    }
 
     private static string StripHarmlessActions(string clause)
     {
@@ -354,18 +358,20 @@ public static partial class ReporterInteraction
     [GeneratedRegex(@"^(?:on\s.{1,180}wrote|am\s.{1,80}\bschrieb\b.{0,120}|le\s.{1,180}a\s+[eé]crit|el\s.{1,180}escribi[oó]|il\s.{1,180}ha\s+scritto|op\s.{1,80}\bschreef\b.{0,120}|(?:dnia|w\s+dniu)\s.{1,180}napisa[łl](?:a|\(a\))?)\s*:$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ReplyAttributionLine();
 
-    // Genuine question starters across supported languages (distinct from "I clicked the link so should I reset?")
-    [GeneratedRegex(@"^(?:did|do|does|can|could|would|should|will|what|if|whether|who|is|are|was|were|has|have|was\s+w[äa]re|hat|haben|kann|k[öo]nnte|est-ce|quel\w*|peut|pourrait|¿|puede|alguien|ha\s+cliccato|qualcuno|heeft|kan|zou|czy)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
-    private static partial Regex InterrogativeStart();
+    // Direct yes/no questions asking whether interaction occurred ("Has anyone clicked this?", "Have you opened it?",
+    // "Hat jemand geklickt?", "Quelqu'un a-t-il cliqué?", "Czy ktoś kliknął?") — stripped only on clauses ending with '?'.
+    [GeneratedRegex(@"\b(?:(?:has|have|did)\s+(?:anyone|anybody|someone|somebody|you|they|she|he)\s+(?:clicked|opened|downloaded|ran|entered|signed|logged|paid|wired|transferred)|(?:hat|haben)\s+(?:jemand|irgendjemand|sie|ihr)\b(?:(?!\bund\b)[^.,;!?\n]){0,35}\b(?:(?:an)?geklickt|ge[öo]ffnet|eingegeben|bezahlt|[üu]berwiesen)|(?:quelqu'un|alguien|qualcuno|iemand|kto[śs])\b(?:(?!\b(?:et|y|e|en|i)\b)[^.,;!?\n]){0,35}\b(?:cliqu[eé]|ouvert|clic|abr[ií]|abierto|cliccato|aperto|(?:aan)?geklikt|geopend|klikn[aą][łl]|otworzy[łl]))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex DirectInteractionQuestion();
 
-    // Non-English indirect question / hypothetical clauses
-    [GeneratedRegex(@"\b(?:demand[eé]\s+si|pregunt[oó]\s+si|chiesto\s+se|vroeg\s+of|pyta[łl]a?\s+czy|si\s+quelqu'un|si\s+alguien|se\s+qualcuno|als\s+iemand|je[śs]li\s+kto[śs])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    // Non-English indirect question / hypothetical sub-clauses (scoped so an independent factual confession before or
+    // after the indirect question — e.g. "Ho inserito la password e il capo ha chiesto se qualcuno ha cliccato" — survives).
+    [GeneratedRegex(@"\b(?:demand[eé]\s+si|pregunt[oó]\s+si|chiesto\s+se|vroeg\s+of|pyta[łl]a?\s+czy|si\s+quelqu'un|si\s+alguien|se\s+qualcuno|als\s+iemand|je[śs]li\s+kto[śs])\b(?:(?!\b(?:et|y|e|en|i)\s+(?:j'ai|je|he|ho|ik|ja)\b)[^.,;!?\n]){0,60}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex OtherLanguageHypothetical();
 
     // --- English ---
-    // Matches hypothetical/indirect-question sub-clauses so stripping them removes "asked if I clicked it"
-    // without suppressing a preceding real confession such as "I clicked the link and wonder if I need a reset".
-    [GeneratedRegex(@"(?:\b(?:asked|asking|wonder\w*|check|checking|see|seeing)\s+(?:me\s+|us\s+)?(?:if|whether)\b[^.,;!?\n]*|\b(?:what\s+if|what\s+happens\s+if)\b[^.,;!?\n]*|\b(?:if|whether)\s+(?:i|we|you|someone|anyone|she|he|they)\s+(?:had\s+|have\s+)?(?:clicked|opened|downloaded|ran|entered|signed|logged|paid|wired|transferred)\b[^.,;!?\n]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    // Matches hypothetical/indirect-question sub-clauses while stopping before a coordinating new factual claim
+    // ("and I told her I entered my password", "but I clicked it") so real confessions stay intact.
+    [GeneratedRegex(@"(?:\b(?:asked|asking|wonder\w*|check|checking|see|seeing)\s+(?:me\s+|us\s+)?(?:if|whether)\b(?:(?!\s+\b(?:and|but|so)\s+(?:i|i've|we|we've)\b)[^.,;!?\n]){0,80}|\b(?:what\s+if|what\s+happens\s+if)\b(?:(?!\s+\b(?:and|but|so)\s+(?:i|i've|we|we've)\b)[^.,;!?\n]){0,80}|\b(?:if|whether)\s+(?:i|we|you|someone|anyone|she|he|they)\s+(?:had\s+|have\s+)?(?:clicked|opened|downloaded|ran|entered|signed|logged|paid|wired|transferred)\b(?:(?!\s+\b(?:and|but|so)\s+(?:i|i've|we|we've)\b)[^.,;!?\n]){0,60})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishHypothetical();
 
     [GeneratedRegex(@"(?:^|\b)(?:(?:i|i've|we|we've|have|already|just|accidentally|mistakenly|unfortunately|colleague|someone|she|he|they)\s+clicked\b|(?:i|we|she|he|they|colleague|someone)\s+did\s+click\b|clicked\s+(?:on|the|it|this|that|a|here|link|through)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
@@ -377,7 +383,8 @@ public static partial class ReporterInteraction
     [GeneratedRegex(@"\b(?:did not|didn't|have not|haven't|never|not|don't|do not|without|no one|nobody|nor)\b(?:[^.,;!?\n]{0,35}\b(?:or|nor)\b)?(?:\s+(?:yet|even|actually|really|once|ever)){0,2}\s+(?:click|clicked|clicking)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishClickNegation();
 
-    [GeneratedRegex(@"\bclicked\s+(?:on\s+)?(?:the\s+)?[""']?(?:report(?:\s+(?:phishing|message|junk|spam))?(?:\s+button)?|phishing\s+button|forward|delete|trash|junk|spam|block)[""']?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    // Exclude link/attachment/file nouns immediately following the word (e.g. "I clicked the Block link in the email").
+    [GeneratedRegex(@"\bclicked\s+(?:on\s+)?(?:the\s+)?[""']?(?:report(?:\s+(?:phishing|message|junk|spam))?(?:\s+button)?|phishing\s+button|forward|delete|trash|junk|spam|block)[""']?(?!\s+(?:link|url|here|attachment|file|pdf|doc|document)\b)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishHarmlessClick();
 
     [GeneratedRegex(@"(?:^|\b)(?:(?:i|i've|we|we've|have|already|just|accidentally|mistakenly|colleague|someone|she|he|they)\s+opened\b|opened\s+(?:the|it|this|that|an?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
@@ -389,7 +396,8 @@ public static partial class ReporterInteraction
     [GeneratedRegex(@"\b(?:did not|didn't|have not|haven't|never|not|don't|do not|without|no one|nobody|nor)\b(?:[^.,;!?\n]{0,35}\b(?:or|nor)\b)?(?:\s+(?:yet|even|actually|really|once|ever)){0,2}\s+(?:open|opened|opening)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishOpenNegation();
 
-    [GeneratedRegex(@"\bopened\s+(?:an?\s+|the\s+|this\s+|that\s+|my\s+)?(?:(?:support|it|service\s+desk|helpdesk)\s+)?(?:ticket|case|incident|request|e-?mail|mail|message|outlook|gmail|teams|inbox|preview)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    // Exclude attachment/file/link compounds such as "I opened the email attachment" or "opened the message link".
+    [GeneratedRegex(@"\bopened\s+(?:an?\s+|the\s+|this\s+|that\s+|my\s+)?(?:(?:support|it|service\s+desk|helpdesk)\s+)?(?:ticket|case|incident|request|outlook|gmail|teams|(?:e-?mail|mail|message|inbox|preview)(?!\s+(?:attachment|file|link|url|pdf|doc|document|invoice|zip|macro|script|exe|html)\b))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishHarmlessOpen();
 
     [GeneratedRegex(@"(?:^|\b)(?:(?:i|i've|we|we've|have|already|just|accidentally|mistakenly|colleague|someone|she|he|they)\s+downloaded\b|downloaded\s+(?:the|it|this|that|an?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
@@ -447,7 +455,7 @@ public static partial class ReporterInteraction
     [GeneratedRegex(@"(?:\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b(?:(?:(?!\bund\b)[^.,;!?\n]){0,35}|\s+(?:(?:an)?geklickt|ge[öo]ffnet|heruntergeladen)\s+und\s+(?:(?!\b(?:ich|wir|habe|haben)\b)[^.,;!?\n]){0,20})\b(?:ge[öo]ffnet|heruntergeladen|ausgef[üu]hrt)\b|\b(?:ge[öo]ffnet|heruntergeladen|ausgef[üu]hrt)\b(?:(?!\bund\b)[^.,;!?\n]){0,15}\bnicht\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanOpenNegation();
 
-    [GeneratedRegex(@"\b(?:ticket|fall|e-?mail|nachricht|outlook)\b[^.,;!?\n]{0,25}\bge[öo]ffnet\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:ticket|fall|e-?mail|nachricht|outlook)\b(?:(?!\b(?:und|anhang|datei|link)\b)[^.,;!?\n]){0,25}\bge[öo]ffnet\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanHarmlessOpen();
 
     [GeneratedRegex(@"(?:\b(?:passwort|kennwort|zugangsdaten|anmeldedaten)\b[^.,;!?\n]{0,30}\b(?:eingegeben|eingetippt|gesendet|[üu]bermittelt|geteilt)\b|\b(?:eingegeben|eingetippt)\b[^.,;!?\n]{0,30}\b(?:passwort|kennwort|zugangsdaten)\b|\b(?:habe\s+mich|mich)\b[^.,;!?\n]{0,25}\b(?:angemeldet|eingeloggt)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
@@ -571,7 +579,7 @@ public static partial class ReporterInteraction
     [GeneratedRegex(@"(?:\b(?:niet|nooit|zonder|geen|niemand)\b(?:(?:(?!\ben\b)[^.,;!?\n]){0,35}|\s+(?:(?:aan)?geklikt|geopend)(?:(?!\ben\b)[^.,;!?\n]){0,20}\ben\s+(?:(?!\b(?:ik|we|heb|hebben)\b)[^.,;!?\n]){0,20})\b(?:geopend|gedownload|uitgevoerd)\b|\b(?:geopend|gedownload|uitgevoerd)\b(?:(?!\ben\b)[^.,;!?\n]){0,15}\bniet\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchOpenNegation();
 
-    [GeneratedRegex(@"\b(?:ticket|melding|e-?mail|mail|bericht|outlook)\b[^.,;!?\n]{0,25}\bgeopend\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:ticket|melding|e-?mail|mail|bericht|outlook)\b(?:(?!\b(?:en|bijlage|bestand|link)\b)[^.,;!?\n]){0,25}\bgeopend\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchHarmlessOpen();
 
     [GeneratedRegex(@"(?:\b(?:wachtwoord|inloggegevens)\b[^.,;!?\n]{0,30}\b(?:ingevoerd|ingevuld|ingetypt|gestuurd)\b|\b(?:ingevoerd|ingevuld|ingetypt|gestuurd)\b[^.,;!?\n]{0,30}\b(?:wachtwoord|inloggegevens)\b|\bingelogd\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
