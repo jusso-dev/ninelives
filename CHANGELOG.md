@@ -2,7 +2,7 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
-## Unreleased
+## 1.2.18 (2026-12-31)
 
 - **Shift handover.** Copying a reply, opening the mail app and using campaign addresses now check for intervening answers and changed decisions. A cancelled mail handoff keeps the edit. Already answered drafts no longer offer a second mark. The bulk-close reminder opens the live list of closed reports needing a reply across the team.
 - **Quarterly reports.** Short medians display in seconds. The period API preserves precision and the CSV hours columns accept up to six decimal places. Compact printing keeps more of the report together on A4.
