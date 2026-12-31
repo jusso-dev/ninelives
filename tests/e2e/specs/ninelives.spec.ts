@@ -2231,6 +2231,58 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     return ids;
   }
 
+  test('Reply and address copies start in the click and wait for verification', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'shift@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    const ids = await uploadReports(page, ['ash', 'beau'], 'Overnight payroll ' + crypto.randomUUID());
+    const headers = { 'X-Requested-With': 'NineLives' };
+    for (const id of ids) {
+      expect((await page.request.patch('/api/v1/cases/' + id, {
+        headers, data: { status: 'Closed', classification: 'TruePositive', comment: 'Confirmed' }
+      })).ok()).toBe(true);
+    }
+    await page.goto('/cases/' + ids[0]);
+    const primary = page.getByTestId('reporter-reply');
+    await primary.getByRole('button', { name: 'Draft Reply' }).click();
+    const copy = primary.getByRole('button', { name: 'Copy Reply' });
+    const addresses = page.getByTestId('copy-campaign-addresses-btn');
+    await primary.locator('textarea').fill('Please call the help desk.');
+    await page.evaluate(() => {
+      // A browser that allows writes only during the original click, before the first await.
+      let clicking = false;
+      document.addEventListener('click', () => { clicking = true; }, true);
+      window.addEventListener('click', () => { clicking = false; });
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        write: async ([item]: ClipboardItem[]) => {
+          if (!clicking) throw new Error('Gesture expired');
+          const value = await (await item.getType('text/plain')).text();
+          if (document.body.dataset.deny) throw new Error('Denied');
+          document.body.dataset.copied = value;
+        },
+        writeText: async () => { throw new Error('Gesture expired'); }
+      } });
+    });
+    const body = page.locator('body');
+    await addresses.click();
+    await expect(body).toHaveAttribute('data-copied', 'beau@office.example');
+    await copy.click();
+    await expect(body).toHaveAttribute('data-copied', 'Please call the help desk.');
+    expect((await page.request.patch('/api/v1/cases/' + ids[1], {
+      headers, data: { isReporterAnswered: true }
+    })).ok()).toBe(true);
+    await addresses.click();
+    await expect(addresses).toHaveCount(0);
+    await expect(body).toHaveAttribute('data-copied', 'Please call the help desk.');
+    await primary.locator('textarea').fill('Please call the help desk. Ask for Jo.');
+    await body.evaluate(el => { el.dataset.deny = '1'; });
+    await copy.click();
+    await expect(page.locator('#toastRegion')).toContainText('Unable to copy reply');
+    await page.reload();
+    await primary.getByRole('button', { name: 'Draft Reply' }).click();
+    await expect(primary.locator('textarea')).toHaveValue('Please call the help desk. Ask for Jo.');
+  });
+
   test('Shift handover checks fresh answers before copying and opens the live reply queue', async ({ page }) => {
     await loginViaSamlPost(page, E2E_BASE_URL, {
       email: 'next@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]

@@ -185,10 +185,22 @@
     window.setTimeout(() => setText("announcer", message), 50);
   }
 
-  async function copyToClipboard(text, label = "Value") {
+  async function copyToClipboard(text, label = "Value", verify = null) {
     if (!text) return;
+    const checked = verify?.();
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
+      if (checked && navigator.clipboard?.write && typeof ClipboardItem === "function") {
+        // Start the write during the click. Only release the text after the server check.
+        const content = checked.then((current) => {
+          if (!current) throw new Error("Reply changed");
+          return new Blob([text], { type: "text/plain" });
+        });
+        // A denied write may reject before the browser consumes the promised data.
+        content.catch(() => {});
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": content })]);
+      } else if (checked && !await checked) {
+        return false;
+      } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
       } else {
         const helper = document.createElement("textarea");
@@ -205,7 +217,8 @@
       showToast(`${label} copied to clipboard.`, "ok");
       return true;
     } catch {
-      showToast(`Unable to copy ${label.toLowerCase()}.`, "warn");
+      if (!checked || await checked) showToast(`Unable to copy ${label.toLowerCase()}.`, "warn");
+      return false;
     }
   }
 
@@ -2276,7 +2289,7 @@
         return false;
       }
       bulkBar.appendChild(createButton(`Copy ${pluralise(uniqueVerifiedAddresses.length, "Verified Address", "Verified Addresses")}`, "btn-secondary", async () => {
-        if (await sameRecipients()) await copyToClipboard(uniqueVerifiedAddresses.join("; "), "Verified reporter addresses");
+        await copyToClipboard(uniqueVerifiedAddresses.join("; "), "Verified reporter addresses", sameRecipients);
       }, "copy-campaign-addresses-btn"));
       if (hasPerm("cases:update")) {
         const markAll = createButton(`Mark ${verifiedWaiting.length} Verified Answered`, "btn-secondary", async () => {
@@ -2406,9 +2419,8 @@
     const actions = document.createElement("div");
     actions.className = "btn-group";
     actions.append(createButton("Copy Reply", "btn-secondary", async () => {
-      if (!await stillCurrent()) return;
       const copied = message.value;
-      if (await copyToClipboard(copied, "Reply") && message.isConnected && message.value === copied) clearDrafts(caseData.caseId, message.name);
+      if (await copyToClipboard(copied, "Reply", stillCurrent) && message.isConnected && message.value === copied) clearDrafts(caseData.caseId, message.name);
     }), open);
     if (!answered && hasPerm("cases:update")) {
       const mark = createButton("Mark as Answered", "btn-secondary", () => markMember
