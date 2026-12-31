@@ -782,8 +782,40 @@ public sealed record CaseReporter(string Name, bool IsConfirmed, string? Message
     /// <summary>The address in the same line. Null in a case from an older version, and when it cannot be told apart from the name.</summary>
     public string? Address { get; init; }
 
-    /// <summary>A case can have several reports. Whoever has written something first is the one who waits for an answer.</summary>
-    public static CaseReporter? Of(CaseReporter? known, CaseReporter? added) => known?.Message is null && added?.Message is not null ? added : known ?? added;
+    /// <summary>
+    /// True when the reporter's own note (excluding quoted older replies) affirmatively reports clicking, opening,
+    /// downloading, running, entering credentials, or paying/wiring across supported languages. Null in pre-v1.2.15
+    /// cases or when no message was written.
+    /// </summary>
+    public bool? ReportedInteraction { get; init; }
+
+    /// <summary>A case can have several reports. Whoever reported an interaction or wrote something first waits for an answer, without letting an unverified sender displace a confirmed colleague's note.</summary>
+    public static CaseReporter? Of(CaseReporter? known, CaseReporter? added)
+    {
+        if (known is null)
+        {
+            return added;
+        }
+
+        if (added is null)
+        {
+            return known;
+        }
+
+        if (known.Message is null && added.Message is not null)
+        {
+            return added;
+        }
+
+        if (known.IsConfirmed && !added.IsConfirmed)
+        {
+            return known;
+        }
+
+        var knownInteracted = known.ReportedInteraction ?? NineLives.Core.Services.ReporterInteraction.WasReported(known.Message);
+        var addedInteracted = added.ReportedInteraction ?? NineLives.Core.Services.ReporterInteraction.WasReported(added.Message);
+        return !knownInteracted && addedInteracted ? added : known;
+    }
 }
 
 public sealed record ReporterAnswer(string By, DateTimeOffset AtUtc);

@@ -2310,15 +2310,17 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             // Confirmed colleagues who affirmatively report clicking, opening/downloading/running, entering credentials,
             // or paying/wiring receive a 75-point priority floor even when a holiday link is already dead (risk_score = 0).
-            // Curly apostrophes and CRLF are normalized, quoted older email threads (lines starting with '>', '-----',
-            // '_____', 'From:', 'Begin forwarded message:', or following 'wrote:\n') are stripped once per row before
-            // matching, and negation is scoped per action claim so e.g. "I did not click at first, but then I entered my
-            // password" still gets boosted, while "I didn’t click", quoted "click here", or quoted older replies do not.
+            // v1.2.15+ reports precompute $.reporter.reportedInteraction via ReporterInteraction.WasReported (handling
+            // bottom-posting, inline replies between '>' lines, phone replies, Outlook blocks, and all 7 supported
+            // languages); older rows without reportedInteraction fall back to the SQL matcher below.
             const string reporterInteractionSql = """
                 (json_extract(payload_json, '$.reporter.isConfirmed') = 1
                  AND json_extract(payload_json, '$.reporter.message') IS NOT NULL
                  AND json_extract(payload_json, '$.reporterAnswer') IS NULL
-                 AND EXISTS (
+                 AND CASE
+                     WHEN json_extract(payload_json, '$.reporter.reportedInteraction') IS NOT NULL
+                         THEN json_extract(payload_json, '$.reporter.reportedInteraction') = 1
+                     ELSE EXISTS (
                     SELECT 1
                     FROM (
                         SELECT iif(ltrim(r, ' ' || char(9) || char(10)) LIKE '>%', '',
@@ -2438,7 +2440,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                                OR m LIKE '%did not wire%'
                                OR m LIKE '%didn''t wire%'
                                OR m LIKE '%not wired%'))
-                 ))
+                 )
+                 END)
                 """;
             // The case ID settles ties, so a page boundary never repeats or skips a case.
             var order = query.OldestFirst ? "created_at_utc, case_id" : query.OldestChangeFirst ? "updated_at_utc, case_id" : query.MostUrgentFirst

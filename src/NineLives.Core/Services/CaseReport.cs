@@ -192,7 +192,7 @@ public static class CaseReport
                 }
                 else
                 {
-                    page.Append("<p class=\"label\">Hidden HTML text was also present (").Append(email.HiddenText.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters, omitted from external reports; inspect in NineLives or the internal report).</p>\n");
+                    page.Append("<p class=\"label\">Hidden HTML text was also present (").Append(email.HiddenText.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters, omitted from external reports; request the complete report from the exporter or security team named under About this report).</p>\n");
                 }
             }
         }
@@ -414,7 +414,7 @@ public static class CaseReport
         Heading(page, "About this report");
         if (!withNotes)
         {
-            Paragraph(page, "The history of the case and the notes of the analysts are left out. Any earlier decisions before reopening and raw hidden HTML text from emails are also left out.");
+            Paragraph(page, $"The history of the case and the notes of the analysts are left out. Any earlier decisions before reopening and raw hidden HTML text from emails are also left out. To request the complete report, contact {origin.ExportedBy} or the security team and cite case {c.CaseId} and audit ledger entry {origin.Entry.SequenceId.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         Paragraph(page, "All times are in UTC. Addresses are written so that nobody opens them by accident: “hxxp” stands for “http”, “mailto[:]” for “mailto:”, and “[.]” for a dot.");

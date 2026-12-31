@@ -622,7 +622,8 @@ public sealed partial class StaticArtifactAnalyzer
             result.Email!.IsFromColleague is true,
             text is not { Length: > 0 } ? null : text.Length > maxText ? $"{text[..maxText]}…" : text)
         {
-            Address = result.Email.SenderAddress
+            Address = result.Email.SenderAddress,
+            ReportedInteraction = text is { Length: > 0 } ? ReporterInteraction.WasReported(text) : null
         };
     }
 

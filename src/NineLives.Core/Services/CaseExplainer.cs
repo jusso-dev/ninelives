@@ -166,7 +166,7 @@ public static partial class CaseExplainer
                     || f.StartsWith("HTTP inspection error at hop", StringComparison.Ordinal)
                     || f.StartsWith("TLS handshake rejected invalid certificate", StringComparison.Ordinal)))))
         {
-            gaps.Add($"{Defang(unfinished.OriginalUrl)}: the redirect chain did not finish, so the destination page {AnalysisGap.Marker}.");
+            gaps.Add($"{Defang(unfinished.OriginalUrl)}: the redirect chain did not finish, so the destination page {AnalysisGap.Marker}. Try Re-check Links or open the link in a detonation chamber.");
         }
         if (investigationCase.Exposure?.ErrorMessage is { } error)
         {

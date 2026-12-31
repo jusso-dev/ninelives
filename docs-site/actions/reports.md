@@ -24,7 +24,7 @@ A click on a bar, on **Received** or on **Still open** shows those cases in the 
 
 ## What to do with the tables
 
-- **Automated verdict and decision** compares what NineLives said with what your team decided. Look at threats that had the verdict `Benign` or `Unknown` first, because nobody would have been warned about them. Below the table, NineLives also notes how many cases from the period were reopened and how many had their first closing decision changed.
+- **Automated verdict and decision** compares what NineLives said with what your team decided. Look at threats that had the verdict `Benign` or `Unknown` first, because nobody would have been warned about them. Below the table, NineLives also notes how many cases from the period were reopened and how many had their first closing decision changed. To audit **which** cases had a wrong automated verdict or a changed decision — and **who closed or corrected them** — click **Download CSV** (which lists `Verdict when closed`, `First closed by`, `First classification`, `Closed by`, `Classification`, and `Times reopened` for every case in the exact same UTC period) or inspect the **Audit ledger**.
 - **Rules with the most false alarms** lists the [rules](/actions/artifact-analysis) that matched in at least one false positive. A benign positive is not a mistake of a rule: what it found was there.
 - **Emails that several people reported** shows the campaigns. A report whose sender is unverified does not count, because anybody can send one with any name and subject.
 - **Where the cases came from** separates Microsoft Sentinel, uploaded files and what was entered by hand.

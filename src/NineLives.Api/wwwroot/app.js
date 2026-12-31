@@ -2095,7 +2095,7 @@
       section.querySelector("[data-testid=redact-personal-data-btn]")?.focus();
     }));
     form.append(
-      createParagraph("Removes the case title, uploaded file names, reporter's name and message, email headers and body preview, email-address indicators, pasted text, Defender exposure sightings, and non-removed or expired mailbox copies. Does not change sibling cases in the same campaign, earlier exported reports, or backups. Keeps threat indicators (including links, which may contain tracking parameters), file hashes, verdicts, running chambers, active Defender blocks, 30-day actively removed mailbox references, analyst notes/decisions, and the immutable audit ledger (including the reason entered below).", ""),
+      createParagraph("Removes the case title, uploaded file names, reporter's name and message, email headers and body preview, email-address indicators, pasted text, Defender exposure sightings, and non-removed or expired mailbox copies. Does not change sibling cases in the same campaign, earlier exported reports, or backups. Keeps threat indicators (including links, which may contain tracking parameters), file hashes, verdicts, running chambers, active Defender blocks, 30-day actively removed mailbox references, and analyst notes/decisions. Before telling anyone their data is completely gone: the immutable audit ledger (and copies in Sentinel or backups) still keeps original uploaded file names, original manual or Sentinel case titles, earlier analyst notes and closing comments, removed-email recipients, and the reason entered below.", ""),
       field,
       actions
     );
@@ -2145,7 +2145,7 @@
       form.remove();
       section.querySelector("[data-testid=delete-case-btn]").focus();
     }));
-    form.append(createParagraph("The case, its evidence, its notes and its chambers are deleted. Nobody can bring them back except from a backup. The audit ledger keeps who did what, with the notes and the names of files, and so do copies in Sentinel.", ""), field, actions);
+    form.append(createParagraph("The case, its evidence, its notes and its chambers are deleted. Nobody can bring them back except from a backup. Before telling anyone their data is completely gone: the immutable audit ledger (and copies in Sentinel or backups) still keeps who did what, original uploaded file names, original manual or Sentinel case titles, earlier notes and closing comments, removed-email recipients, and the reason entered below.", ""), field, actions);
     form.addEventListener("submit", async (evt) => {
       evt.preventDefault();
       submit.disabled = true;
@@ -6008,6 +6008,9 @@
       notes.push(`${pluralise(reopened, "case")} ${reopened === 1 ? "was" : "were"} reopened.`);
     } else if (changedDecision) {
       notes.push(`${pluralise(changedDecision, "case")} had the first decision changed.`);
+    }
+    if (threats || reopened || changedDecision) {
+      notes.push("Use Download CSV to see who closed or corrected each case (Verdict when closed, First closed by, First classification, Closed by, Classification).");
     }
     setText("reportVerdictsNote", notes.join(" "));
   }

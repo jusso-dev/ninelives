@@ -491,6 +491,7 @@ public sealed class PhishingInspector : IPhishingInspector
         };
         PageEvidence? page = null;
         var hasSeenTheEnd = false;
+        string? unfinishedReason = null;
 
         var visit = new BrowserVisit(inspectedAt);
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -506,6 +507,7 @@ public sealed class PhishingInspector : IPhishingInspector
                 if (hopValidation.HostNotFound)
                 {
                     findings.Add($"Redirect hop {hop} could not be opened. {hopValidation.Reason}");
+                    unfinishedReason = $"Redirect hop {hop} could not be resolved, so the destination page {AnalysisGap.Marker}. Try Re-check Links later or open the link in a detonation chamber.";
                     break;
                 }
 
@@ -552,16 +554,19 @@ public sealed class PhishingInspector : IPhishingInspector
             catch (HttpRequestException ex) when (ex.InnerException is AuthenticationException || tlsState.HasInvalidCertificate)
             {
                 findings.Add($"TLS handshake rejected invalid certificate: {tlsState.PolicyErrors} ({ex.Message})");
+                unfinishedReason = $"A TLS certificate error stopped the redirect chain at hop {hop}, so the destination page {AnalysisGap.Marker}. Open the link in a detonation chamber if needed.";
                 break;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 findings.Add($"Request timed out after {RequestTimeout.TotalSeconds:0}s at hop {hop}.");
+                unfinishedReason = $"The redirect chain timed out at hop {hop}, so the destination page {AnalysisGap.Marker}. Try Re-check Links or open the link in a detonation chamber.";
                 break;
             }
             catch (HttpRequestException ex)
             {
                 findings.Add($"HTTP inspection error at hop {hop}: {ex.Message}");
+                unfinishedReason = $"A connection error stopped the redirect chain at hop {hop}, so the destination page {AnalysisGap.Marker}. Try Re-check Links or open the link in a detonation chamber.";
                 break;
             }
 
@@ -578,6 +583,7 @@ public sealed class PhishingInspector : IPhishingInspector
                     if (hop >= MaxRedirects)
                     {
                         findings.Add($"Redirect chain exceeded maximum allowed hops ({MaxRedirects}).");
+                        unfinishedReason = $"Stopped after {MaxRedirects} redirects, so the destination page {AnalysisGap.Marker}. Open the link in a detonation chamber to see where it lands.";
                         break;
                     }
 
@@ -587,6 +593,7 @@ public sealed class PhishingInspector : IPhishingInspector
                             : Uri.TryCreate(baseUri, current!.RefreshTarget, out nextUri)))
                     {
                         findings.Add("Malformed redirect Location header encountered.");
+                        unfinishedReason = $"A malformed redirect stopped the check, so the destination page {AnalysisGap.Marker}. Open the link in a detonation chamber if needed.";
                         break;
                     }
 
@@ -602,6 +609,7 @@ public sealed class PhishingInspector : IPhishingInspector
                         }
 
                         findings.Add($"Redirect loop detected targeting '{nextUrl}'.");
+                        unfinishedReason = $"A redirect loop stopped the check, so the destination page {AnalysisGap.Marker}. Open the link in a detonation chamber if the email looks unexpected.";
                         break;
                     }
 
@@ -617,11 +625,11 @@ public sealed class PhishingInspector : IPhishingInspector
         }
 
         // When a redirect chain stops before reaching a final page (max hops, loop, malformed Location, or a
-        // hop >= 1 timeout/DNS/TLS/HTTP error after an initial 3xx), record an explicit AnalysisGap so CaseExplainer
-        // and exported reports never claim "Everything that belongs to the case was checked."
+        // hop >= 1 timeout/DNS/TLS/HTTP error after an initial 3xx), record an explicit AnalysisGap naming why
+        // it stopped and the next step for the analyst so reports never claim everything was checked.
         if (!hasSeenTheEnd && httpStatusCode != 0 && blockedReason is null && !findings.Any(AnalysisGap.IsIn))
         {
-            findings.Add($"The redirect chain did not finish, so the destination page {AnalysisGap.Marker}.");
+            findings.Add(unfinishedReason ?? $"The redirect chain did not finish, so the destination page {AnalysisGap.Marker}. Try Re-check Links or open the link in a detonation chamber.");
         }
 
         // Deduplicate any IPs added via custom handler
