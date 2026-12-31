@@ -164,6 +164,14 @@ public sealed class Round16HardeningTests
     [InlineData("I downloaded the PDF, did not run it.")]
     [InlineData("I signed in, did not enter my MFA code.")]
     [InlineData("My colleague entered her password on that page.")]
+    [InlineData("Clicked by mistake.")]
+    [InlineData("Opened invoice.pdf on my phone.")]
+    [InlineData("Je n'ai pas fait attention et j'ai cliqué sur le lien.")]
+    [InlineData("No me di cuenta y hice clic en el enlace.")]
+    [InlineData("Ich habe nicht aufgepasst und geklickt.")]
+    [InlineData("Non ho fatto attenzione e ho cliccato.")]
+    [InlineData("Ik heb niet opgelet en heb op de link geklikt.")]
+    [InlineData("Nie zwróciłem uwagi i kliknąłem w link.")]
     [InlineData("Am 30.12.2026 schrieb Vendor:\n> Bitte prüfen\n\nEntschuldigung, ich habe den Link angeklickt.")]
     public void ReporterInteraction_DetectsBottomPostedInlinePhoneAndMultilingualClickers(string message)
     {
@@ -193,6 +201,10 @@ public sealed class Round16HardeningTests
     [InlineData("Non ho cliccato sul link e non ho inserito la password.")]
     [InlineData("Ik heb niet op de link geklikt en geen wachtwoord ingevoerd.")]
     [InlineData("Nie kliknąłem w link i nie wpisałem hasła.")]
+    [InlineData("I have not\nclicked the link")]
+    [InlineData("Opened? No.")]
+    [InlineData("Was wäre, wenn ich auf den Link geklickt hätte?")]
+    [InlineData("Je n'ai pas cliqué et saisi mon mot de passe.")]
     [InlineData("Is this email legitimate?")]
     public void ReporterInteraction_IgnoresQuotedRepliesAndNegationsAcrossLanguages(string message)
     {

@@ -6010,7 +6010,7 @@
       notes.push(`${pluralise(changedDecision, "case")} had the first decision changed.`);
     }
     if (threats || reopened || changedDecision) {
-      notes.push("Use Download CSV to see who closed or corrected each case (Verdict when closed, First closed by, First classification, Closed by, Classification).");
+      notes.push("Use Download CSV to see first and current closures (Verdict when closed, First closed by, First classification, Closed by, Classification); check the Audit ledger for intermediate corrections on reopened cases.");
     }
     setText("reportVerdictsNote", notes.join(" "));
   }

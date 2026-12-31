@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace NineLives.Core.Services;
@@ -28,15 +29,16 @@ public static partial class ReporterInteraction
                 return false;
             }
 
-            foreach (var rawClause in ClauseSplit().Split(ownText))
+            foreach (var rawClause in SplitClauses(ownText))
             {
-                var clause = rawClause.Trim();
+                var isQuestion = rawClause.EndsWith('?');
+                var clause = rawClause.TrimEnd('?').Trim();
                 if (clause.Length == 0)
                 {
                     continue;
                 }
 
-                if (MatchesClause(clause))
+                if (MatchesClause(clause, isQuestion))
                 {
                     return true;
                 }
@@ -50,18 +52,60 @@ public static partial class ReporterInteraction
         }
     }
 
-    private static bool MatchesClause(string clause) =>
-        (EnglishClickClaim().IsMatch(clause) && !EnglishClickNegation().IsMatch(clause))
-        || (EnglishOpenClaim().IsMatch(clause) && !EnglishOpenNegation().IsMatch(clause))
+    private static List<string> SplitClauses(string text)
+    {
+        var clauses = new List<string>();
+        var start = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (ch == '?')
+            {
+                // Keep '?' attached so question clauses can reject terse fragments such as "Opened? No."
+                var segment = text[start..(i + 1)].Trim();
+                if (segment.Length > 0)
+                {
+                    clauses.Add(segment);
+                }
+
+                start = i + 1;
+            }
+            else if (ch is '\n' or '.' or '!' or ';' or ',')
+            {
+                var segment = text[start..i].Trim();
+                if (segment.Length > 0)
+                {
+                    clauses.Add(segment);
+                }
+
+                start = i + 1;
+            }
+        }
+
+        if (start < text.Length)
+        {
+            var tail = text[start..].Trim();
+            if (tail.Length > 0)
+            {
+                clauses.Add(tail);
+            }
+        }
+
+        return clauses;
+    }
+
+    private static bool MatchesClause(string clause, bool isQuestion) =>
+        ((EnglishClickClaim().IsMatch(clause) || (!isQuestion && EnglishTerseClickClaim().IsMatch(clause))) && !EnglishClickNegation().IsMatch(clause))
+        || ((EnglishOpenClaim().IsMatch(clause) || (!isQuestion && EnglishTerseOpenClaim().IsMatch(clause))) && !EnglishOpenNegation().IsMatch(clause))
         || (EnglishDownloadClaim().IsMatch(clause) && !EnglishDownloadNegation().IsMatch(clause))
         || (EnglishRunClaim().IsMatch(clause) && !EnglishRunNegation().IsMatch(clause))
         || (EnglishCredClaim().IsMatch(clause) && !EnglishCredNegation().IsMatch(clause))
         || (EnglishSignInClaim().IsMatch(clause) && !EnglishSignInNegation().IsMatch(clause))
         || (EnglishPayClaim().IsMatch(clause) && !EnglishPayNegation().IsMatch(clause))
-        || (GermanClickClaim().IsMatch(clause) && !GermanClickNegation().IsMatch(clause))
-        || (GermanOpenClaim().IsMatch(clause) && !GermanOpenNegation().IsMatch(clause))
-        || (GermanCredClaim().IsMatch(clause) && !GermanCredNegation().IsMatch(clause))
-        || (GermanPayClaim().IsMatch(clause) && !GermanPayNegation().IsMatch(clause))
+        || (!GermanHypothetical().IsMatch(clause) && GermanClickClaim().IsMatch(clause) && !GermanClickNegation().IsMatch(clause))
+        || (!GermanHypothetical().IsMatch(clause) && GermanOpenClaim().IsMatch(clause) && !GermanOpenNegation().IsMatch(clause))
+        || (!GermanHypothetical().IsMatch(clause) && GermanCredClaim().IsMatch(clause) && !GermanCredNegation().IsMatch(clause))
+        || (!GermanHypothetical().IsMatch(clause) && GermanPayClaim().IsMatch(clause) && !GermanPayNegation().IsMatch(clause))
         || (FrenchClickClaim().IsMatch(clause) && !FrenchClickNegation().IsMatch(clause))
         || (FrenchOpenClaim().IsMatch(clause) && !FrenchOpenNegation().IsMatch(clause))
         || (FrenchCredClaim().IsMatch(clause) && !FrenchCredNegation().IsMatch(clause))
@@ -84,9 +128,11 @@ public static partial class ReporterInteraction
         || (PolishPayClaim().IsMatch(clause) && !PolishPayNegation().IsMatch(clause));
 
     /// <summary>
-    /// Extracts the reporter's own non-quoted lines: skips <c>&gt;</c>-prefixed lines without discarding bottom-posted,
-    /// inline, or phone replies that appear after a <c>&gt;</c> quote block, while stopping at un-prefixed Outlook/forward
-    /// dividers or un-prefixed <c>On ... wrote:</c> attribution blocks (including 2-line wrapped attributions).
+    /// Extracts the reporter's own non-quoted text: skips <c>&gt;</c>-prefixed lines without discarding bottom-posted,
+    /// inline, or phone replies that appear after a <c>&gt;</c> quote block, stops at un-prefixed Outlook/forward
+    /// dividers or un-prefixed <c>On ... wrote:</c> attribution blocks (including 2-line wrapped attributions), and
+    /// unwraps soft continuation line breaks within a paragraph so wrapped negations (e.g. <c>"I have not\nclicked"</c>)
+    /// stay attached to their verb while preserving paragraph and quote boundaries.
     /// </summary>
     internal static string ExtractOwnText(string message)
     {
@@ -97,18 +143,37 @@ public static partial class ReporterInteraction
             .Replace('\u2018', '\'');
 
         var lines = normalized.Split('\n');
-        var kept = new List<string>(lines.Length);
+        var result = new StringBuilder(normalized.Length);
+        var currentParagraph = new StringBuilder();
+
+        void FlushParagraph()
+        {
+            if (currentParagraph.Length == 0)
+            {
+                return;
+            }
+
+            if (result.Length > 0)
+            {
+                result.Append('\n');
+            }
+
+            result.Append(currentParagraph);
+            currentParagraph.Clear();
+        }
 
         for (var i = 0; i < lines.Length; i++)
         {
             var trimmed = lines[i].Trim();
             if (trimmed.Length == 0)
             {
+                FlushParagraph();
                 continue;
             }
 
             if (trimmed[0] == '>')
             {
+                FlushParagraph();
                 continue;
             }
 
@@ -119,6 +184,7 @@ public static partial class ReporterInteraction
 
             if (ReplyAttributionLine().IsMatch(trimmed))
             {
+                FlushParagraph();
                 if (NextNonEmptyLineStartsWithQuote(lines, i + 1))
                 {
                     continue;
@@ -134,6 +200,7 @@ public static partial class ReporterInteraction
                 if (nextTrimmed.Length > 0 && nextTrimmed[0] != '>' && nextTrimmed[^1] == ':' &&
                     ReplyAttributionLine().IsMatch($"{trimmed} {nextTrimmed}"))
                 {
+                    FlushParagraph();
                     i++;
                     if (NextNonEmptyLineStartsWithQuote(lines, i + 1))
                     {
@@ -144,10 +211,24 @@ public static partial class ReporterInteraction
                 }
             }
 
-            kept.Add(trimmed);
+            if (currentParagraph.Length > 0)
+            {
+                var prevLast = currentParagraph[^1];
+                if (prevLast is '.' or '!' or '?' or ':' or ';')
+                {
+                    FlushParagraph();
+                }
+                else
+                {
+                    currentParagraph.Append(' ');
+                }
+            }
+
+            currentParagraph.Append(trimmed);
         }
 
-        return string.Join('\n', kept);
+        FlushParagraph();
+        return result.ToString();
     }
 
     private static bool IsHardQuoteDivider(string trimmed) =>
@@ -197,9 +278,6 @@ public static partial class ReporterInteraction
         return false;
     }
 
-    [GeneratedRegex(@"[\n.!?;,]+", RegexOptions.CultureInvariant, MatchTimeoutMs)]
-    private static partial Regex ClauseSplit();
-
     // Quote headers across supported languages
     [GeneratedRegex(@"^(?:begin forwarded message|anfang der weitergeleiteten nachricht|d[eé]but du message r[eé]exp[eé]di[eé]|inicio del mensaje reenviado|inizio messaggio inoltrato|begin doorgestuurd bericht|pocz[aą]tek przekazywanej wiadomo[sś]ci)\s*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ForwardedHeaderLine();
@@ -220,11 +298,17 @@ public static partial class ReporterInteraction
     [GeneratedRegex(@"(?:^|\b)(?:(?:i|i've|we|we've|have|already|just|accidentally|mistakenly|unfortunately|colleague|someone|she|he|they)\s+clicked\b|(?:i|we|she|he|they|colleague|someone)\s+did\s+click\b|clicked\s+(?:on|the|it|this|that|a|here|link|through)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishClickClaim();
 
+    [GeneratedRegex(@"^clicked\s+\S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex EnglishTerseClickClaim();
+
     [GeneratedRegex(@"\b(?:did not|didn't|have not|haven't|never|not|don't|do not|without|no one|nobody|nor)\b(?:[^.,;!?\n]{0,35}\b(?:or|nor)\b)?(?:\s+(?:yet|even|actually|really|once|ever)){0,2}\s+(?:click|clicked|clicking)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishClickNegation();
 
     [GeneratedRegex(@"(?:^|\b)(?:(?:i|i've|we|we've|have|already|just|accidentally|mistakenly|colleague|someone|she|he|they)\s+opened\b|opened\s+(?:the|it|this|that|an?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishOpenClaim();
+
+    [GeneratedRegex(@"^opened\s+\S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex EnglishTerseOpenClaim();
 
     [GeneratedRegex(@"\b(?:did not|didn't|have not|haven't|never|not|don't|do not|without|no one|nobody|nor)\b(?:[^.,;!?\n]{0,35}\b(?:or|nor)\b)?(?:\s+(?:yet|even|actually|really|once|ever)){0,2}\s+(?:open|opened|opening)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex EnglishOpenNegation();
@@ -260,152 +344,155 @@ public static partial class ReporterInteraction
     private static partial Regex EnglishPayNegation();
 
     // --- German ---
+    [GeneratedRegex(@"\b(?:h[äa]tte\w*|w[äa]re\w*|w[üu]rde\w*|falls|wenn)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    private static partial Regex GermanHypothetical();
+
     [GeneratedRegex(@"\b(?:an)?geklickt\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanClickClaim();
 
-    [GeneratedRegex(@"(?:\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b[^.,;!?\n]{0,35}\b(?:an)?geklickt\b|\b(?:an)?geklickt\b[^.,;!?\n]{0,15}\bnicht\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"(?:\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b(?:(?!\bund\b)[^.,;!?\n]){0,35}\b(?:an)?geklickt\b|\b(?:an)?geklickt\b(?:(?!\bund\b)[^.,;!?\n]){0,15}\bnicht\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanClickNegation();
 
     [GeneratedRegex(@"(?:\b(?:anhang|datei|pdf|dokument|link|es|das)\b[^.,;!?\n]{0,25}\b(?:ge[öo]ffnet|heruntergeladen|ausgef[üu]hrt)\b|\b(?:ich\s+habe|wir\s+haben|versehentlich|bereits|schon|kolleg\w*)\b[^.,;!?\n]{0,35}\b(?:ge[öo]ffnet|heruntergeladen|ausgef[üu]hrt)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanOpenClaim();
 
-    [GeneratedRegex(@"(?:\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b[^.,;!?\n]{0,35}\b(?:ge[öo]ffnet|heruntergeladen|ausgef[üu]hrt)\b|\b(?:ge[öo]ffnet|heruntergeladen|ausgef[üu]hrt)\b[^.,;!?\n]{0,15}\bnicht\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"(?:\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b(?:(?:(?!\bund\b)[^.,;!?\n]){0,35}|\s+(?:(?:an)?geklickt|ge[öo]ffnet|heruntergeladen)\s+und\s+(?:(?!\b(?:ich|wir|habe|haben)\b)[^.,;!?\n]){0,20})\b(?:ge[öo]ffnet|heruntergeladen|ausgef[üu]hrt)\b|\b(?:ge[öo]ffnet|heruntergeladen|ausgef[üu]hrt)\b(?:(?!\bund\b)[^.,;!?\n]){0,15}\bnicht\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanOpenNegation();
 
     [GeneratedRegex(@"(?:\b(?:passwort|kennwort|zugangsdaten|anmeldedaten)\b[^.,;!?\n]{0,30}\b(?:eingegeben|eingetippt|gesendet|[üu]bermittelt|geteilt)\b|\b(?:eingegeben|eingetippt)\b[^.,;!?\n]{0,30}\b(?:passwort|kennwort|zugangsdaten)\b|\b(?:habe\s+mich|mich)\b[^.,;!?\n]{0,25}\b(?:angemeldet|eingeloggt)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanCredClaim();
 
-    [GeneratedRegex(@"(?:\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b[^.,;!?\n]{0,35}\b(?:eingegeben|eingetippt|angemeldet|eingeloggt|gesendet|[üu]bermittelt|geteilt)\b|\b(?:eingegeben|angemeldet|eingeloggt|[üu]bermittelt|geteilt)\b[^.,;!?\n]{0,15}\bnicht\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"(?:\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b(?:(?:(?!\bund\b)[^.,;!?\n]){0,35}|\s+(?:(?:an)?geklickt|ge[öo]ffnet)\s+und\s+(?:(?!\b(?:ich|wir|habe|haben)\b)[^.,;!?\n]){0,25})\b(?:eingegeben|eingetippt|angemeldet|eingeloggt|gesendet|[üu]bermittelt|geteilt)\b|\b(?:eingegeben|angemeldet|eingeloggt|[üu]bermittelt|geteilt)\b(?:(?!\bund\b)[^.,;!?\n]){0,15}\bnicht\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanCredNegation();
 
     [GeneratedRegex(@"\b(?:ich\s+habe|wir\s+haben|bereits|schon|versehentlich|rechnung|betrag|geld)\b[^.,;!?\n]{0,30}\b(?:[üu]berwiesen|bezahlt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanPayClaim();
 
-    [GeneratedRegex(@"\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b[^.,;!?\n]{0,35}\b(?:[üu]berwiesen|bezahlt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:nicht|nichts|nie|niemals|niemand|kein\w*|ohne)\b(?:(?!\bund\b)[^.,;!?\n]){0,35}\b(?:[üu]berwiesen|bezahlt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex GermanPayNegation();
 
     // --- French ---
     [GeneratedRegex(@"(?:\bcliqu[é]\b|\b(?:ai|avons|a)\s+cliqu[eé]\b|\bcliqu[eé]\s+(?:sur|le|la|l'|un)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex FrenchClickClaim();
 
-    [GeneratedRegex(@"\b(?:pas|jamais|rien|sans|aucun\w*|personne)\b[^.,;!?\n]{0,35}\bcliqu[eé]r?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:pas|jamais|rien|sans|aucun\w*|personne)\b(?:(?!\bet\b)[^.,;!?\n]){0,35}\bcliqu[eé]r?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex FrenchClickNegation();
 
     [GeneratedRegex(@"\b(?:j'ai|nous\s+avons|d[eé]j[àa]|accidentellement|coll[eè]gue|pi[eè]ce\s+jointe|fichier|lien|document)\b[^.,;!?\n]{0,35}\b(?:ouvert|t[eé]l[eé]charg[eé]|ex[eé]cut[eé])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex FrenchOpenClaim();
 
-    [GeneratedRegex(@"\b(?:pas|jamais|rien|sans|aucun\w*|personne)\b[^.,;!?\n]{0,35}\b(?:ouvert|t[eé]l[eé]charg[eé]|ex[eé]cut[eé]|ouvrir|t[eé]l[eé]charger|ex[eé]cuter)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:pas|jamais|rien|sans|aucun\w*|personne)\b(?:(?:(?!\bet\b)[^.,;!?\n]){0,35}|\s+(?:cliqu[eé]|ouvert|t[eé]l[eé]charg[eé])(?:(?!\bet\b)[^.,;!?\n]){0,20}\bet\s+(?:(?!\b(?:j'ai|je|nous|ai|avons)\b)[^.,;!?\n]){0,20})\b(?:ouvert|t[eé]l[eé]charg[eé]|ex[eé]cut[eé]|ouvrir|t[eé]l[eé]charger|ex[eé]cuter)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex FrenchOpenNegation();
 
     [GeneratedRegex(@"(?:\b(?:mot\s+de\s+passe|identifiants?)\b[^.,;!?\n]{0,30}\b(?:saisi|entr[eé]|tap[eé]|envoy[eé]|donn[eé])\b|\b(?:saisi|entr[eé]|tap[eé]|envoy[eé]|donn[eé])\b[^.,;!?\n]{0,30}\b(?:mot\s+de\s+passe|identifiants?)\b|\b(?:me\s+suis|suis)\s+connect[eé]e?\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex FrenchCredClaim();
 
-    [GeneratedRegex(@"\b(?:pas|jamais|rien|sans|aucun\w*|personne)\b[^.,;!?\n]{0,35}\b(?:saisi|entr[eé]|tap[eé]|envoy[eé]|donn[eé]|connect[eé]e?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:pas|jamais|rien|sans|aucun\w*|personne)\b(?:(?:(?!\bet\b)[^.,;!?\n]){0,35}|\s+(?:cliqu[eé]|ouvert)(?:(?!\bet\b)[^.,;!?\n]){0,20}\bet\s+(?:(?!\b(?:j'ai|je|nous|ai|avons)\b)[^.,;!?\n]){0,20})\b(?:saisi|entr[eé]|tap[eé]|envoy[eé]|donn[eé]|connect[eé]e?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex FrenchCredNegation();
 
     [GeneratedRegex(@"\b(?:j'ai|nous\s+avons|d[eé]j[àa]|accidentellement)\b[^.,;!?\n]{0,25}\b(?:pay[eé]|vir[eé]|transf[eé]r[eé])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex FrenchPayClaim();
 
-    [GeneratedRegex(@"\b(?:pas|jamais|rien|sans|aucun\w*|personne)\b[^.,;!?\n]{0,35}\b(?:pay[eé]|vir[eé]|transf[eé]r[eé])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:pas|jamais|rien|sans|aucun\w*|personne)\b(?:(?!\bet\b)[^.,;!?\n]){0,35}\b(?:pay[eé]|vir[eé]|transf[eé]r[eé])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex FrenchPayNegation();
 
     // --- Spanish ---
     [GeneratedRegex(@"\b(?:hice\s+clic|he\s+hecho\s+clic|di\s+clic|hizo\s+clic|pinch[eé]|he\s+pinchado|pulsé|puls[eé]\s+(?:en|el|la|un|sobre)|he\s+pulsado|clique[eé])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex SpanishClickClaim();
 
-    [GeneratedRegex(@"\b(?:no|ni|nunca|jam[aá]s|sin|nadie)\b[^.,;!?\n]{0,35}\b(?:hice\s+clic|hecho\s+clic|di\s+clic|pinch[eé]|pinchado|puls[eé]|pulsado|clique[eé]|hacer\s+clic|clic)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:no|ni|nunca|jam[aá]s|sin|nadie)\b(?:(?!\by\b)[^.,;!?\n]){0,35}\b(?:hice\s+clic|hecho\s+clic|di\s+clic|pinch[eé]|pinchado|puls[eé]|pulsado|clique[eé]|hacer\s+clic|clic)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex SpanishClickNegation();
 
     [GeneratedRegex(@"\b(?:abr[ií]|he\s+abierto|abri[oó]|descargu[eé]|he\s+descargado|descarg[oó]|ejecut[eé]|he\s+ejecutado)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex SpanishOpenClaim();
 
-    [GeneratedRegex(@"\b(?:no|ni|nunca|jam[aá]s|sin|nadie)\b[^.,;!?\n]{0,35}\b(?:abr[ií]|abierto|abrir|descargu[eé]|descargado|descargar|ejecut[eé]|ejecutado)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:no|ni|nunca|jam[aá]s|sin|nadie)\b(?:(?!\by\b)[^.,;!?\n]){0,35}\b(?:abr[ií]|abierto|abrir|descargu[eé]|descargado|descargar|ejecut[eé]|ejecutado)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex SpanishOpenNegation();
 
     [GeneratedRegex(@"(?:\b(?:contrase[ñn]a|clave|credenciales)\b[^.,;!?\n]{0,30}\b(?:ingres[eé]|ingresado|introduje|introducido|escrib[ií]|puse|envi[eé])\b|\b(?:ingres[eé]|ingresado|introduje|introducido|escrib[ií]|puse|envi[eé])\b[^.,;!?\n]{0,30}\b(?:contrase[ñn]a|clave|credenciales)\b|\b(?:inici[eé]|he\s+iniciado|inici[oó])\s+sesi[oó]n\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex SpanishCredClaim();
 
-    [GeneratedRegex(@"\b(?:no|ni|nunca|jam[aá]s|sin|nadie)\b[^.,;!?\n]{0,35}\b(?:ingres[eé]|ingresado|introduje|introducido|escrib[ií]|puse|envi[eé]|inici[eé]|iniciado)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:no|ni|nunca|jam[aá]s|sin|nadie)\b(?:(?!\by\b)[^.,;!?\n]){0,35}\b(?:ingres[eé]|ingresado|introduje|introducido|escrib[ií]|puse|envi[eé]|inici[eé]|iniciado)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex SpanishCredNegation();
 
     [GeneratedRegex(@"\b(?:pagu[eé]|he\s+pagado|transfer[ií]|he\s+transferido)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex SpanishPayClaim();
 
-    [GeneratedRegex(@"\b(?:no|ni|nunca|jam[aá]s|sin|nadie)\b[^.,;!?\n]{0,35}\b(?:pagu[eé]|pagado|transfer[ií]|transferido)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:no|ni|nunca|jam[aá]s|sin|nadie)\b(?:(?!\by\b)[^.,;!?\n]){0,35}\b(?:pagu[eé]|pagado|transfer[ií]|transferido)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex SpanishPayNegation();
 
     // --- Italian ---
     [GeneratedRegex(@"\b(?:ho\s+cliccato|abbiamo\s+cliccato|ha\s+cliccato|cliccato\s+(?:sul|su|il|lo|la))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ItalianClickClaim();
 
-    [GeneratedRegex(@"\b(?:non|mai|senza|nessuno)\b[^.,;!?\n]{0,35}\b(?:cliccato|cliccare)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:non|mai|senza|nessuno)\b(?:(?!\be\b)[^.,;!?\n]){0,35}\b(?:cliccato|cliccare)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ItalianClickNegation();
 
     [GeneratedRegex(@"\b(?:ho|abbiamo|ha)\s+(?:aperto|scaricato|eseguito)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ItalianOpenClaim();
 
-    [GeneratedRegex(@"\b(?:non|mai|senza|nessuno)\b[^.,;!?\n]{0,35}\b(?:aperto|scaricato|eseguito|aprire|scaricare)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:non|mai|senza|nessuno)\b(?:(?:(?!\be\b)[^.,;!?\n]){0,35}|\s+(?:ho\s+)?(?:cliccato|aperto)(?:(?!\be\b)[^.,;!?\n]){0,20}\be\s+(?:(?!\b(?:ho|abbiamo|ha)\b)[^.,;!?\n]){0,20})\b(?:aperto|scaricato|eseguito|aprire|scaricare)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ItalianOpenNegation();
 
     [GeneratedRegex(@"(?:\b(?:password|credenziali)\b[^.,;!?\n]{0,30}\b(?:inserito|immesso|digitato|inviato|dato)\b|\b(?:inserito|immesso|digitato|inviato|dato)\b[^.,;!?\n]{0,30}\b(?:password|credenziali)\b|\b(?:ho|abbiamo|ha)\s+(?:effettuato|fatto)\s+l'accesso\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ItalianCredClaim();
 
-    [GeneratedRegex(@"\b(?:non|mai|senza|nessuno)\b[^.,;!?\n]{0,35}\b(?:inserito|immesso|digitato|inviato|dato|effettuato|fatto)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:non|mai|senza|nessuno)\b(?:(?:(?!\be\b)[^.,;!?\n]){0,35}|\s+(?:ho\s+)?(?:cliccato|aperto)(?:(?!\be\b)[^.,;!?\n]){0,20}\be\s+(?:(?!\b(?:ho|abbiamo|ha)\b)[^.,;!?\n]){0,20})\b(?:inserito|immesso|digitato|inviato|dato|effettuato|fatto)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ItalianCredNegation();
 
     [GeneratedRegex(@"\b(?:ho|abbiamo|ha)\s+(?:pagato|trasferito|fatto\s+il\s+bonifico)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ItalianPayClaim();
 
-    [GeneratedRegex(@"\b(?:non|mai|senza|nessuno)\b[^.,;!?\n]{0,35}\b(?:pagato|trasferito|bonifico)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:non|mai|senza|nessuno)\b(?:(?!\be\b)[^.,;!?\n]){0,35}\b(?:pagato|trasferito|bonifico)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex ItalianPayNegation();
 
     // --- Dutch ---
     [GeneratedRegex(@"\b(?:aan)?geklikt\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchClickClaim();
 
-    [GeneratedRegex(@"(?:\b(?:niet|nooit|zonder|geen|niemand)\b[^.,;!?\n]{0,35}\b(?:aan)?geklikt\b|\b(?:aan)?geklikt\b[^.,;!?\n]{0,15}\bniet\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"(?:\b(?:niet|nooit|zonder|geen|niemand)\b(?:(?!\ben\b)[^.,;!?\n]){0,35}\b(?:aan)?geklikt\b|\b(?:aan)?geklikt\b(?:(?!\ben\b)[^.,;!?\n]){0,15}\bniet\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchClickNegation();
 
     [GeneratedRegex(@"(?:\b(?:ik\s+heb|we\s+hebben|per\s+ongeluk|al|collega)\b[^.,;!?\n]{0,35}\b(?:geopend|gedownload|uitgevoerd)\b|\b(?:bijlage|bestand|link|pdf|document)\b[^.,;!?\n]{0,20}\b(?:geopend|gedownload|uitgevoerd)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchOpenClaim();
 
-    [GeneratedRegex(@"(?:\b(?:niet|nooit|zonder|geen|niemand)\b[^.,;!?\n]{0,35}\b(?:geopend|gedownload|uitgevoerd)\b|\b(?:geopend|gedownload|uitgevoerd)\b[^.,;!?\n]{0,15}\bniet\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"(?:\b(?:niet|nooit|zonder|geen|niemand)\b(?:(?:(?!\ben\b)[^.,;!?\n]){0,35}|\s+(?:(?:aan)?geklikt|geopend)(?:(?!\ben\b)[^.,;!?\n]){0,20}\ben\s+(?:(?!\b(?:ik|we|heb|hebben)\b)[^.,;!?\n]){0,20})\b(?:geopend|gedownload|uitgevoerd)\b|\b(?:geopend|gedownload|uitgevoerd)\b(?:(?!\ben\b)[^.,;!?\n]){0,15}\bniet\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchOpenNegation();
 
     [GeneratedRegex(@"(?:\b(?:wachtwoord|inloggegevens)\b[^.,;!?\n]{0,30}\b(?:ingevoerd|ingevuld|ingetypt|gestuurd)\b|\b(?:ingevoerd|ingevuld|ingetypt|gestuurd)\b[^.,;!?\n]{0,30}\b(?:wachtwoord|inloggegevens)\b|\bingelogd\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchCredClaim();
 
-    [GeneratedRegex(@"(?:\b(?:niet|nooit|zonder|geen|niemand)\b[^.,;!?\n]{0,35}\b(?:ingevoerd|ingevuld|ingetypt|ingelogd|gestuurd)\b|\b(?:ingevoerd|ingevuld|ingelogd)\b[^.,;!?\n]{0,15}\bniet\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"(?:\b(?:niet|nooit|zonder|geen|niemand)\b(?:(?:(?!\ben\b)[^.,;!?\n]){0,35}|\s+(?:(?:aan)?geklikt|geopend)(?:(?!\ben\b)[^.,;!?\n]){0,20}\ben\s+(?:(?!\b(?:ik|we|heb|hebben)\b)[^.,;!?\n]){0,20})\b(?:ingevoerd|ingevuld|ingetypt|ingelogd|gestuurd)\b|\b(?:ingevoerd|ingevuld|ingelogd)\b(?:(?!\ben\b)[^.,;!?\n]){0,15}\bniet\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchCredNegation();
 
     [GeneratedRegex(@"\b(?:ik\s+heb|we\s+hebben|al|per\s+ongeluk|factuur|geld)\b[^.,;!?\n]{0,30}\b(?:betaald|overgemaakt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchPayClaim();
 
-    [GeneratedRegex(@"\b(?:niet|nooit|zonder|geen|niemand)\b[^.,;!?\n]{0,35}\b(?:betaald|overgemaakt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:niet|nooit|zonder|geen|niemand)\b(?:(?!\ben\b)[^.,;!?\n]){0,35}\b(?:betaald|overgemaakt)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex DutchPayNegation();
 
     // --- Polish ---
     [GeneratedRegex(@"\b(?:klikn[aą][łl]em|klikn[eę][łl]am|klikn[eę][łl]a|klikn[aą][łl])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex PolishClickClaim();
 
-    [GeneratedRegex(@"\b(?:nie|nigdy|bez|nikt)\b[^.,;!?\n]{0,35}\b(?:klikn[aą][łl]em|klikn[eę][łl]am|klikn[eę][łl]a|klikn[aą][łl]|klika[ćc]|klikn[aą][ćc])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:nie|nigdy|bez|nikt)\b(?:(?!\bi\b)[^.,;!?\n]){0,35}\b(?:klikn[aą][łl]em|klikn[eę][łl]am|klikn[eę][łl]a|klikn[aą][łl]|klika[ćc]|klikn[aą][ćc])\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex PolishClickNegation();
 
     [GeneratedRegex(@"\b(?:otworzy[łl]em|otworzy[łl]am|otworzy[łl]a?|pobra[łl]em|pobra[łl]am|uruchomi[łl]em|uruchomi[łl]am)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex PolishOpenClaim();
 
-    [GeneratedRegex(@"\b(?:nie|nigdy|bez|nikt)\b[^.,;!?\n]{0,35}\b(?:otworzy[łl]em|otworzy[łl]am|otworzy[łl]a?|pobra[łl]em|pobra[łl]am|uruchomi[łl]em|uruchomi[łl]am)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:nie|nigdy|bez|nikt)\b(?:(?!\bi\b)[^.,;!?\n]){0,35}\b(?:otworzy[łl]em|otworzy[łl]am|otworzy[łl]a?|pobra[łl]em|pobra[łl]am|uruchomi[łl]em|uruchomi[łl]am)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex PolishOpenNegation();
 
     [GeneratedRegex(@"(?:\b(?:has[łl]o|dane\s+logowania)\b[^.,;!?\n]{0,30}\b(?:wpisa[łl]em|wpisa[łl]am|poda[łl]em|poda[łl]am|wys[łl]a[łl]em|wys[łl]a[łl]am)\b|\b(?:wpisa[łl]em|wpisa[łl]am|poda[łl]em|poda[łl]am|wys[łl]a[łl]em|wys[łl]a[łl]am)\b[^.,;!?\n]{0,30}\b(?:has[łl]o|dane\s+logowania)\b|\b(?:zalogowa[łl]em|zalogowa[łl]am|zalogowa[łl]a?)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex PolishCredClaim();
 
-    [GeneratedRegex(@"\b(?:nie|nigdy|bez|nikt)\b[^.,;!?\n]{0,35}\b(?:wpisa[łl]em|wpisa[łl]am|poda[łl]em|poda[łl]am|wys[łl]a[łl]em|wys[łl]a[łl]am|zalogowa[łl]em|zalogowa[łl]am|zalogowa[łl]a?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:nie|nigdy|bez|nikt)\b(?:(?!\bi\b)[^.,;!?\n]){0,35}\b(?:wpisa[łl]em|wpisa[łl]am|poda[łl]em|poda[łl]am|wys[łl]a[łl]em|wys[łl]a[łl]am|zalogowa[łl]em|zalogowa[łl]am|zalogowa[łl]a?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex PolishCredNegation();
 
     [GeneratedRegex(@"\b(?:zap[łl]aci[łl]em|zap[łl]aci[łl]am|przela[łl]em|przela[łl]am)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex PolishPayClaim();
 
-    [GeneratedRegex(@"\b(?:nie|nigdy|bez|nikt)\b[^.,;!?\n]{0,35}\b(?:zap[łl]aci[łl]em|zap[łl]aci[łl]am|przela[łl]em|przela[łl]am)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
+    [GeneratedRegex(@"\b(?:nie|nigdy|bez|nikt)\b(?:(?!\bi\b)[^.,;!?\n]){0,35}\b(?:zap[łl]aci[łl]em|zap[łl]aci[łl]am|przela[łl]em|przela[łl]am)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, MatchTimeoutMs)]
     private static partial Regex PolishPayNegation();
 }
