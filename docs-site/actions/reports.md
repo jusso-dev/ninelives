@@ -24,7 +24,7 @@ All figures are about the cases that **came in** during the period, as they are 
 | **Median to first look** | The time until a person first assigned a case, changed it or wrote a note. Half of the cases were faster, and one that lay around over the holidays does not change it much. A playbook does not count, and neither does being assigned from the queue. |
 | **Median to closing** | The time until the first closing. Nights and weekends count. |
 
-A click on a bar, on **Received** or on **Still open** shows those cases in the queue.
+Select a chart bar to see its cases in the queue. You can also select the count under **Received** or **Still open** when it is greater than zero. A zero count is plain text.
 
 ## What to do with the tables
 
@@ -36,7 +36,7 @@ A click on a bar, on **Received** or on **Still open** shows those cases in the 
 ## Prepare a quarterly board page
 
 1. Anyone with `cases:read`, including a SocViewer, can choose **Other period**. Enter the actual quarter in UTC, for example 1 October through 31 December. **Last 90 days** omits two days of this quarter.
-2. Record **Counted at** and select **Received**. **Load More** displays up to 200 rows. For a larger quarter, use **Download CSV** in Reports for the complete count. Narrow the dates or other queue filters to inspect individual cases. Grouping in the active queue keeps every report as a separate case. The email table groups verified reports by subject, so compare evidence before treating a shared subject as one campaign.
+2. Record **Counted at** and the **Received** count. If **Received** is zero, check the dates and any notice about deleted cases, then skip to step 5. Otherwise, select the **Received** count to open the queue. **Load More** displays up to 200 rows. For a larger quarter, use **Download CSV** in Reports for the complete count. Narrow the dates or other queue filters to inspect individual cases. Grouping in the active queue keeps every report as a separate case. The email table groups verified reports by subject, so compare evidence before treating a shared subject as one campaign.
 3. Compare **Download CSV** with the current decisions. A reopened case can be open today and still have an earlier closing time. Count rows with **Times reopened** above zero once each. Compare **First classification** with the current nonempty **Classification** to count changed decisions. Check the ledger for intermediate changes.
 4. For each median, omit missing times and measure from creation to **First look** or **First closed**. Short medians display in seconds, with `<1 sec` for a time below one second. CSV timestamps show whole seconds, so use the numeric hours columns for greater precision. Multiply by 3,600 to convert to seconds.
 5. Select **Print** and preview A4 portrait at 100% with browser headers and footers off. The compact layout is automatic. Longer tables can continue onto further pages. Check all pages for sensitive subjects before sharing. If counts change during review, refresh and take a fresh CSV at the same time.
