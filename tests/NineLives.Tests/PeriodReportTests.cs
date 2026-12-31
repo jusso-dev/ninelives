@@ -19,6 +19,20 @@ public sealed class PeriodReportTests
     };
 
     [Fact]
+    public void FastClosures_KeepSecondPrecisionUntilDisplay()
+    {
+        var item = Case(1, CaseClassification.TruePositive);
+        var report = PeriodReport.Of([item with
+        {
+            FirstLookUtc = item.CreatedAtUtc.AddSeconds(9),
+            FirstClosedAtUtc = item.CreatedAtUtc.AddSeconds(19)
+        }], Start, Start.AddDays(1));
+
+        Assert.Equal(9, report.HoursToFirstLook!.Value * 3600, 3);
+        Assert.Equal(19, report.HoursToClose!.Value * 3600, 3);
+    }
+
+    [Fact]
     public void Report_AddsUp()
     {
         CaseSummary[] cases =

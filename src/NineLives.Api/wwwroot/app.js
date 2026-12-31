@@ -2172,7 +2172,7 @@
     const section = createDrawerSection("Reply to the reporter", "caseReplyHeading");
     section.dataset.testid = "reporter-reply";
     if (caseData.reporterAnswer) section.appendChild(createParagraph(describeAnswer(caseData.reporterAnswer)));
-    section.appendChild(createParagraph("Send the reply in your email app, then mark it answered. NineLives sends nothing. An answer before closing is an acknowledgement only.", "cell-sub"));
+    section.appendChild(createParagraph("Drafts stay in this tab. Check sent mail with the previous shift. Send in your email app, then mark the reply answered. NineLives sends nothing. An answer before closing is an acknowledgement only.", "cell-sub"));
     if (caseData.reporterAnswer && hasPerm("cases:update")) {
       section.appendChild(createButton("Undo Answered", "btn-secondary", () =>
         updateCase(caseData, { isReporterAnswered: false }, { message: "Answer mark removed. Sent mail is unchanged.", focusId: "caseReplyHeading" })));
@@ -2216,7 +2216,7 @@
     } catch {
       // A failed refresh must not leave the previous batch available for bulk actions.
       if (focusHeading && container.isConnected) {
-        container.replaceChildren(createParagraph("Campaign replies could not be refreshed. Reopen the case to try again.", "response-notice response-notice-warn"));
+        container.replaceChildren(createParagraph("Campaign replies could not be refreshed. Close and reopen the drawer to try again.", "response-notice response-notice-warn"));
       }
     }
   }
@@ -2258,12 +2258,33 @@
     }
     if (verifiedWaiting.length) {
       notices.push(createParagraph(`Bulk actions apply only to verified, unanswered reports shown below closed as ${classificationName(decision)}, like this case. Use Bcc and leave out individual details.`, "cell-sub"));
-      bulkBar.appendChild(createButton(`Copy ${pluralise(uniqueVerifiedAddresses.length, "Verified Address", "Verified Addresses")}`, "btn-secondary", () => {
-        copyToClipboard(uniqueVerifiedAddresses.join("; "), "Verified reporter addresses");
+      // Compare cases as well as addresses. Two reports can share one mailbox.
+      async function sameRecipients() {
+        try {
+          const latest = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseId)}/same-email/replies`);
+          if (!container.isConnected || !bulkBar.isConnected) return false;
+          const eligible = new Map(latest.reporters
+            .filter((r) => !r.reply?.answered && r.classification === decision && r.reply?.to)
+            .map((r) => [r.caseId, r.reply.to]));
+          if (latest.parentClassification === decision && eligible.size === verifiedWaiting.length &&
+              verifiedWaiting.every((r) => eligible.get(r.caseId) === r.reply.to)) return true;
+          showToast("Campaign replies changed. Check the updated list and sent mail before continuing.", "warn");
+          await loadCampaignReplies(caseId, container, true);
+        } catch {
+          showToast("Could not check the recipients. Close and reopen the drawer, then try again.", "warn");
+        }
+        return false;
+      }
+      bulkBar.appendChild(createButton(`Copy ${pluralise(uniqueVerifiedAddresses.length, "Verified Address", "Verified Addresses")}`, "btn-secondary", async () => {
+        if (await sameRecipients()) await copyToClipboard(uniqueVerifiedAddresses.join("; "), "Verified reporter addresses");
       }, "copy-campaign-addresses-btn"));
       if (hasPerm("cases:update")) {
         const markAll = createButton(`Mark ${verifiedWaiting.length} Verified Answered`, "btn-secondary", async () => {
           markAll.disabled = true;
+          if (!await sameRecipients()) {
+            markAll.disabled = false;
+            return;
+          }
           let marked = 0;
           for (const item of verifiedWaiting) {
             if (!currentPrincipal || !container.isConnected) break;
@@ -2362,13 +2383,34 @@
     };
     address();
     message.addEventListener("input", address);
-    open.addEventListener("click", () => clearDrafts(caseData.caseId, message.name));
+    // The activity-count guard on Mark as Answered runs too late to prevent a duplicate email.
+    async function stillCurrent() {
+      try {
+        const latest = await apiFetch(`/api/v1/cases/${encodeURIComponent(caseData.caseId)}/reply`);
+        if (!actions.isConnected || !message.isConnected) return false;
+        if (latest.answered?.atUtc === answered?.atUtc && latest.answered?.by === answered?.by &&
+            latest.to === to && latest.subject === subject && latest.text === text) return true;
+        const explanation = latest.answered ? describeAnswer(latest.answered) : "This reply has changed";
+        actions.replaceChildren(createParagraph(`${explanation}. Check sent mail. Close and reopen the drawer before replying.`, "response-notice response-notice-warn"));
+        actions.firstChild.tabIndex = -1;
+        actions.firstChild.focus();
+      } catch {
+        showToast("Could not check the reply. Close and reopen the drawer, then try again.", "warn");
+      }
+      return false;
+    }
+    open.addEventListener("click", async (event) => {
+      event.preventDefault();
+      if (await stillCurrent()) window.location.href = open.href;
+    });
     const actions = document.createElement("div");
     actions.className = "btn-group";
     actions.append(createButton("Copy Reply", "btn-secondary", async () => {
-      if (await copyToClipboard(message.value, "Reply")) clearDrafts(caseData.caseId, message.name);
+      if (!await stillCurrent()) return;
+      const copied = message.value;
+      if (await copyToClipboard(copied, "Reply") && message.isConnected && message.value === copied) clearDrafts(caseData.caseId, message.name);
     }), open);
-    if (hasPerm("cases:update")) {
+    if (!answered && hasPerm("cases:update")) {
       const mark = createButton("Mark as Answered", "btn-secondary", () => markMember
         ? markMember(mark)
         : updateCase(caseData, { isReporterAnswered: true }, { message: "The case says that you have answered.", focusId: "caseReplyHeading", drafts: [message.name] }));
@@ -4967,16 +5009,15 @@
     const prompt = el("campaignReplyPrompt");
     if (!prompt) return;
     if (closedReported.length) {
-      const firstClosedId = closedReported[0].caseId;
       const text = document.createElement("span");
-      text.textContent = `Closed ${pluralise(closedReported.length, "reported email")}. Each reporter still needs an answer.`;
+      text.textContent = `Closed ${pluralise(closedReported.length, "reported email")}. Check all closed reports that still need an answer.`;
       const actions = document.createElement("div");
       actions.className = "btn-group";
       actions.append(
         createButton("Reply to Reporters", "btn-secondary", async () => {
           prompt.classList.add("hidden");
-          await openCaseDrawer(firstClosedId);
-          el("caseReplyHeading")?.scrollIntoView({ block: "start" });
+          await openQueue({ status: "FollowUp/reply" });
+          el("caseStatusFilter").focus();
         }, "reply-closed-reporters-btn"),
         createButton("Dismiss", "btn-ghost", () => {
           prompt.classList.add("hidden");
@@ -5418,6 +5459,7 @@
       const page = await apiFetch(`/api/v1/cases/queue?${query}`);
       // A slower, older request must not overwrite the result of a newer one.
       if (request !== caseRequest) return true;
+      if (el("caseStatusFilter").value === "FollowUp/reply") showCampaignReplyPrompt([]);
       cachedCases = page.cases;
       caseQueue = page;
       restoreClosing();
@@ -5828,6 +5870,8 @@
 
   function formatHours(hours) {
     if (hours === undefined || hours === null) return "–";
+    if (hours < 1 / 3600) return "<1 sec";
+    if (Math.round(hours * 3600) < 60) return `${Math.round(hours * 3600)} sec`;
     if (hours < 1) return `${Math.round(hours * 60)} min`;
     return hours < 48 ? `${hours.toFixed(1)} h` : `${(hours / 24).toFixed(1)} days`;
   }

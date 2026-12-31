@@ -29,6 +29,18 @@ A click on a bar, on **Received** or on **Still open** shows those cases in the 
 - **Emails that several people reported** shows the campaigns. A report whose sender is unverified does not count, because anybody can send one with any name and subject.
 - **Where the cases came from** separates Microsoft Sentinel, uploaded files and what was entered by hand.
 
+## Prepare a quarterly board page
+
+1. Anyone with `cases:read`, including a SocViewer, can choose **Other period**. Enter the actual quarter in UTC, for example 1 October through 31 December. **Last 90 days** omits two days of this quarter.
+2. Record **Counted at** and select **Received**. Choose **Load More** until the full count is visible. Grouping in the active queue keeps every report as a separate case. The email table groups verified reports by subject, so compare evidence before treating a shared subject as one campaign.
+3. Compare **Download CSV** with the current decisions. A reopened case can be open today and still have an earlier closing time. Count rows with **Times reopened** above zero once each. Compare **First classification** with the current nonempty **Classification** to count changed decisions. Check the ledger for intermediate changes.
+4. For each median, omit missing times and measure from creation to **First look** or **First closed**. Short medians display in seconds, with `<1 sec` for a time below one second. CSV timestamps show whole seconds, so use the numeric hours columns for greater precision. Multiply by 3,600 to convert to seconds.
+5. Select **Print** and preview A4 portrait at 100% with browser headers and footers off. The compact layout is automatic. Longer tables can continue onto further pages. Check all pages for sensitive subjects before sharing. If counts change during review, refresh and take a fresh CSV at the same time.
+
+![Quarterly totals for 60 fictional reports, with 19 seconds to first look and closing](/screenshots/24-quarterly-report.png)
+
+[See the one-page A4 example with all four tables](/screenshots/25-quarterly-print.png)
+
 ## Review the first week
 
 On Friday choose **Other period** from Monday through Friday in UTC. Save the CSV and record the time. Check the reporting mailbox against the cases, including failures in the playbook. **Email or file** includes manual uploads too, so the source total alone cannot prove that every message arrived.

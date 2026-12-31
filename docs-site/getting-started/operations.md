@@ -327,6 +327,8 @@ curl -fsS https://soar.example.com/readyz
 
 4. If the changelog's **Before you upgrade** section lists any Sentinel playbook or KQL updates (such as `deploy/sentinel/NineLives-Reported-Email.json` for `v1.1.2`), redeploy them in Azure now.
 
+After an upgrade or rollback, save unfinished work, refresh every console tab and check **System**. If an old control remains, reload ignoring the browser cache. A previously cached script can outlive the server that supplied it. Updated servers ask browsers to revalidate the console on navigation, including direct case links. This requires no setting. An already open page still needs a reload. Compare older acknowledgement marks with **Activity** and sent mail as described under [Answer a reporter](/actions/investigation-cases#answer-a-reporter).
+
 The database is updated automatically when the new version starts. Published images are `linux/amd64`; on Arm or other platforms, build with `docker compose up -d --build`.
 
 ### Rollback

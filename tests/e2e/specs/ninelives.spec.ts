@@ -2144,20 +2144,46 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#caseDrawerBody textarea[name="finding"]')).toHaveValue('Mid-decision draft preserved across expiry.');
   });
 
-  test('Campaign replies keep edits, separate decisions and reject stale marks', async ({ page }) => {
+  test('Quarterly report keeps second precision and all four tables on a short A4 printout', async ({ page }) => {
     await loginViaSamlPost(page, E2E_BASE_URL, {
-      email: 'lead@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+      email: 'board@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_VIEWER]
     });
+    const outcomes = { truePositive: 39, falsePositive: 20, benignPositive: 0, undetermined: 0, open: 1 };
+    const days = Array.from({ length: 92 }, (_, i) => ({
+      day: new Date(Date.UTC(2026, 9, i + 1)).toISOString().slice(0, 10),
+      received: i === 91 ? 60 : 0, truePositive: i === 91 ? 39 : 0
+    }));
+    await page.route('**/api/v1/reports/period?*', route => route.fulfill({ json: {
+      received: 60, outcomes, days, hoursToFirstLook: 9 / 3600, hoursToClose: 19 / 3600,
+      reopened: 2, changedDecision: 1, rules: [],
+      verdicts: [{ name: 'Benign', received: 60, outcomes }],
+      sources: [{ name: 'SampleUpload', received: 60, outcomes }],
+      emails: [{ name: 'Reported email: Revised salary timetable', received: 40,
+        outcomes: { ...outcomes, truePositive: 38, falsePositive: 1 } }]
+    } }));
+    await page.goto('/#reportsCard?period=own&from=2026-10-01&to=2026-12-31');
+    const figures = page.getByTestId('report-figures');
+    await expect(figures).toContainText('19 sec');
+    await expect(figures).toContainText('9 sec');
+    // A4 portrait with the stylesheet's 14 mm margins at 96 CSS pixels per inch.
+    await page.setViewportSize({ width: 688, height: 1016 });
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#reportTables table:visible')).toHaveCount(4);
+    await expect(page.locator('#reportSources')).toContainText('60');
+    expect(await page.locator('#reportTables').evaluate(e => e.getBoundingClientRect().bottom + window.scrollY)).toBeLessThanOrEqual(1016);
+  });
+
+  async function uploadReports(page: Page, names: string[], subject: string) {
     const headers = { 'X-Requested-With': 'NineLives' };
     const ids: string[] = [];
-    for (const name of ['pat', 'lee', 'mo', 'sam']) {
+    for (const name of names) {
       const mail = [
         `From: ${name} <${name}@office.example>`, 'To: reports@office.example',
         'Received: from a by b.eurprd04.prod.outlook.com with HTTPS; Mon, 21 Dec 2026 15:20:15 +0000',
         'X-MS-Exchange-Organization-AuthAs: Internal',
         'Subject: 3|a|b', 'Content-Type: multipart/mixed; boundary="r"', '',
         '--r', 'Content-Type: text/plain', '', '', '--r', 'Content-Type: message/rfc822', '',
-        'From: notices@vendor.example', `To: ${name}@office.example`, 'Subject: Payroll reminder',
+        'From: notices@vendor.example', `To: ${name}@office.example`, 'Subject: ' + subject,
         'Content-Type: text/plain', '', 'Please review your payroll details today.', '--r--', ''
       ].join('\r\n');
       const r = await page.request.post('/api/v1/artifacts/analyze?fileName=user-report.eml&runPhishingInspection=false', {
@@ -2166,6 +2192,70 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       expect(r.ok()).toBe(true);
       ids.push((await r.json()).caseId);
     }
+    return ids;
+  }
+
+  test('Shift handover checks fresh answers before copying and opens the live reply queue', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'next@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    const subject = 'Shift handover ' + crypto.randomUUID();
+    const ids = await uploadReports(page, ['eve', 'kai', 'sam'], subject);
+    await openWorkspace(page, 'casesCard');
+    await page.fill('#caseFilter', subject);
+    await expect(page.getByTestId('cases-body')).toContainText('3 identical reports');
+    await page.locator('#selectAllCases').check();
+    await page.getByRole('button', { name: 'Close Cases…' }).click();
+    await page.locator('#closeSelectionOutcome').selectOption('TruePositive');
+    await page.locator('#closeSelectionFinding').fill('Verified with the payroll team.');
+    await page.getByRole('button', { name: 'Close 3 Cases' }).click();
+    const prompt = page.getByTestId('reply-closed-reporters-btn');
+    await expect(prompt).toBeVisible();
+    const answer = async (id: string) => {
+      const response = await page.request.patch('/api/v1/cases/' + id, {
+        headers: { 'X-Requested-With': 'NineLives' }, data: { isReporterAnswered: true }
+      });
+      expect(response.ok()).toBe(true);
+    };
+    await answer(ids[0]);
+    await prompt.click();
+    await expect(page.locator('#caseStatusFilter')).toHaveValue('FollowUp/reply');
+    await expect(page.locator('#caseFilter')).toHaveValue('');
+    await expect(page.locator('#caseDetailDrawer')).toBeHidden();
+    await expect(page.getByTestId('cases-body')).not.toContainText(ids[0]);
+    await expect(page.getByTestId('cases-body')).toContainText(ids[1]);
+
+    await page.goto('/cases/' + ids[1]);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { document.body.dataset.copied = text; } } });
+    });
+    const primary = page.getByTestId('reporter-reply');
+    const others = page.getByTestId('campaign-replies');
+    await primary.getByRole('button', { name: 'Draft Reply' }).click();
+    const member = others.locator('[data-campaign-reply-case="' + ids[2] + '"]');
+    await member.getByRole('button', { name: 'Draft Reply' }).click();
+    await member.locator('textarea').fill('Unfinished shift note');
+    await answer(ids[2]);
+    await member.getByRole('link', { name: 'Open in Email App' }).click();
+    await expect(member).toContainText('Answered by');
+    await expect(member.locator('textarea')).toHaveValue('Unfinished shift note');
+    await others.getByTestId('copy-campaign-addresses-btn').click();
+    await expect(others.getByTestId('copy-campaign-addresses-btn')).toHaveCount(0);
+    await answer(ids[1]);
+    await primary.getByRole('button', { name: 'Copy Reply' }).click();
+    await expect(primary).toContainText('Answered by');
+    await expect(page.locator('body')).not.toHaveAttribute('data-copied');
+    await page.reload();
+    await primary.getByRole('button', { name: 'Draft Reply' }).click();
+    await expect(primary.getByRole('button', { name: 'Mark as Answered' })).toHaveCount(0);
+  });
+
+  test('Campaign replies keep edits, separate decisions and reject stale marks', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'lead@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    const headers = { 'X-Requested-With': 'NineLives' };
+    const ids = await uploadReports(page, ['pat', 'lee', 'mo', 'sam'], 'Payroll reminder');
     async function close(id: string, classification: string) {
       const data = { status: 'Closed', classification, comment: 'Checked with payroll' };
       expect((await page.request.patch(`/api/v1/cases/${id}`, { headers, data })).ok()).toBe(true);

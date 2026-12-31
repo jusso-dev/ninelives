@@ -275,7 +275,11 @@ app.Use(KnownParameters.CheckAsync);
 
 // Serve embedded SOC Analyst Command Console static files
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Console URLs have no version in their name. Revalidate them after upgrades and rollbacks.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = file => file.Context.Response.Headers.CacheControl = "no-cache"
+});
 
 // Map all NineLives API, SAML 2.0, Sentinel SOAR, Detonation, and Audit endpoints
 app.MapNineLivesEndpoints();

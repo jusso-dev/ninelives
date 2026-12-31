@@ -1,5 +1,14 @@
 # Verification evidence
 
+## Test Round 19
+
+On 31 December 2026 we used local Release builds from tags `v1.2.15` and `v1.2.17`, file-backed SQLite, signed test identities, synthetic email, a clipboard stand-in and dry-run chambers. The local Colima socket was unavailable. The [1.2.17 release job](https://github.com/jusso-dev/ninelives/actions/runs/52923029662) passed the hardened image smoke test, publication and attestation. This is separate from a local installation of the published image, which remains unverified.
+
+- **Upgrade and restore.** The backup verified at 18 ledger entries. Six reports included conflicting decisions, a final mark, an earlier acknowledgement and an edited reply. The new server verified the chain and separated conflicting decisions. The same browser tab retained the edit. The acknowledgement stayed marked as documented. Undoing it after upgrade and then restoring the original backup brought back the old mark. The prior database remained available and readiness verified the restored chain. A browser retained newer controls after rollback. Console files now request revalidation.
+- **Handover.** Two signed-in analysts compared an unfinished draft, a reopened case and a case under review. Assignment transferred ownership and left the draft in its original tab. A separate running blank chamber showed its owner and expiry after refresh. The old console rejected a stale mark only after the reply could have been copied. With the fix, a colleague's answer stopped the copy and left the edit visible. No mail was sent.
+- **Monday queue.** Of 60 reports, 39 identical copies grouped together, one member with a personal note stood apart and a similar-looking subject stayed separate. Both credential-entry notes surfaced first despite benign automated verdicts. The guided browser run took about 37 seconds from opening the campaign through recording 60 answers, including a 39-address batch. This measures scripted interactions with predetermined decisions and a stand-in, not human triage time or delivery. The old reminder still opened an answered case. Retesting the new reminder led to the outstanding list, which emptied after the last mark.
+- **Quarter.** Before the last follow-up, all 60 CSV rows and queue entries reconciled to 39 true positives, 20 false positives and one open case, with two reopened and one changed decision. Both medians were 19 seconds. The old screen showed one minute and the CSV hours rounded to zero. The corrected view showed 19 seconds. Chromium printed all four tables on one A4 page instead of two. [View the example](/screenshots/25-quarterly-print.png).
+
 ## Test Round 18
 
 On 31 December 2026 we ran the 1.2.16 Release build and the follow-up build locally with synthetic messages, an in-memory database and signed test SAML sessions. The shared Colima daemon was unavailable. We did not install the published image, connect a tenant, send mail or measure a real working week.

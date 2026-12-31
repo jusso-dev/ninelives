@@ -604,6 +604,21 @@ public sealed class SentinelIntegrationTests
         Assert.Equal(chamber.ChamberId, Assert.Single((await store.GetCaseAsync("CASE-1"))!.Chambers).ChamberId);
     }
 
+    [Theory]
+    [InlineData("/")]
+    [InlineData("/cases/CASE-20261224-0A1B2C3D")]
+    [InlineData("/app.js")]
+    [InlineData("/theme.js")]
+    [InlineData("/styles.css")]
+    public async Task Console_RevalidatesAcrossVersionChanges(string path)
+    {
+        await using var factory = new ApiFactory(new FakeSentinel());
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(path);
+        response.EnsureSuccessStatusCode();
+        Assert.True(response.Headers.CacheControl?.NoCache);
+    }
+
     [Fact]
     public async Task CaseLinkFromSentinel_ServesTheConsole()
     {

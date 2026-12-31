@@ -68,7 +68,7 @@ public sealed record PeriodReport(
     private static double? Middle(IEnumerable<TimeSpan?> times)
     {
         var hours = times.OfType<TimeSpan>().Select(t => Math.Max(t.TotalHours, 0)).Order().ToList();
-        return hours.Count == 0 ? null : Math.Round((hours[(hours.Count - 1) / 2] + hours[hours.Count / 2]) / 2, 2);
+        return hours.Count == 0 ? null : (hours[(hours.Count - 1) / 2] + hours[hours.Count / 2]) / 2;
     }
 }
 

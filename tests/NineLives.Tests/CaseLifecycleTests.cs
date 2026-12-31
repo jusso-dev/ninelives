@@ -839,6 +839,25 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, (await nobody.GetAsync("/api/v1/cases/export.csv")).StatusCode);
     }
 
+    [Fact]
+    public async Task Csv_PreservesShortFirstLookAndClosingTimes()
+    {
+        using var analyst = await SignInAsync("lead@office.example", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Short review");
+        await PatchAsync(analyst, id, new(Status: CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "Checked"));
+        await Store.UpdateCaseAsync(id, c => c with
+        {
+            FirstLookUtc = c.CreatedAtUtc.AddSeconds(9),
+            Resolution = c.Resolution! with { ClosedAtUtc = c.CreatedAtUtc.AddSeconds(19) }
+        });
+
+        var csv = await analyst.GetStringAsync("/api/v1/cases/export.csv?status=all");
+        var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        var row = lines[0].Split(',').Zip(lines[1].Split(',')).ToDictionary(p => p.First, p => p.Second);
+        Assert.Equal("0.0025", row["Hours until first look"]);
+        Assert.Equal("0.005278", row["Hours until closed"]);
+    }
+
     /// <summary>A colleague who corrects a decision weeks later must not make the month look slow, or hide who decided first.</summary>
     [Fact]
     public async Task CorrectedCase_KeepsItsFirstDecisionAndItsTimes()

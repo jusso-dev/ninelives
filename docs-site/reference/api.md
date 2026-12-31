@@ -148,6 +148,8 @@ The page [Reports](/actions/reports) has the usual figures of a month. For your 
 
 Times are in UTC unless you specify an offset such as `2026-12-01T00:00:00+11:00`.
 
+The period API returns median hours without rounding to hundredths. CSV columns `Hours until first look` and `Hours until closed` use up to six decimal places and a decimal point. Parse them as numbers. Missing times stay blank in CSV. No fields changed names.
+
 `Hours until closed` ends with the first closing. When somebody corrects a case later, `Classification` and `Closed by` have the new decision, and `First classification` and `First closed by` the first one. `First look` is when a person first assigned, changed or noted something. `Rules` lists the [rules](/actions/artifact-analysis) that matched, each with its number and name, so that you can count which ones cause false alarms.
 
 ### One case for each alert

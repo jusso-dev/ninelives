@@ -112,8 +112,11 @@ public static partial class NineLivesEndpoints
     private static void MapCasesAndAnalysis(WebApplication app)
     {
         // Sentinel comments link here. The console reads the case ID from the address after sign-in.
-        app.MapGet("/cases/{caseId}", (IWebHostEnvironment environment) =>
-            Results.File(environment.WebRootFileProvider.GetFileInfo("index.html").PhysicalPath!, "text/html; charset=utf-8"));
+        app.MapGet("/cases/{caseId}", (IWebHostEnvironment environment, HttpContext http) =>
+        {
+            http.Response.Headers.CacheControl = "no-cache";
+            return Results.File(environment.WebRootFileProvider.GetFileInfo("index.html").PhysicalPath!, "text/html; charset=utf-8");
+        });
 
         app.MapGet("/api/v1/cases", async (
             HttpContext http,
@@ -236,7 +239,7 @@ public static partial class NineLivesEndpoints
                 outcome: "Success",
                 detailsJson: SerializeDetails("cases", found.Cases.Count.ToString(CultureInfo.InvariantCulture), "filters", http.Request.QueryString.Value ?? string.Empty),
                 ct: ct);
-            static string? Hours(DateTimeOffset from, DateTimeOffset? until) => (until - from)?.TotalHours.ToString("F1", CultureInfo.InvariantCulture);
+            static string? Hours(DateTimeOffset from, DateTimeOffset? until) => until is null ? null : Math.Max(0, (until.Value - from).TotalHours).ToString("0.0#####", CultureInfo.InvariantCulture);
             static string Time(DateTimeOffset? time) => time?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? string.Empty;
             string?[] headings =
             [

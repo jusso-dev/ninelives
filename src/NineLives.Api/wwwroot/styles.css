@@ -3960,6 +3960,29 @@ tbody tr.is-open {
     print-color-adjust: exact;
   }
 
+  /* Keep a short quarterly report on A4 without dropping tables from longer reports. */
+  #reportsCard,
+  .report-tables,
+  .report-figures {
+    gap: 0.5rem;
+  }
+
+  #reportsCard .deck-title-bar {
+    min-height: 2rem;
+  }
+
+  .report-tables :is(th, td) {
+    padding-block: 0.2rem;
+  }
+
+  .report-head {
+    margin-bottom: 0.5rem;
+  }
+
+  .chart-plot {
+    height: 7rem;
+  }
+
   .report-figures .btn-link {
     color: inherit;
   }
