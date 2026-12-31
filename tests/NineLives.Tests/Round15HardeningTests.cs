@@ -94,8 +94,9 @@ public sealed class Round15HardeningTests
         Assert.DoesNotContain("mailto:steal@evil.invalid", internalHtml, StringComparison.Ordinal);
         Assert.Contains("mailto[:]steal@evil[.]invalid", internalHtml, StringComparison.Ordinal);
 
-        // DefangText defangs mailto: links while keeping plain email addresses readable.
+        // DefangText defangs mailto: links and deep multi-label DNS hostnames while keeping plain email addresses readable.
         Assert.Equal("Write to alice@corp.example or mailto[:]steal@evil[.]invalid", CaseExplainer.DefangText("Write to alice@corp.example or mailto:steal@evil.invalid"));
+        Assert.Equal("a[.]b[.]c[.]d[.]e[.]f[.]g[.]h[.]i[.]j[.]k[.]example[.]com/path", CaseExplainer.DefangText("a.b.c.d.e.f.g.h.i.j.k.example.com/path"));
     }
 
     // =========================================================================
@@ -158,22 +159,31 @@ public sealed class Round15HardeningTests
             var indentedQuoteId = await SubmitReportAsync("qindent", "Please check\r\n  > I clicked the link.");
             var colleagueClickId = await SubmitReportAsync("colleague", "My colleague clicked the link in this email!");
             var directClickId = await SubmitReportAsync("direct", "I clicked the link before Christmas.");
+            var directWroteId = await SubmitReportAsync("dwrote", "This is what I wrote:\r\nI clicked the link.");
 
             var queue = await admin.GetFromJsonAsync("/api/v1/cases/queue?status=active&sort=urgent&limit=50", NineLivesJsonContext.Default.CaseQueueResponse);
             Assert.NotNull(queue);
             var ids = queue!.Cases.Select(c => c.CaseId).ToList();
 
-            var r85Idx = ids.IndexOf(risk85Id);
-            var r70Idx = ids.IndexOf(risk70Id);
-            Assert.True(r85Idx < ids.IndexOf(directClickId), "risk=85 must still precede 75-point clicker floor.");
-            Assert.True(ids.IndexOf(directClickId) < r70Idx, "Direct clicker must beat risk=70.");
-            Assert.True(ids.IndexOf(colleagueClickId) < r70Idx, "Colleague-clicked report must beat risk=70.");
-            Assert.True(ids.IndexOf(quotedAngleId) > r70Idx, "Quoted '> I clicked' must NOT beat risk=70.");
-            Assert.True(ids.IndexOf(quotedOutlookId) > r70Idx, "Quoted Outlook '-----Original Message-----' must NOT beat risk=70.");
-            Assert.True(ids.IndexOf(quotedWroteId) > r70Idx, "Text after 'wrote: \\n' must NOT beat risk=70.");
-            Assert.True(ids.IndexOf(leadingQuoteId) > r70Idx, "Message starting with '\\t>' must NOT beat risk=70.");
-            Assert.True(ids.IndexOf(line1FromId) > r70Idx, "Line-1 'From:' forward must NOT beat risk=70.");
-            Assert.True(ids.IndexOf(indentedQuoteId) > r70Idx, "Indented '  >' quote must NOT beat risk=70.");
+            int Pos(string caseId)
+            {
+                var idx = ids.IndexOf(caseId);
+                Assert.True(idx >= 0, $"Expected case {caseId} to be present in urgent queue.");
+                return idx;
+            }
+
+            var r85Idx = Pos(risk85Id);
+            var r70Idx = Pos(risk70Id);
+            Assert.True(r85Idx < Pos(directClickId), "risk=85 must still precede 75-point clicker floor.");
+            Assert.True(Pos(directClickId) < r70Idx, "Direct clicker must beat risk=70.");
+            Assert.True(Pos(directWroteId) < r70Idx, "Direct note 'This is what I wrote:\\nI clicked the link.' must beat risk=70.");
+            Assert.True(Pos(colleagueClickId) < r70Idx, "Colleague-clicked report must beat risk=70.");
+            Assert.True(Pos(quotedAngleId) > r70Idx, "Quoted '> I clicked' must NOT beat risk=70.");
+            Assert.True(Pos(quotedOutlookId) > r70Idx, "Quoted Outlook '-----Original Message-----' must NOT beat risk=70.");
+            Assert.True(Pos(quotedWroteId) > r70Idx, "Text after 'On ... wrote: \\n' must NOT beat risk=70.");
+            Assert.True(Pos(leadingQuoteId) > r70Idx, "Message starting with '\\t>' must NOT beat risk=70.");
+            Assert.True(Pos(line1FromId) > r70Idx, "Line-1 'From:' forward must NOT beat risk=70.");
+            Assert.True(Pos(indentedQuoteId) > r70Idx, "Indented '  >' quote must NOT beat risk=70.");
         }
         finally
         {

@@ -2332,8 +2332,15 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                                 iif(instr(r, char(10) || '_____') > 0, instr(r, char(10) || '_____'), length(r) + 1),
                                 iif(instr(r, char(10) || 'from:') > 0, instr(r, char(10) || 'from:'), length(r) + 1),
                                 iif(instr(r, char(10) || 'begin forwarded message:') > 0, instr(r, char(10) || 'begin forwarded message:'), length(r) + 1),
-                                iif(instr(r, 'wrote:' || char(10)) > 0, instr(r, 'wrote:' || char(10)), length(r) + 1),
-                                iif(instr(r, 'wrote: ' || char(10)) > 0, instr(r, 'wrote: ' || char(10)), length(r) + 1)
+                                iif(instr(r, char(10) || 'on ') > 0
+                                    AND (substr(r, instr(r, char(10) || 'on ') + 1) LIKE 'on %wrote:' || char(10) || '%'
+                                         OR substr(r, instr(r, char(10) || 'on ') + 1) LIKE 'on %wrote: ' || char(10) || '%')
+                                    AND instr(substr(r, instr(r, char(10) || 'on ') + 1), char(10))
+                                        >= iif(instr(substr(r, instr(r, char(10) || 'on ') + 1), 'wrote:') > 0,
+                                               instr(substr(r, instr(r, char(10) || 'on ') + 1), 'wrote:'),
+                                               length(r) + 1),
+                                    instr(r, char(10) || 'on '),
+                                    length(r) + 1)
                             ) - 2))) AS m
                         FROM (
                             SELECT char(10) || replace(replace(replace(lower(json_extract(payload_json, '$.reporter.message')), char(13) || char(10), char(10)), char(13), char(10)), char(8217), '''') AS r

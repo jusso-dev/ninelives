@@ -453,6 +453,6 @@ public static partial class CaseExplainer
 
     public static string DefangText(string text) => Address().Replace(text, match => Defang(match.Value));
 
-    [GeneratedRegex("""\b(?:(?:https?|ftp)://|mailto:)[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}(?=/|\?|:\d)|(?:\d{1,3}\.){3}\d{1,3}(?=/|\?|:\d))[^\s<>"']*""", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("""\b(?:(?:https?|ftp)://|mailto:)[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]{1,63}\.){1,126}[a-z]{2,24}(?=/|\?|:\d)|(?:\d{1,3}\.){3}\d{1,3}(?=/|\?|:\d))[^\s<>"']*""", RegexOptions.IgnoreCase)]
     private static partial Regex Address();
 }

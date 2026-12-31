@@ -1931,7 +1931,7 @@
 
   /** The same for every address in a longer text, which is otherwise shown as it is. Chat programs also know links without "https://". */
   function defangText(text) {
-    return text.replace(/\b(?:(?:https?|ftp):\/\/|mailto:)[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}(?=\/|\?|:\d)|(?:\d{1,3}\.){3}\d{1,3}(?=\/|\?|:\d))[^\s<>"']*/gi, defang);
+    return text.replace(/\b(?:(?:https?|ftp):\/\/|mailto:)[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]{1,63}\.){1,126}[a-z]{2,24}(?=\/|\?|:\d)|(?:\d{1,3}\.){3}\d{1,3}(?=\/|\?|:\d))[^\s<>"']*/gi, defang);
   }
 
   /** The sender of an email decides how long a link in it is. Both ends say the most about it. */
@@ -4754,7 +4754,8 @@
       }, 0);
   }
 
-  let unknownSelectionAssignee = "";
+  let unknownSelectionKey = "";
+  const selectionAssignKey = (assignee) => `${assignee}\0${[...selectedCases.keys()].sort().join(",")}`;
 
   /** New reports can push a selected case off the page. It stays selected, because nobody else decides what somebody has chosen. */
   function refreshSelection() {
@@ -4778,14 +4779,15 @@
     setVisible("selectionBar", selectedCases.size > 0 && !isClosing);
     if (isClosing) describeClosing();
     if (selectedCases.size) loadKnownPeople();
-    // Preserve an active unknown-assignee confirmation across background queue refreshes until the assignee or selection changes.
+    // Preserve an active unknown-assignee confirmation across background queue refreshes only while both the
+    // assignee input and the exact set of selected case IDs remain unchanged.
     const keepUnknown =
       selectedCases.size > 0 &&
       !isClosing &&
-      unknownSelectionAssignee &&
-      el("selectionAssignee").value.trim() === unknownSelectionAssignee;
+      unknownSelectionKey &&
+      selectionAssignKey(el("selectionAssignee").value.trim()) === unknownSelectionKey;
     if (!keepUnknown) {
-      unknownSelectionAssignee = "";
+      unknownSelectionKey = "";
       el("selectionUnknown").classList.add("hidden");
       setText("assignSelectedBtn", "Assign");
     }
@@ -4817,13 +4819,13 @@
     const left = [];
     try {
       if (el("selectionUnknown").classList.contains("hidden") && !(await isKnownPerson(assignedTo))) {
-        unknownSelectionAssignee = assignedTo;
+        unknownSelectionKey = selectionAssignKey(assignedTo);
         setText("selectionUnknown", unknownPersonText(assignedTo));
         setVisible("selectionUnknown", true);
         setText("assignSelectedBtn", "Assign Anyway");
         return;
       }
-      unknownSelectionAssignee = "";
+      unknownSelectionKey = "";
       const allCases = [...selectedCases.values()].map((c) => ({ caseId: c.caseId, assignedTo: c.assignedTo || "" }));
       const batchSize = 200;
       for (let i = 0; i < allCases.length; i += batchSize) {
