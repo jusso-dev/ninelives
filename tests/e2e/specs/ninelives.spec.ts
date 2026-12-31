@@ -780,8 +780,12 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     });
     expect(login.acsStatus).toBe(302);
 
-    // Create a case so we can inspect it via the slide-over Case Inspector drawer
-    const title = 'Enterprise Drawer Inspection Case';
+    // Create a case so we can inspect it via the slide-over Case Inspector drawer (unique per attempt so retries stay isolated)
+    const runId = Date.now().toString(36);
+    const title = `Enterprise Drawer Inspection Case ${runId}`;
+    const chloeEmail = `chloe.${runId}@contoso.com`;
+    const cleoEmail = `cleo.${runId}@contoso.com`;
+    const newsletterTag = `Newsletter-${runId}`;
     await openWorkspace(page, 'analystFormsGrid');
     await page.fill('#caseTitle', title);
     await page.fill('#rawInput', 'Observed beacon to 198.51.100.42 referencing CVE-2026-9901');
@@ -830,11 +834,12 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(popover).not.toBeVisible();
 
     // A lead sees who has how many cases, and opens those of one person, the oldest first
-    await page.request.patch(`/api/v1/cases/${await page.getByTestId('inspect-case-btn').first().getAttribute('data-case-id')}`, { headers: { 'X-Requested-With': 'NineLives' }, data: { assignedTo: 'chloe@contoso.com' } });
+    const chloeEscaped = encodeURIComponent(chloeEmail);
+    await page.request.patch(`/api/v1/cases/${await page.getByTestId('inspect-case-btn').first().getAttribute('data-case-id')}`, { headers: { 'X-Requested-With': 'NineLives' }, data: { assignedTo: chloeEmail } });
     await openWorkspace(page, 'overviewView');
     await page.click('#refreshAllBtn');
-    await page.getByTestId('team-list').getByRole('button', { name: /chloe@contoso\.com.*1 active case/ }).click();
-    await expect(page).toHaveURL(/#casesCard\?assignee=chloe%40contoso\.com&sort=created$/);
+    await page.getByTestId('team-list').getByRole('button', { name: new RegExp(`${chloeEmail.replace(/\./g, '\\.')}.*1 active case`) }).click();
+    await expect(page).toHaveURL(new RegExp(`#casesCard\\?assignee=${chloeEscaped.replace(/\./g, '\\.')}&sort=created$`));
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
     await expect(page.locator('#casesPageInfo')).toHaveText('Showing 1 of 1 case, oldest first.');
 
@@ -845,27 +850,27 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#auditFilter')).toHaveValue(/^CASE-/);
     await expect(page.locator('#auditFilter')).toBeFocused();
     await expect(page).toHaveURL(/#auditCard\?q=CASE-/);
-    await expect(page.locator('#auditBody')).toContainText('Assigned to chloe@contoso.com');
+    await expect(page.locator('#auditBody')).toContainText(`Assigned to ${chloeEmail}`);
 
     // A link with a name of the API works, and one that does not exist is not passed over in silence
-    await page.goto('/#casesCard?assignedTo=chloe%40contoso.com');
+    await page.goto(`/#casesCard?assignedTo=${chloeEscaped}`);
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
     await page.goto('/#casesCard?owner=chloe');
     await expect(page.locator('#toastRegion')).toContainText('This link has a filter that does not exist, so it was left out: owner.');
 
     // Several cases go to one person in one step. A name that nobody has signed in with is asked about first.
-    await page.locator('#caseAssigneeFilter').selectOption('chloe@contoso.com');
+    await page.locator('#caseAssigneeFilter').selectOption(chloeEmail);
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
     await page.locator('#selectAllCases').check();
-    await page.getByLabel('Assign to').fill('cleo@contoso.com');
+    await page.getByLabel('Assign to').fill(cleoEmail);
     await page.getByRole('button', { name: 'Assign', exact: true }).click();
-    await expect(page.locator('#selectionUnknown')).toContainText('Nobody called cleo@contoso.com has signed in');
+    await expect(page.locator('#selectionUnknown')).toContainText(`Nobody called ${cleoEmail} has signed in`);
     await page.getByRole('button', { name: 'Assign Anyway' }).click();
-    await expect(page.locator('#toastRegion')).toContainText('1 case assigned to cleo@contoso.com.');
+    await expect(page.locator('#toastRegion')).toContainText(`1 case assigned to ${cleoEmail}.`);
     await expect(page.locator('#selectionBar')).toBeHidden();
     await page.locator('#caseAssigneeFilter').selectOption('all');
-    await page.fill('#caseFilter', 'cleo@contoso.com');
-    await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText(['cleo@contoso.com']);
+    await page.fill('#caseFilter', cleoEmail);
+    await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText([cleoEmail]);
 
     // Closing several cases leaves those of colleagues alone, and Cancel leads back to the bar
     await page.locator('#selectAllCases').check();
@@ -877,8 +882,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#selectionBar')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Close Cases…' })).toBeFocused();
     await page.getByRole('button', { name: 'Clear Selection' }).click();
-    for (const title of ['Newsletter one', 'Newsletter two']) await page.request.post('/api/v1/cases', { headers: { 'X-Requested-With': 'NineLives' }, data: { title, rawInput: 'text', runCyberbro: false } });
-    await page.fill('#caseFilter', 'Newsletter');
+    for (const nTitle of [`${newsletterTag} one`, `${newsletterTag} two`]) await page.request.post('/api/v1/cases', { headers: { 'X-Requested-With': 'NineLives' }, data: { title: nTitle, rawInput: 'text', runCyberbro: false } });
+    await page.fill('#caseFilter', newsletterTag);
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(2);
     await page.locator('#selectAllCases').check();
     await page.getByRole('button', { name: 'Close Cases…' }).click();
@@ -886,13 +891,13 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await closing.getByLabel('Finding (added to each case)').fill('People have subscribed to them.');
 
     // New reports push a case off the page, and a session ends. The finding stays with the cases that it was written for.
-    await page.fill('#caseFilter', 'cleo@contoso.com');
-    await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText(['cleo@contoso.com']);
+    await page.fill('#caseFilter', cleoEmail);
+    await expect(page.getByTestId('cases-body').locator('.queue-assignee')).toHaveText([cleoEmail]);
     await expect(closing.getByRole('button', { name: 'Close 2 Cases' })).toBeVisible();
-    await expect(closing).toContainText('2 of them are not in this list: Newsletter ');
+    await expect(closing).toContainText(`2 of them are not in this list: ${newsletterTag} `);
     await page.reload();
     await expect(closing.getByLabel('Finding (added to each case)')).toHaveValue('People have subscribed to them.');
-    await page.fill('#caseFilter', 'Newsletter');
+    await page.fill('#caseFilter', newsletterTag);
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(2);
     await closing.getByRole('button', { name: 'Close 2 Cases' }).click();
     await expect(page.locator('#toastRegion')).toContainText('2 cases closed.');
@@ -908,7 +913,15 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.locator('.chart-column').first().focus();
     await page.keyboard.press('End');
     await expect(page.locator('.chart-column').last()).toBeFocused();
-    await expect(page.locator('.chart-tip')).toContainText(`${received} case`);
+    await expect(page.locator('.chart-tip')).toContainText(/\b\d+ cases?,\s+\d+ confirmed threat/);
+    // A run that crosses 00:00 UTC legitimately splits cases across yesterday's and today's UTC bar, so sum all 30 daily bars.
+    const chartTotal = await page.locator('.chart-column').evaluateAll((cols) =>
+      cols.reduce((sum, col) => {
+        const m = (col.getAttribute('aria-label') || '').match(/:\s*(\d+)\s+cases?/i);
+        return sum + (m ? Number(m[1]) : 0);
+      }, 0)
+    );
+    expect(chartTotal).toBe(Number(received.replace(/,/g, '')));
     await page.locator('#reportPeriod').selectOption('own');
     await expect(page).toHaveURL(/#reportsCard\?period=own&from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d$/);
     await page.reload();
@@ -947,15 +960,17 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#auditFilter')).toBeFocused();
     expect(page.url()).not.toContain('actor=');
     await page.fill('#auditFilter', 'PLATFORM.startup');
-    // Who did what on a day, for an auditor
-    const today = new Date().toISOString().slice(0, 10);
+    await expect(page.getByTestId('audit-body')).toContainText('platform.startup');
+    // Who did what on a day, for an auditor (read the startup entry's actual UTC date so crossing 00:00 UTC stays green)
+    const startupRowText = await page.getByTestId('audit-body').locator('tr').first().innerText();
+    const startupDay = startupRowText.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? new Date().toISOString().slice(0, 10);
     await page.fill('#auditTo', '2026-01-31');
     await expect(page.getByTestId('audit-body')).toContainText('No matching audit entries.');
     await page.fill('#auditTo', '');
-    await page.fill('#auditFrom', today);
+    await page.fill('#auditFrom', startupDay);
     await expect(page.getByTestId('audit-body')).toContainText('platform.startup');
-    await expect(page.getByTestId('export-audit-csv')).toHaveAttribute('href', `/api/v1/audit/export.csv?q=PLATFORM.startup&from=${today}`);
-    expect(page.url()).toContain(`from=${today}`);
+    await expect(page.getByTestId('export-audit-csv')).toHaveAttribute('href', `/api/v1/audit/export.csv?q=PLATFORM.startup&from=${startupDay}`);
+    expect(page.url()).toContain(`from=${startupDay}`);
     await page.fill('#auditFrom', '');
     await page.fill('#auditFilter', 'no such entry');
     await expect(page.getByTestId('audit-body')).toContainText('No matching audit entries.');

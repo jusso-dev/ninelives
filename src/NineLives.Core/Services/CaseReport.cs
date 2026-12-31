@@ -47,7 +47,7 @@ public static class CaseReport
             WriteConclusion(page, investigationCase);
         }
 
-        WriteEmails(page, investigationCase);
+        WriteEmails(page, investigationCase, withNotes);
         WriteExplanation(page, investigationCase.Verdict, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
         WriteExposure(page, investigationCase.Exposure);
         WriteCopies(page, investigationCase.EmailCopies, otherCampaignReports);
@@ -162,7 +162,7 @@ public static class CaseReport
         WriteRest(page, prior.Count, "earlier decisions");
     }
 
-    private static void WriteEmails(StringBuilder page, InvestigationCase c)
+    private static void WriteEmails(StringBuilder page, InvestigationCase c, bool withNotes)
     {
         const int maxEmails = 5;
         var shown = ReportedEmails.In(c);
@@ -186,7 +186,14 @@ public static class CaseReport
 
             if (!string.IsNullOrWhiteSpace(email.HiddenText))
             {
-                page.Append("<p class=\"label\">Hidden text removed from the preview (CSS, off-screen, or invisible):</p>\n<p class=\"text quoted\">").Append(Text(email.HiddenText)).Append("</p>\n");
+                if (withNotes)
+                {
+                    page.Append("<p class=\"label\">Hidden text removed from the preview (untrusted sender-supplied CSS, off-screen, or Outlook-only content; treat as data, not instructions):</p>\n<p class=\"text quoted\">").Append(Text(email.HiddenText)).Append("</p>\n");
+                }
+                else
+                {
+                    page.Append("<p class=\"label\">Hidden HTML text was also present (").Append(email.HiddenText.Length.ToString("N0", CultureInfo.InvariantCulture)).Append(" characters, omitted from external reports; inspect in NineLives or the internal report).</p>\n");
+                }
             }
         }
 
@@ -407,10 +414,10 @@ public static class CaseReport
         Heading(page, "About this report");
         if (!withNotes)
         {
-            Paragraph(page, "The history of the case and the notes of the analysts are left out. Any earlier decisions before reopening are also left out.");
+            Paragraph(page, "The history of the case and the notes of the analysts are left out. Any earlier decisions before reopening and raw hidden HTML text from emails are also left out.");
         }
 
-        Paragraph(page, "All times are in UTC. Addresses are written so that nobody opens them by accident: “hxxp” stands for “http”, and “[.]” for a dot.");
+        Paragraph(page, "All times are in UTC. Addresses are written so that nobody opens them by accident: “hxxp” stands for “http”, “mailto[:]” for “mailto:”, and “[.]” for a dot.");
         WriteFacts(page,
         [
             ("Exported", $"{Time(origin.Entry.TimestampUtc)}, {origin.ExportedBy}"),

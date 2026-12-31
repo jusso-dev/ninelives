@@ -2,6 +2,27 @@
 
 What changes for the people who run NineLives, use its API or act on its verdicts. The commits have the details.
 
+## 1.2.14 (2026-12-31)
+
+Patch release from Test Round 15 (auditing Round 14 fallout across 50 ordinary Australian and overseas supplier/finance/payroll/bank emails, ordinary vector+text PDFs, clicker urgency edge cases, hidden HTML text in exported reports, and the UTC-midnight Playwright E2E test; real-user journeys for a small-firm IT generalist without a SOC, an incident lead compiling a 1-hour response pack for a 40-person campaign, and an administrator whose disk fills up at night; and adversarial probes for resource/depth/redirect exhaustion, harmless-first bait-and-switch lookalikes, and read-only `SocViewer` access boundaries against published `v1.2.13`).
+
+### Before you upgrade
+
+- **Upgrading from `v1.1.1` or `v1.1.0`?** You still **must** redeploy `deploy/sentinel/NineLives-Reported-Email.json` in Azure for the newest-unread report scheduling fix.
+- **No breaking changes from `v1.2.13`.** Existing databases upgrade in place; pre-`v1.2.14` stored unfinished 3xx redirect inspections automatically surface in **Not Checked** without re-saving.
+
+### Security & Detection Hardening
+
+- **Unfinished redirect chains always surface in Not Checked (`PhishingInspector` & `CaseExplainer`).** When hop 0 returned a `3xx` redirect (or `200` meta-refresh) and a later hop exceeded the 8-hop redirect limit, entered a redirect loop (including cross-URL meta-refresh loops), returned a malformed `Location`, or hit a hop `>= 1` timeout/DNS/TLS/HTTP error, `HttpStatusCode` stayed non-zero while the failure message lacked `AnalysisGap.Marker`, leaving **Not Checked** empty and allowing exported reports to say *"Everything that belongs to the case was checked."* `PhishingInspector` now treats cross-URL meta-refresh loops as redirect loops and appends an explicit `AnalysisGap` whenever a redirect chain does not finish, and `CaseExplainer` also catches pre-`v1.2.14` stored unfinished `3xx`/meta-refresh inspections so unfinished redirects never look finished.
+- **External reports omit raw hidden HTML text, internal reports label it untrusted, and `mailto:` links are defanged (`CaseReport`, `CaseExplainer`, `app.js`).** Exported external reports (`notes=false`) previously included raw attacker-supplied `EmailSummary.HiddenText`, which can carry hidden newsletter preheader personal details, prompt-injection text aimed at AI assistants, or ticket-system commands (`/close`, `#resolved`). External reports (`notes=false`) now omit raw hidden text and print only a character-count notice, internal reports (`notes=true`) and the Case Drawer explicitly label hidden text as untrusted sender-supplied data, and `mailto:` links are now defanged (`mailto[:]user@example[.]com`) across reports, CSVs, and the console preview.
+
+### Fixed
+
+- **Quoted older email threads no longer inflate clicker urgency (`SqliteAuditAndCaseStore`).** Forwarding an older thread containing a quoted line such as `> I clicked the link` or text after `-----Original Message-----` / `On ... wrote:` previously triggered the 75-point clicker priority floor in `sort=urgent`. `SqliteAuditAndCaseStore` now strips quoted older replies before evaluating affirmative interaction claims (computed once per row), while preserving boosts for direct reports and reports that a colleague clicked.
+- **Bulk-assign unknown-assignee confirmation survives queue auto-refresh (`app.js`).** Background queue refreshes (`renderCases` → `refreshSelection`) previously hid the unknown-assignee warning and reset **Assign Anyway** back to **Assign** while an analyst was confirming an unknown assignee; the confirmation now stays visible until the assignee input or selection actually changes.
+- **UTC-midnight resilience in Playwright E2E `Journey 10` (`tests/e2e/specs/ninelives.spec.ts`).** Fixed `Journey 10`'s 30-day report chart assertion so runs crossing `00:00 UTC` sum all 30 daily UTC bars against `received` rather than assuming every test case landed in the final UTC day, and made the Journey 10 case title unique per attempt so retries stay isolated.
+- **Real-user operational guides (`soc-analyst.md`, `investigation-cases.md`, `operations.md`, `api.md`, `evidence.md`).** Added plain-English guidance for small-firm IT staff without a SOC ([SocAnalyst](docs-site/roles/soc-analyst.md)), a 1-hour incident-lead response pack guide for multi-user campaigns ([Cases](docs-site/actions/investigation-cases.md)), and explicit overnight incoming-mail/sample behavior during full-disk incidents ([Operate it](docs-site/getting-started/operations.md#the-disk-is-full)).
+
 ## 1.2.13 (2026-12-31)
 
 Patch release from Test Round 14 (auditing Round 13 fallout across automation `409` handling on human-closed cases, honest newsletters/invitations and hidden-text analyst visibility, honest `v1.1.0`/`v1.2.0`/retention/clock-corrected backups, and gateway/forwarding/phone campaign grouping; real-user journeys for a first-working-day-of-January holiday backlog with dead links and 2 clickers, service desk staff looking after reporters, and a security lead handling a noisy-then-compromised supplier; and adversarial probes for compromised real-supplier BEC in an existing thread without links/attachments, hidden payloads in `.ics`/deep `.eml`/unusual encodings/vector PDF QR codes, and an insider `SocAnalyst` trying to slip a malicious mail through unseen against published `v1.2.12`).

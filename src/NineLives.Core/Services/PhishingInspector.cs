@@ -593,7 +593,7 @@ public sealed class PhishingInspector : IPhishingInspector
                     var nextUrl = nextUri.AbsoluteUri;
                     if (visited.Contains(visit.PlaceOf(nextUrl)) || (!isRedirect && nextUrl == currentUrl && visit.IsReload(nextUrl)))
                     {
-                        if (!isRedirect)
+                        if (!isRedirect && string.Equals(nextUrl, currentUrl, StringComparison.Ordinal))
                         {
                             // A page that reloads itself, as status pages and waiting rooms do
                             hasSeenTheEnd = true;
@@ -614,6 +614,14 @@ public sealed class PhishingInspector : IPhishingInspector
                 findings.AddRange(current?.NoteIfLast is { } note ? [note] : []);
                 break;
             }
+        }
+
+        // When a redirect chain stops before reaching a final page (max hops, loop, malformed Location, or a
+        // hop >= 1 timeout/DNS/TLS/HTTP error after an initial 3xx), record an explicit AnalysisGap so CaseExplainer
+        // and exported reports never claim "Everything that belongs to the case was checked."
+        if (!hasSeenTheEnd && httpStatusCode != 0 && blockedReason is null && !findings.Any(AnalysisGap.IsIn))
+        {
+            findings.Add($"The redirect chain did not finish, so the destination page {AnalysisGap.Marker}.");
         }
 
         // Deduplicate any IPs added via custom handler

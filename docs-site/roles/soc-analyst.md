@@ -30,9 +30,26 @@ For everybody who works through cases: reported emails, alerts from Microsoft Se
 
 When returning to a large queue (for example 100+ emails reported over a holiday break):
 
-1. Open **Cases** with **Status → Active**, **Sort → Most urgent**, and **Group identical reports** turned on. Confirmed unanswered reporters who affirmatively write that they clicked a link, opened an attachment, entered credentials, or paid receive a **75-point priority floor** within the existing urgent ordering (assignment and severity buckets still apply first, and higher-risk cases above 75 in the same bucket still rank ahead) — elevating them ahead of lower-risk `Suspicious` newsletters even when holiday phishing links have already expired (`Unknown`, risk `0/100`).
+1. Open **Cases** with **Status → Active**, **Sort → Most urgent**, and **Group identical reports** turned on. Confirmed unanswered reporters who affirmatively write in their own note (above any quoted older reply such as `> ...`, `-----Original Message-----`, or `On ... wrote:`) that they or a colleague clicked a link, opened an attachment, entered credentials, or paid receive a **75-point priority floor** within the existing urgent ordering (assignment and severity buckets still apply first, and higher-risk cases above 75 in the same bucket still rank ahead) — elevating them ahead of lower-risk `Suspicious` newsletters even when holiday phishing links have already expired (`Unknown`, risk `0/100`), while preventing one reporter from pushing past high-risk (`> 75`) or `High`-severity threats.
 2. Open those clicker cases first. Read **Not Checked** honestly (a dead domain shows *"1 link did not answer, so the page itself was not seen"* — never treat an unreached link as proof that it was harmless at the time the user clicked), trigger password reset/session revocation and **Defender → Who had contact**, and send their individualized reply first.
 3. Work through the grouped campaign rows next, then answer remaining reporters via **Other reporters of this campaign** (and **Needs follow-up → Reply needed to reporter**).
+
+## Small team or IT without a SOC
+
+If you run IT for a small firm and only open NineLives a couple of times a month when a colleague forwards a suspicious email:
+
+1. **What the verdict means:**
+   - **Malicious:** Clear evidence of phishing or malware (for example a forged sender, password-stealing form, or malicious script). Treat it as dangerous.
+   - **Suspicious:** Warning signs (for example a lookalike domain, bank-account change request, or unusual link) that need a human look before trusting the email.
+   - **Unknown:** Something important could not be checked (for example an expired link, an unfinished redirect chain, a vector-only or password-protected PDF, or offline threat intelligence). **Unknown is not an all-clear** — always read **Not Checked** before telling anyone the email is safe.
+   - **Benign:** Everything that was checked looked ordinary. Still verify unusual requests (such as changed supplier bank details) by phone on a known number.
+2. **What to do right now (even without Defender or Kasm configured):**
+   - Ask the reporter (and read their note) whether they clicked a link, opened a file, or typed a password.
+   - If **yes** on a **Malicious** or **Suspicious** email: reset their password immediately, revoke active sign-in sessions in Microsoft 365 / Entra ID (and check MFA methods and inbox forwarding rules), and scan their device.
+   - If **no**: delete the email from their mailbox (and warn colleagues if the same email went to finance or all staff).
+3. **Whom to tell:**
+   - Close the case with your finding and send the plain-English text from **Reply to the reporter** to the person who reported it.
+   - If money, credentials, or sensitive data may have been exposed, notify management (and your cyber insurer or external incident responder) using **Export Report** (internal) or **Export Without Notes** (external).
 
 ## Service desk & reporter follow-up
 

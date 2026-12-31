@@ -2310,105 +2310,127 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         {
             // Confirmed colleagues who affirmatively report clicking, opening/downloading/running, entering credentials,
             // or paying/wiring receive a 75-point priority floor even when a holiday link is already dead (risk_score = 0).
-            // Curly apostrophes are normalized and negation is scoped per action claim so e.g. "I did not click at first,
-            // but then I entered my password" still gets boosted, while "I didn’t click" or quoted "click here" does not.
-            const string normMsg = "replace(lower(json_extract(payload_json, '$.reporter.message')), char(8217), '''')";
-            const string reporterInteractionSql = $"""
+            // Curly apostrophes and CRLF are normalized, quoted older email threads (lines starting with '>', '-----',
+            // '_____', 'From:', 'Begin forwarded message:', or following 'wrote:\n') are stripped once per row before
+            // matching, and negation is scoped per action claim so e.g. "I did not click at first, but then I entered my
+            // password" still gets boosted, while "I didn’t click", quoted "click here", or quoted older replies do not.
+            const string reporterInteractionSql = """
                 (json_extract(payload_json, '$.reporter.isConfirmed') = 1
                  AND json_extract(payload_json, '$.reporter.message') IS NOT NULL
                  AND json_extract(payload_json, '$.reporterAnswer') IS NULL
-                 AND (
-                    (({normMsg} LIKE 'clicked %'
-                      OR {normMsg} LIKE '% i clicked%'
-                      OR {normMsg} LIKE '% accidentally clicked%'
-                      OR {normMsg} LIKE '% already clicked%'
-                      OR {normMsg} LIKE '% just clicked%'
-                      OR {normMsg} LIKE '% have clicked%'
-                      OR {normMsg} LIKE '% i''ve clicked%'
-                      OR {normMsg} LIKE '% clicked the%'
-                      OR {normMsg} LIKE '% clicked on%'
-                      OR {normMsg} LIKE '% clicked it%'
-                      OR {normMsg} LIKE '% clicked this%'
-                      OR {normMsg} LIKE '% clicked that%')
-                     AND NOT ({normMsg} LIKE '%did not click%'
-                           OR {normMsg} LIKE '%didn''t click%'
-                           OR {normMsg} LIKE '%have not click%'
-                           OR {normMsg} LIKE '%haven''t click%'
-                           OR {normMsg} LIKE '%never click%'
-                           OR {normMsg} LIKE '%not clicked%'
-                           OR {normMsg} LIKE '%don''t click%'
-                           OR {normMsg} LIKE '%do not click%'
-                           OR {normMsg} LIKE '%without clicking%'))
-                    OR (({normMsg} LIKE 'opened %'
-                      OR {normMsg} LIKE '% i opened%'
-                      OR {normMsg} LIKE '% accidentally opened%'
-                      OR {normMsg} LIKE '% already opened%'
-                      OR {normMsg} LIKE '% just opened%'
-                      OR {normMsg} LIKE '% have opened%'
-                      OR {normMsg} LIKE '% i''ve opened%'
-                      OR {normMsg} LIKE '% opened the%'
-                      OR {normMsg} LIKE '% opened it%'
-                      OR {normMsg} LIKE '% opened this%'
-                      OR {normMsg} LIKE '% i downloaded%'
-                      OR {normMsg} LIKE '% downloaded the%'
-                      OR {normMsg} LIKE '% downloaded it%'
-                      OR {normMsg} LIKE '% i ran %'
-                      OR {normMsg} LIKE '% ran the%')
-                     AND NOT ({normMsg} LIKE '%did not open%'
-                           OR {normMsg} LIKE '%didn''t open%'
-                           OR {normMsg} LIKE '%have not open%'
-                           OR {normMsg} LIKE '%haven''t open%'
-                           OR {normMsg} LIKE '%never open%'
-                           OR {normMsg} LIKE '%not opened%'
-                           OR {normMsg} LIKE '%did not download%'
-                           OR {normMsg} LIKE '%didn''t download%'
-                           OR {normMsg} LIKE '%have not download%'
-                           OR {normMsg} LIKE '%haven''t download%'
-                           OR {normMsg} LIKE '%never download%'
-                           OR {normMsg} LIKE '%not downloaded%'))
-                    OR (({normMsg} LIKE '%entered my%'
-                      OR {normMsg} LIKE '%typed my%'
-                      OR {normMsg} LIKE '%gave my password%'
-                      OR {normMsg} LIKE '%gave them my%'
-                      OR {normMsg} LIKE '%put in my password%'
-                      OR {normMsg} LIKE '%submitted my%'
-                      OR {normMsg} LIKE '%i signed in%'
-                      OR {normMsg} LIKE '%signed in to%'
-                      OR {normMsg} LIKE '%signed into%'
-                      OR {normMsg} LIKE '%i logged in%'
-                      OR {normMsg} LIKE '%logged in to%'
-                      OR {normMsg} LIKE '%logged into%'
-                      OR ({normMsg} LIKE '%my password%'
-                          AND ({normMsg} LIKE '%enter%' OR {normMsg} LIKE '%typ%' OR {normMsg} LIKE '%put%' OR {normMsg} LIKE '%gav%' OR {normMsg} LIKE '%submit%' OR {normMsg} LIKE '%sent%')))
-                     AND NOT ({normMsg} LIKE '%did not enter%'
-                           OR {normMsg} LIKE '%didn''t enter%'
-                           OR {normMsg} LIKE '%have not enter%'
-                           OR {normMsg} LIKE '%haven''t enter%'
-                           OR {normMsg} LIKE '%never enter%'
-                           OR {normMsg} LIKE '%not enter%'
-                           OR {normMsg} LIKE '%did not sign in%'
-                           OR {normMsg} LIKE '%didn''t sign in%'
-                           OR {normMsg} LIKE '%did not log in%'
-                           OR {normMsg} LIKE '%didn''t log in%'))
-                    OR (({normMsg} LIKE '%i paid%'
-                      OR {normMsg} LIKE '%we paid%'
-                      OR {normMsg} LIKE '%already paid%'
-                      OR {normMsg} LIKE '%i wired%'
-                      OR {normMsg} LIKE '%we wired%'
-                      OR {normMsg} LIKE '%already wired%'
-                      OR {normMsg} LIKE '%i transferred%'
-                      OR {normMsg} LIKE '%we transferred%'
-                      OR {normMsg} LIKE '%sent the payment%'
-                      OR {normMsg} LIKE '%sent the money%'
-                      OR {normMsg} LIKE '%paid the invoice%')
-                     AND NOT ({normMsg} LIKE '%did not pay%'
-                           OR {normMsg} LIKE '%didn''t pay%'
-                           OR {normMsg} LIKE '%have not paid%'
-                           OR {normMsg} LIKE '%haven''t paid%'
-                           OR {normMsg} LIKE '%not paid%'
-                           OR {normMsg} LIKE '%did not wire%'
-                           OR {normMsg} LIKE '%didn''t wire%'
-                           OR {normMsg} LIKE '%not wired%'))
+                 AND EXISTS (
+                    SELECT 1
+                    FROM (
+                        SELECT iif(ltrim(r, ' ' || char(9) || char(10)) LIKE '>%', '',
+                            substr(r, 2, max(0, min(
+                                length(r) + 1,
+                                iif(instr(r, char(10) || '>') > 0, instr(r, char(10) || '>'), length(r) + 1),
+                                iif(instr(r, char(10) || ' >') > 0, instr(r, char(10) || ' >'), length(r) + 1),
+                                iif(instr(r, char(10) || '  >') > 0, instr(r, char(10) || '  >'), length(r) + 1),
+                                iif(instr(r, char(10) || char(9) || '>') > 0, instr(r, char(10) || char(9) || '>'), length(r) + 1),
+                                iif(instr(r, char(10) || '-----') > 0, instr(r, char(10) || '-----'), length(r) + 1),
+                                iif(instr(r, char(10) || '_____') > 0, instr(r, char(10) || '_____'), length(r) + 1),
+                                iif(instr(r, char(10) || 'from:') > 0, instr(r, char(10) || 'from:'), length(r) + 1),
+                                iif(instr(r, char(10) || 'begin forwarded message:') > 0, instr(r, char(10) || 'begin forwarded message:'), length(r) + 1),
+                                iif(instr(r, 'wrote:' || char(10)) > 0, instr(r, 'wrote:' || char(10)), length(r) + 1),
+                                iif(instr(r, 'wrote: ' || char(10)) > 0, instr(r, 'wrote: ' || char(10)), length(r) + 1)
+                            ) - 2))) AS m
+                        FROM (
+                            SELECT char(10) || replace(replace(replace(lower(json_extract(payload_json, '$.reporter.message')), char(13) || char(10), char(10)), char(13), char(10)), char(8217), '''') AS r
+                        )
+                    )
+                    WHERE
+                        ((m LIKE 'clicked %'
+                          OR m LIKE '% i clicked%'
+                          OR m LIKE '% accidentally clicked%'
+                          OR m LIKE '% already clicked%'
+                          OR m LIKE '% just clicked%'
+                          OR m LIKE '% have clicked%'
+                          OR m LIKE '% i''ve clicked%'
+                          OR m LIKE '% clicked the%'
+                          OR m LIKE '% clicked on%'
+                          OR m LIKE '% clicked it%'
+                          OR m LIKE '% clicked this%'
+                          OR m LIKE '% clicked that%')
+                         AND NOT (m LIKE '%did not click%'
+                               OR m LIKE '%didn''t click%'
+                               OR m LIKE '%have not click%'
+                               OR m LIKE '%haven''t click%'
+                               OR m LIKE '%never click%'
+                               OR m LIKE '%not clicked%'
+                               OR m LIKE '%don''t click%'
+                               OR m LIKE '%do not click%'
+                               OR m LIKE '%without clicking%'))
+                        OR ((m LIKE 'opened %'
+                          OR m LIKE '% i opened%'
+                          OR m LIKE '% accidentally opened%'
+                          OR m LIKE '% already opened%'
+                          OR m LIKE '% just opened%'
+                          OR m LIKE '% have opened%'
+                          OR m LIKE '% i''ve opened%'
+                          OR m LIKE '% opened the%'
+                          OR m LIKE '% opened it%'
+                          OR m LIKE '% opened this%'
+                          OR m LIKE '% i downloaded%'
+                          OR m LIKE '% downloaded the%'
+                          OR m LIKE '% downloaded it%'
+                          OR m LIKE '% i ran %'
+                          OR m LIKE '% ran the%')
+                         AND NOT (m LIKE '%did not open%'
+                               OR m LIKE '%didn''t open%'
+                               OR m LIKE '%have not open%'
+                               OR m LIKE '%haven''t open%'
+                               OR m LIKE '%never open%'
+                               OR m LIKE '%not opened%'
+                               OR m LIKE '%did not download%'
+                               OR m LIKE '%didn''t download%'
+                               OR m LIKE '%have not download%'
+                               OR m LIKE '%haven''t download%'
+                               OR m LIKE '%never download%'
+                               OR m LIKE '%not downloaded%'))
+                        OR ((m LIKE '%entered my%'
+                          OR m LIKE '%typed my%'
+                          OR m LIKE '%gave my password%'
+                          OR m LIKE '%gave them my%'
+                          OR m LIKE '%put in my password%'
+                          OR m LIKE '%submitted my%'
+                          OR m LIKE '%i signed in%'
+                          OR m LIKE '%signed in to%'
+                          OR m LIKE '%signed into%'
+                          OR m LIKE '%i logged in%'
+                          OR m LIKE '%logged in to%'
+                          OR m LIKE '%logged into%'
+                          OR (m LIKE '%my password%'
+                              AND (m LIKE '%enter%' OR m LIKE '%typ%' OR m LIKE '%put%' OR m LIKE '%gav%' OR m LIKE '%submit%' OR m LIKE '%sent%')))
+                         AND NOT (m LIKE '%did not enter%'
+                               OR m LIKE '%didn''t enter%'
+                               OR m LIKE '%have not enter%'
+                               OR m LIKE '%haven''t enter%'
+                               OR m LIKE '%never enter%'
+                               OR m LIKE '%not enter%'
+                               OR m LIKE '%did not sign in%'
+                               OR m LIKE '%didn''t sign in%'
+                               OR m LIKE '%did not log in%'
+                               OR m LIKE '%didn''t log in%'))
+                        OR ((m LIKE '%i paid%'
+                          OR m LIKE '%we paid%'
+                          OR m LIKE '%already paid%'
+                          OR m LIKE '%i wired%'
+                          OR m LIKE '%we wired%'
+                          OR m LIKE '%already wired%'
+                          OR m LIKE '%i transferred%'
+                          OR m LIKE '%we transferred%'
+                          OR m LIKE '%sent the payment%'
+                          OR m LIKE '%sent the money%'
+                          OR m LIKE '%paid the invoice%')
+                         AND NOT (m LIKE '%did not pay%'
+                               OR m LIKE '%didn''t pay%'
+                               OR m LIKE '%have not paid%'
+                               OR m LIKE '%haven''t paid%'
+                               OR m LIKE '%not paid%'
+                               OR m LIKE '%did not wire%'
+                               OR m LIKE '%didn''t wire%'
+                               OR m LIKE '%not wired%'))
                  ))
                 """;
             // The case ID settles ties, so a page boundary never repeats or skips a case.

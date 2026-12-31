@@ -149,6 +149,25 @@ public static partial class CaseExplainer
         gaps.AddRange(inspections.SelectMany(i => i.Findings
             .Where(f => AnalysisGap.IsIn(f) || f.EndsWith("This was not followed.", StringComparison.Ordinal))
             .Select(f => $"{Defang(i.OriginalUrl)}: {f}")));
+
+        // Defense in depth for pre-v1.2.14 stored inspections where a 3xx or meta-refresh redirect chain ended early
+        // (including Suspicious/Malicious heuristic verdicts or HTTP 200 meta-refresh hops) without an AnalysisGap string.
+        foreach (var unfinished in inspections.Where(i =>
+            i.HttpStatusCode != 0
+            && i.BlockedReason is null
+            && !i.Findings.Any(AnalysisGap.IsIn)
+            && (i.HttpStatusCode is >= 300 and < 400
+                || i.Findings.Any(f =>
+                    f.StartsWith("Redirect chain exceeded maximum allowed hops", StringComparison.Ordinal)
+                    || f.StartsWith("Redirect loop detected", StringComparison.Ordinal)
+                    || f.StartsWith("Malformed redirect Location", StringComparison.Ordinal)
+                    || f.StartsWith("Redirect hop ", StringComparison.Ordinal)
+                    || f.StartsWith("Request timed out after", StringComparison.Ordinal)
+                    || f.StartsWith("HTTP inspection error at hop", StringComparison.Ordinal)
+                    || f.StartsWith("TLS handshake rejected invalid certificate", StringComparison.Ordinal)))))
+        {
+            gaps.Add($"{Defang(unfinished.OriginalUrl)}: the redirect chain did not finish, so the destination page {AnalysisGap.Marker}.");
+        }
         if (investigationCase.Exposure?.ErrorMessage is { } error)
         {
             gaps.Add($"Defender: {error}");
@@ -165,7 +184,10 @@ public static partial class CaseExplainer
     private static string Count(int count, string what) => $"{count.ToString(CultureInfo.InvariantCulture)} {what}{(count == 1 ? string.Empty : "s")}";
 
     /// <summary>Nobody can click it, and no program makes a link of it.</summary>
-    public static string Defang(string value) => (value.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? $"hxxp{value[4..]}" : value).Replace(".", "[.]", StringComparison.Ordinal);
+    public static string Defang(string value) => (
+        value.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? $"hxxp{value[4..]}"
+        : value.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ? $"mailto[:]{value[7..]}"
+        : value).Replace(".", "[.]", StringComparison.Ordinal);
 
     /// <summary>
     /// Removes control characters, BOM, zero-width space, and bidirectional overrides/embeddings/isolates while preserving
@@ -431,6 +453,6 @@ public static partial class CaseExplainer
 
     public static string DefangText(string text) => Address().Replace(text, match => Defang(match.Value));
 
-    [GeneratedRegex("""\b(?:https?|ftp)://[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}(?=/|\?|:\d)|(?:\d{1,3}\.){3}\d{1,3}(?=/|\?|:\d))[^\s<>"']*""", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("""\b(?:(?:https?|ftp)://|mailto:)[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}(?=/|\?|:\d)|(?:\d{1,3}\.){3}\d{1,3}(?=/|\?|:\d))[^\s<>"']*""", RegexOptions.IgnoreCase)]
     private static partial Regex Address();
 }

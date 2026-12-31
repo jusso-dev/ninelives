@@ -1926,12 +1926,12 @@
   }
 
   function defang(value) {
-    return String(value || "").replace(/^http/i, "hxxp").replace(/\./g, "[.]");
+    return String(value || "").replace(/^http/i, "hxxp").replace(/^mailto:/i, "mailto[:]").replace(/\./g, "[.]");
   }
 
   /** The same for every address in a longer text, which is otherwise shown as it is. Chat programs also know links without "https://". */
   function defangText(text) {
-    return text.replace(/\b(?:https?|ftp):\/\/[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]+\.)+[a-z]{2,24}(?=\/))[^\s<>"']*/gi, defang);
+    return text.replace(/\b(?:(?:https?|ftp):\/\/|mailto:)[^\s<>"']+|(?<![\w@.-])(?:www\.[\w.-]+|(?:[\w-]{1,63}\.){1,10}[a-z]{2,24}(?=\/|\?|:\d)|(?:\d{1,3}\.){3}\d{1,3}(?=\/|\?|:\d))[^\s<>"']*/gi, defang);
   }
 
   /** The sender of an email decides how long a link in it is. Both ends say the most about it. */
@@ -2528,7 +2528,7 @@
       const hiddenDetails = document.createElement("details");
       hiddenDetails.className = "email-text email-hidden-text";
       const hiddenSummary = document.createElement("summary");
-      hiddenSummary.textContent = `Hidden text removed from preview (${email.hiddenText.length} chars)`;
+      hiddenSummary.textContent = `Hidden text removed from preview (${email.hiddenText.length} chars — untrusted sender text)`;
       const hiddenText = document.createElement("pre");
       hiddenText.className = "email-text-body";
       hiddenText.textContent = defangText(email.hiddenText);
@@ -4754,6 +4754,8 @@
       }, 0);
   }
 
+  let unknownSelectionAssignee = "";
+
   /** New reports can push a selected case off the page. It stays selected, because nobody else decides what somebody has chosen. */
   function refreshSelection() {
     const shown = cachedCases.filter((c) => c.status !== "Closed").flatMap(casesForRow);
@@ -4776,8 +4778,17 @@
     setVisible("selectionBar", selectedCases.size > 0 && !isClosing);
     if (isClosing) describeClosing();
     if (selectedCases.size) loadKnownPeople();
-    el("selectionUnknown").classList.add("hidden");
-    setText("assignSelectedBtn", "Assign");
+    // Preserve an active unknown-assignee confirmation across background queue refreshes until the assignee or selection changes.
+    const keepUnknown =
+      selectedCases.size > 0 &&
+      !isClosing &&
+      unknownSelectionAssignee &&
+      el("selectionAssignee").value.trim() === unknownSelectionAssignee;
+    if (!keepUnknown) {
+      unknownSelectionAssignee = "";
+      el("selectionUnknown").classList.add("hidden");
+      setText("assignSelectedBtn", "Assign");
+    }
   }
 
   function syncSelectionCheckboxes() {
@@ -4806,11 +4817,13 @@
     const left = [];
     try {
       if (el("selectionUnknown").classList.contains("hidden") && !(await isKnownPerson(assignedTo))) {
+        unknownSelectionAssignee = assignedTo;
         setText("selectionUnknown", unknownPersonText(assignedTo));
         setVisible("selectionUnknown", true);
         setText("assignSelectedBtn", "Assign Anyway");
         return;
       }
+      unknownSelectionAssignee = "";
       const allCases = [...selectedCases.values()].map((c) => ({ caseId: c.caseId, assignedTo: c.assignedTo || "" }));
       const batchSize = 200;
       for (let i = 0; i < allCases.length; i += batchSize) {
