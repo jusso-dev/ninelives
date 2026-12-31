@@ -136,11 +136,15 @@ public static partial class NineLivesEndpoints
                 : "Direct (no proxy)";
         var (extraPorts, _) = SsrfGuard.NormalizeAdditionalPorts(security.AllowedOutboundWebPorts);
         var allPorts = SsrfGuard.StandardWebPorts.Concat(extraPorts).OrderBy(p => p).Select(p => p.ToString(CultureInfo.InvariantCulture));
+        var externalContact = security.ExternalReportContact?.Trim();
+        var mutedReporters = (security.MutedReporters ?? []).Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return
         [
             new("Your domains", domains.Count > 0 ? string.Join(", ", domains) : "None are set"),
             new("Outbound proxy", outboundProxyValue),
             new("Allowed outbound web ports", string.Join(", ", allPorts)),
+            new("External report contact", !string.IsNullOrEmpty(externalContact) ? externalContact : "Exporter's own sign-in address"),
+            new("Muted reporters", mutedReporters.Count > 0 ? $"{mutedReporters.Count.ToString(CultureInfo.InvariantCulture)} address{(mutedReporters.Count == 1 ? string.Empty : "es")} ({string.Join(", ", mutedReporters.Take(5))}{(mutedReporters.Count > 5 ? ", …" : string.Empty)})" : "None"),
             new("Closed cases", storage.DeleteClosedCasesAfterDays > 0 ? $"Deleted {Count(storage.DeleteClosedCasesAfterDays, "day")} after the last change" : "Kept for ever"),
             new("Copy of the ledger in Sentinel", !shipper.CanShipAudit ? "Off" : waiting == 0 ? "Up to date" : $"{Count(waiting, "entry").Replace("entrys", "entries", StringComparison.Ordinal)} waiting"),
             new("Sessions", admins == everybody ? $"End after {Duration(everybody)}" : $"End after {Duration(everybody)}, those of administrators after {Duration(admins)}"),

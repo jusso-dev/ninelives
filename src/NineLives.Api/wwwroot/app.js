@@ -50,7 +50,7 @@
     "saml.slo.completed": "Signed out", "session.end": "Ended the sessions of", "auth.permission.denied": "Was refused", "auth.api_key.rejected": "Used a wrong API key",
     "case.create": "Created", "case.update": "Changed", "case.export": "Exported cases", "case.export.report": "Exported a report of", "case.export.stix": "Exported indicators of", "case.delete": "Deleted",
     "case.links.rechecked": "Re-checked links of", "case.personal_data.redacted": "Removed personal details from",
-    "sample.analyze": "Analysed a file", "phishing.inspect": "Opened a link", "phishing.inspect.blocked_ssrf": "Did not open a link", "cyberbro.enrich": "Looked up indicators", "cyberbro.live_ui.open": "Opened threat intelligence", "cyberbro.live_ui.analyze": "Submitted indicators in threat intelligence", "cyberbro.live_ui.export": "Exported threat intelligence results",
+    "sample.analyze": "Analysed a file", "sample.reporter_muted": "Refused a muted reporter", "phishing.inspect": "Opened a link", "phishing.inspect.blocked_ssrf": "Did not open a link", "cyberbro.enrich": "Looked up indicators", "cyberbro.live_ui.open": "Opened threat intelligence", "cyberbro.live_ui.analyze": "Submitted indicators in threat intelligence", "cyberbro.live_ui.export": "Exported threat intelligence results",
     "chamber.launch": "Launched", "chamber.launch.blocked": "Did not launch a chamber", "chamber.launch.blocked_ssrf": "Did not launch a chamber", "chamber.access_token.issued": "Opened", "chamber.access_token.denied": "Was not let into", "chamber.authorize.denied": "Was not let into",
     "chamber.extend": "Gave more time to", "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
     "defender.email.remove": "Removed emails of", "defender.email.return": "Put back emails of", "defender.indicator.block": "Blocked indicators of", "defender.indicator.unblock": "Unblocked indicators of",
@@ -2002,7 +2002,7 @@
     const { reasons, notChecked: gaps } = caseData.explanation;
     if (reasons.length) section.appendChild(buildReasonList(reasons.slice(0, shown)));
     else section.appendChild(createParagraph({
-      Unknown: "Nothing that was checked allows a verdict.",
+      Unknown: "Unknown is not an all-clear — nothing that was checked allows a verdict. Read Not checked before closing as harmless.",
       Benign: "Nothing that was checked speaks against this case."
     }[caseData.verdict] || "The findings are listed under Evidence."));
     if (reasons.length > shown) section.appendChild(createParagraph(`${reasons.length - shown} more under Evidence.`));
@@ -3605,7 +3605,13 @@
         actionBar.appendChild(wbBtn);
       }
 
+      const exportNote = createParagraph(
+        "Export Without Notes leaves out analyst notes, history, earlier decisions, and raw hidden HTML text, but still includes the case ID, the configured external report contact (or your sign-in address), verdict, evidence, Defender user/device sightings, and mailbox-copy recipients — review before sharing outside the team.",
+        "muted"
+      );
+      exportNote.dataset.testid = "external-export-note";
       metaSection.appendChild(actionBar);
+      metaSection.appendChild(exportNote);
       if (hasPerm("cases:delete")) {
         const last = document.createElement("div");
         last.className = "btn-group delete-row";

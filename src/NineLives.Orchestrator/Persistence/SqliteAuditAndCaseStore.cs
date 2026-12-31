@@ -1218,12 +1218,28 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT DISTINCT c.case_id FROM case_values v JOIN cases c ON c.case_id = v.case_id
-            WHERE (v.value = lower($indicator) OR (v.value >= lower($indicator) || '#' AND v.value < lower($indicator) || '$')) AND v.kind = {CaseIndex.Indicator}
-              AND EXISTS (SELECT 1 FROM {ActiveBlockSql("c", "$now")} AND substr(lower(json_extract(b.value, '$.value')) || '#', 1, length($indicator) + 1) = lower($indicator) || '#');
-            """;
-        command.Parameters.AddWithValue("$indicator", SentLink.Of(indicator));
+        var canonical = SentLink.Of(indicator);
+        // For URLs, match candidate cases by scheme+host+path prefix (up to '?' or '#') so two cases whose raw URLs
+        // differed only by stripped personal-token query params or fragments both qualify before C# verifies exact
+        // SentLink.Of equality in FindOtherCaseWithBlockAsync.
+        var isUrl = canonical.Contains("://", StringComparison.Ordinal);
+        var urlPrefix = isUrl && canonical.IndexOf('?') is >= 0 and var q ? canonical[..q] : canonical;
+        command.CommandText = isUrl
+            ? $"""
+                SELECT DISTINCT c.case_id FROM case_values v JOIN cases c ON c.case_id = v.case_id
+                WHERE (v.value = lower($prefix)
+                       OR (v.value >= lower($prefix) || '?' AND v.value < lower($prefix) || '@')
+                       OR (v.value >= lower($prefix) || '#' AND v.value < lower($prefix) || '$'))
+                  AND v.kind = {CaseIndex.Indicator}
+                  AND EXISTS (SELECT 1 FROM {ActiveBlockSql("c", "$now")}
+                              AND substr(lower(json_extract(b.value, '$.value')) || '#', 1, length($prefix) + 1) IN (lower($prefix) || '#', lower($prefix) || '?'));
+                """
+            : $"""
+                SELECT DISTINCT c.case_id FROM case_values v JOIN cases c ON c.case_id = v.case_id
+                WHERE v.value = lower($prefix) AND v.kind = {CaseIndex.Indicator}
+                  AND EXISTS (SELECT 1 FROM {ActiveBlockSql("c", "$now")} AND lower(json_extract(b.value, '$.value')) = lower($prefix));
+                """;
+        command.Parameters.AddWithValue("$prefix", urlPrefix);
         command.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
         var cases = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -2443,13 +2459,36 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                  )
                  END)
                 """;
+            // Cap the per-reporter urgency floor (75 for affirmative interaction, 60 for colleague message) to at most 3
+            // active cases per reporter (their 3 newest) so a hijacked employee mailbox flooding fake "I clicked" reports
+            // cannot push another colleague's real urgent report off page 1.
+            const int maxUrgentCasesPerReporter = 3;
+            var urgentQuotaCte = query.MostUrgentFirst
+                ? $"""
+                    reporter_urgent_quota AS (
+                        SELECT case_id FROM (
+                            SELECT case_id,
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY lower(coalesce(json_extract(payload_json, '$.reporter.address'), json_extract(payload_json, '$.reporter.name'), case_id))
+                                       ORDER BY iif({reporterInteractionSql}, 0, 1), created_at_utc DESC, case_id DESC
+                                   ) AS r_rank
+                            FROM cases
+                            WHERE json_extract(payload_json, '$.status') IN ('{nameof(CaseStatus.Open)}', '{nameof(CaseStatus.InProgress)}')
+                              AND json_extract(payload_json, '$.reporter.isConfirmed') = 1
+                              AND json_extract(payload_json, '$.reporter.message') IS NOT NULL
+                              AND json_extract(payload_json, '$.reporterAnswer') IS NULL
+                        ) WHERE r_rank <= {maxUrgentCasesPerReporter}
+                    )
+                    """
+                : null;
+            var withinReporterQuota = "cases.case_id IN (SELECT case_id FROM reporter_urgent_quota)";
             // The case ID settles ties, so a page boundary never repeats or skips a case.
             var order = query.OldestFirst ? "created_at_utc, case_id" : query.OldestChangeFirst ? "updated_at_utc, case_id" : query.MostUrgentFirst
                 ? $"""
                   json_extract(payload_json, '$.assignedTo') IS NOT NULL,
                   iif(json_extract(payload_json, '$.isSeverityChosen'), CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 ELSE 2 END,
                       iif(json_extract(payload_json, '$.source') = 'MicrosoftSentinel' AND json_extract(payload_json, '$.severity') = 'High', 0, 1)),
-                  max(risk_score, iif({reporterInteractionSql}, 75, iif({wordsOfColleague} AND json_extract(payload_json, '$.reporterAnswer') IS NULL, 60, 0))) DESC,
+                  max(risk_score, iif({withinReporterQuota} AND {reporterInteractionSql}, 75, iif({withinReporterQuota} AND {wordsOfColleague} AND json_extract(payload_json, '$.reporterAnswer') IS NULL, 60, 0))) DESC,
                   json_extract(payload_json, '$.reporter.message') IS NULL OR json_extract(payload_json, '$.reporterAnswer') IS NOT NULL,
                   CASE json_extract(payload_json, '$.severity') WHEN 'High' THEN 0 WHEN 'Medium' THEN 1 WHEN 'Low' THEN 2 ELSE 3 END,
                   created_at_utc, case_id
@@ -2574,7 +2613,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             var pageOffset = Bind(Math.Max(query.Offset, 0));
             select.CommandText = groupCampaigns
                 ? $"""
-                    WITH ranked AS (
+                    WITH {(urgentQuotaCte is null ? string.Empty : $"{urgentQuotaCte},\n")}ranked AS (
                         SELECT case_id,
                                ({campaignBucketSql}) AS campaign_bucket,
                                coalesce(json_extract(payload_json, '$.reporter.isConfirmed'), 0) AS is_confirmed_reporter,
@@ -2601,7 +2640,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     LIMIT {pageLimit} OFFSET {pageOffset};
                     """
                 : $"""
-                    SELECT {columnsSql},
+                    {(urgentQuotaCte is null ? string.Empty : $"WITH {urgentQuotaCte}\n")}SELECT {columnsSql},
                            1,
                            NULL,
                            NULL

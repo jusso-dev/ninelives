@@ -240,7 +240,7 @@ public sealed class Round16HardeningTests
 
             async Task<string> SaveReportedCaseAsync(string id, string note)
             {
-                var eml = BuildReportedEml(note);
+                var eml = BuildReportedEml(id, note);
                 var analysis = analyzer.Analyze("report.eml", Encoding.UTF8.GetBytes(eml));
                 var reporter = StaticArtifactAnalyzer.FindReporter(analysis);
                 Assert.NotNull(reporter);
@@ -374,11 +374,12 @@ public sealed class Round16HardeningTests
         Assert.Contains("Closed by", reportBody, StringComparison.Ordinal);
     }
 
-    private static string BuildReportedEml(string reporterNote)
+    private static string BuildReportedEml(string tag, string reporterNote)
     {
+        var sender = $"emp-{tag.ToLowerInvariant()}@corp.example";
         var inner =
             "From: Vendor <notice@external-vendor.invalid>\r\n" +
-            "To: Employee <emp@corp.example>\r\n" +
+            $"To: Employee <{sender}>\r\n" +
             "Subject: Urgent notice\r\n" +
             "MIME-Version: 1.0\r\n" +
             "Content-Type: text/plain; charset=utf-8\r\n\r\n" +
@@ -387,7 +388,7 @@ public sealed class Round16HardeningTests
         return
             "Received: from mail.corp.example by mx.corp.example for <phishing@corp.example>; Thu, 31 Dec 2026 02:00:00 +0000\r\n" +
             "Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=corp.example; dkim=pass header.d=corp.example; dmarc=pass\r\n" +
-            "From: Employee <emp@corp.example>\r\n" +
+            $"From: Employee <{sender}>\r\n" +
             "To: Phishing Reports <phishing@corp.example>\r\n" +
             "Subject: FW: Urgent notice\r\n" +
             "MIME-Version: 1.0\r\n" +

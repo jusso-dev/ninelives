@@ -1182,8 +1182,8 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 succeeded == blocks.Count ? "Success" : succeeded == 0 ? "Failed" : "Partial",
                 new()
                 {
-                    ["blocked"] = string.Join(' ', blocks.Where(b => b.Succeeded).Select(b => b.Value)),
-                    ["failed"] = string.Join(' ', blocks.Where(b => !b.Succeeded).Select(b => b.Value)),
+                    ["blocked"] = string.Join(' ', blocks.Where(b => b.Succeeded).Select(b => b.Type == IocType.Url ? SentLink.Of(b.Value) : b.Value)),
+                    ["failed"] = string.Join(' ', blocks.Where(b => !b.Succeeded).Select(b => b.Type == IocType.Url ? SentLink.Of(b.Value) : b.Value)),
                     ["expiresAtUtc"] = blocks[0].ExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture),
                     ["reason"] = request.Reason.Trim()
                 })).ConfigureAwait(false);
@@ -1625,9 +1625,20 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
             throw new ArgumentException("This case has no HTTP or HTTPS links to check.");
         }
 
-        var inspected = existing.PhishingInspections.Select(p => p.OriginalUrl).ToHashSet(IndicatorComparer.Instance);
-        var unvisited = allUrlIocs.Where(ioc => !inspected.Contains(ioc.Value)).ToList();
-        var targets = CollectDistinctUrls(null, unvisited.Count > 0 ? unvisited : allUrlIocs);
+        var inspectedByUrl = existing.PhishingInspections
+            .GroupBy(p => p.OriginalUrl, IndicatorComparer.Instance)
+            .ToDictionary(g => g.Key, g => g.Last(), IndicatorComparer.Instance);
+        // Prioritize both unvisited URLs and previously incomplete/failed inspections (timeouts, DNS/connection errors,
+        // or unfinished redirect chains) so clicking "Re-check Links" retries failed hops even when other links are unvisited,
+        // while excluding deliberately skipped personal one-click action links so they never block cloaking re-checks of other URLs.
+        static bool IsIncompleteInspection(PhishingInspectionResult result) =>
+            result.BlockedReason is null &&
+            !PhishingInspector.IsPersonalActionSkipped(result) &&
+            (result.HttpStatusCode == 0 || result.Findings.Any(AnalysisGap.IsIn));
+        var priorityTargets = allUrlIocs
+            .Where(ioc => !inspectedByUrl.TryGetValue(ioc.Value, out var prev) || IsIncompleteInspection(prev))
+            .ToList();
+        var targets = CollectDistinctUrls(null, priorityTargets.Count > 0 ? priorityTargets : allUrlIocs);
         var inspections = await InspectUrlsAsync(targets, ct).ConfigureAwait(false);
         await AuditBlockedLinksAsync(caseId, inspections, principal, sourceIp).ConfigureAwait(false);
 
@@ -1726,9 +1737,9 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 removed.Count == targets.Count ? "Success" : removed.Count == 0 ? "Failed" : "Partial",
                 new()
                 {
-                    ["removed"] = string.Join(' ', removed.Where(r => r.KeptFor is null).Select(r => r.Block.Value)),
-                    ["stillBlockedForOtherCases"] = string.Join(' ', kept.Select(r => r.Block.Value)),
-                    ["failed"] = string.Join(' ', results.Where(r => r.Error is not null).Select(r => r.Block.Value)),
+                    ["removed"] = string.Join(' ', removed.Where(r => r.KeptFor is null).Select(r => r.Block.Type == IocType.Url ? SentLink.Of(r.Block.Value) : r.Block.Value)),
+                    ["stillBlockedForOtherCases"] = string.Join(' ', kept.Select(r => r.Block.Type == IocType.Url ? SentLink.Of(r.Block.Value) : r.Block.Value)),
+                    ["failed"] = string.Join(' ', results.Where(r => r.Error is not null).Select(r => r.Block.Type == IocType.Url ? SentLink.Of(r.Block.Value) : r.Block.Value)),
                     ["reason"] = request.Reason.Trim()
                 })).ConfigureAwait(false);
     }
@@ -1821,9 +1832,25 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
 
     private PhishingInspectionResult KeepStronger(PhishingInspectionResult earlier, PhishingInspectionResult later)
     {
-        var kept = later.RiskScore < earlier.RiskScore || (later.Verdict == ThreatVerdict.Unknown && earlier.Verdict != ThreatVerdict.Unknown)
-            ? earlier
-            : later;
+        static bool IsCompleteDestination(PhishingInspectionResult result) =>
+            result.HttpStatusCode is >= 200 and < 300 &&
+            result.Verdict != ThreatVerdict.Unknown &&
+            result.BlockedReason is null &&
+            !result.Findings.Any(AnalysisGap.IsIn);
+
+        static bool IsIncompleteUnknown(PhishingInspectionResult result) =>
+            result.Verdict == ThreatVerdict.Unknown &&
+            result.BlockedReason is null &&
+            (result.HttpStatusCode == 0 || result.Findings.Any(AnalysisGap.IsIn));
+
+        // When an earlier check was an incomplete Unknown (e.g. a timed-out cross-domain redirect with score 15) and
+        // a later Re-check Links run completed cleanly (200 OK), always prefer the completed result instead of keeping
+        // the old timeout forever.
+        var kept = IsIncompleteUnknown(earlier) && IsCompleteDestination(later)
+            ? later
+            : later.RiskScore < earlier.RiskScore || (later.Verdict == ThreatVerdict.Unknown && earlier.Verdict != ThreatVerdict.Unknown)
+                ? earlier
+                : later;
         var other = ReferenceEquals(kept, earlier) ? later : earlier;
 
         var findings = kept.Findings.ToList();
@@ -1859,12 +1886,6 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         return findings.Count == kept.Findings.Count && verdict == kept.Verdict && riskScore == kept.RiskScore
             ? kept
             : kept with { Findings = findings, RiskScore = riskScore, Verdict = verdict };
-
-        static bool IsCompleteDestination(PhishingInspectionResult result) =>
-            result.HttpStatusCode is >= 200 and < 300 &&
-            result.Verdict != ThreatVerdict.Unknown &&
-            result.BlockedReason is null &&
-            !result.Findings.Any(AnalysisGap.IsIn);
 
         static string? HostOf(string? url) =>
             Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IdnHost.TrimEnd('.') is { Length: > 0 } host ? host : null;
@@ -1987,6 +2008,24 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         ArgumentNullException.ThrowIfNull(principal);
 
         var analysisResult = sample.Result;
+        var reporter = StaticArtifactAnalyzer.FindReporter(analysisResult);
+        var senderForMute = reporter?.Address ?? analysisResult.Email?.SenderAddress;
+        if (string.IsNullOrWhiteSpace(sample.CaseId) &&
+            senderForMute is { Length: > 0 } reporterAddress &&
+            IsMutedReporter(reporterAddress))
+        {
+            var sanitizedReporter = CaseExplainer.WithoutInvisible(reporterAddress);
+            _logger.LogWarning("Refused report upload from muted reporter {Reporter} via {Actor}.", sanitizedReporter, ResolveActor(principal));
+            await _store.AppendAuditAsync(new LedgerEntry(
+                AuditActor.From(principal, sourceIp),
+                "sample.reporter_muted",
+                "StaticArtifact",
+                analysisResult.Sha256,
+                "Refused",
+                new() { ["reporter"] = sanitizedReporter })).ConfigureAwait(false);
+            throw new ReporterMutedException($"Reports from '{sanitizedReporter}' are temporarily muted by Security:MutedReporters.");
+        }
+
         var safeFileName = analysisResult.FileName;
         var artifacts = analysisResult.WithAttachments().ToList();
         var sampleIocs = CollectIndicators(artifacts);
@@ -2027,7 +2066,6 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
             ArtifactAnalyses: [],
             CyberbroReport: null,
             Chambers: []), artifacts, inspections, cyberbroReport);
-        var reporter = StaticArtifactAnalyzer.FindReporter(analysisResult);
         sampleCase = reporter is null ? sampleCase : (sampleCase with { Reporter = reporter }).WithActivity(actor, StaticArtifactAnalyzer.Describe(reporter));
 
         // Whoever asks about a file wants to know about its links and what others know about it as well
@@ -2345,9 +2383,16 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         };
     }
 
+    private bool IsMutedReporter(string address) =>
+        _securityOptions.MutedReporters is { Count: > 0 } muted &&
+        muted.Any(entry => !string.IsNullOrWhiteSpace(entry) && string.Equals(entry.Trim(), address.Trim(), StringComparison.OrdinalIgnoreCase));
+
     [GeneratedRegex(@": (?:Malicious|Suspicious|Benign|Unknown)(?=$|\.)", RegexOptions.CultureInvariant)]
     private static partial Regex AnalysedVerdictSeparatorRegex();
 
     [GeneratedRegex(@"because analysis ran out of time \(.+?\), so something in it", RegexOptions.CultureInvariant)]
     private static partial Regex TimedOutArchiveNamesRegex();
 }
+
+/// <summary>Thrown when an incoming reported email comes from an address listed in <c>Security:MutedReporters</c>.</summary>
+public sealed class ReporterMutedException(string message) : Exception(message);

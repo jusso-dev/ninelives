@@ -130,6 +130,7 @@ services:
       Security__EnableDevBootstrapAuth: "false"
       Security__RateLimitRequestsPerMinute: ${SECURITY_RATE_LIMIT_RPM:-120}
       Security__MaxSampleSizeBytes: ${SECURITY_MAX_SAMPLE_SIZE_BYTES:-26214400}
+      Security__ExternalReportContact: ${SECURITY_EXTERNAL_REPORT_CONTACT:-}
 
       # Scoped SOAR Automation API Key (optional, for Logic App / CI clients)
       Security__ApiKeys__0__Name: ${SOAR_API_KEY_NAME:-sentinel-soar}

@@ -406,6 +406,29 @@ services:
 
 **Give a key only what its tool needs.** A tool that only reads, such as a SIEM or a dashboard, needs [`SocViewer`](/roles/soc-viewer). `Permissions` takes away from the role everything that it does not name: a mail gateway with only `artifacts:analyze` can send emails and gets the answer, but whoever steals its key can read no case. Without `Permissions`, the key has all [permissions of its role](/roles/). **System** warns about a name that does not exist.
 
+### Renewing expired secrets and certificates (including after a holiday)
+
+If a secret or certificate expires while nobody is watching (for example over a holiday break):
+
+- **Who notices:** Prometheus alerts on `ninelives_saml_certificate_days_left < 30` (and `<= 0` once expired), `ninelives_connection_failing == 1` (for Sentinel, Defender, Kasm, Cyberbro, Teams, or outbound proxy), `ninelives_audit_unshipped_seconds > 3600` (when the Sentinel DCR secret expires), and `ninelives_newest_case_timestamp_seconds` (when the reported-email Logic App stops delivering because its API key or mailbox connection failed). **System** in the console shows every failing connection and certificate expiry date.
+- **What was not analysed meanwhile:** When `SENTINEL_CLIENT_SECRET` expires, incoming reported emails still arrive and get static/link/Cyberbro triage, while Sentinel write-backs, Defender exposure searches, and DCR audit shipping pause (entries queue safely in SQLite and catch up automatically once renewed). When `SOAR_API_KEY_SECRET` or the reporting mailbox connection fails, `NineLives-Reported-Email.json` leaves unread reports in the reporting mailbox without marking them failed.
+- **Catching up without losing or doubling mails:** Renew the expired credential (using dual-cert `SAML2_IDP_SIGNING_CERT_PEM_NEXT` or dual API keys for zero downtime, or `az ad app credential reset --append` for Entra secrets), recreate `ninelives-api` (`docker compose up -d --no-build`), and click **System → Check Connections** to confirm green. Re-running the reported-email Logic App or resubmitting failed runs catches up cleanly: NineLives deduplicates retries by `(createdBy, externalId, sha256)` so already-ingested mails are never doubled.
+
+### Stopping a compromised-mailbox report flood
+
+If a single employee's mailbox is hijacked and floods the reporting mailbox with hundreds of fake `"I clicked"` reports:
+
+1. **Other colleagues still stay visible:** NineLives automatically caps each reporter to **at most 3 active cases** at the clicker/colleague-note urgency floor in **Sort → Most urgent**, so a single flooding mailbox can never push another employee's real emergency off page 1.
+2. **Stop the flood without shutting out everybody:** Disable/revoke the compromised account in Entra ID (or add an Exchange mail-flow rule), and if reports are still queued in NineLives, temporarily mute that single reporter address in `docker-compose.override.yml`:
+   ```yaml
+   services:
+     ninelives-api:
+       environment:
+         Security__MutedReporters__0: compromised@example.com
+   ```
+   Recreate `ninelives-api` (`docker compose up -d --no-build`) and verify **System → Settings in force → Muted reporters**. New email uploads from that address (both attached-`.eml` reports and plain/inline forwards) are immediately refused (`400 ReporterMuted`, recorded in the audit ledger as `sample.reporter_muted`, so the Sentinel playbook stops retrying that message and marks it `NineLives: not analysed` while continuing through the rest of the mailbox) while every other employee's reports continue normally.
+3. **Clean up the flood:** In **Cases**, search `compromised@example.com`, select the flood cases, and bulk-close them as `FalsePositive`. Remove `Security__MutedReporters__0` once the compromised mailbox is secured.
+
 ## Troubleshooting
 
 | Symptom | Where to look | What to fix |

@@ -591,6 +591,7 @@ public static partial class NineLivesEndpoints
             bool? notes,
             IAuditAndCaseStore store,
             IOptions<SentinelOptions> sentinelOptions,
+            IOptions<NineLivesSecurityOptions> securityOptions,
             CancellationToken ct) =>
         {
             if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
@@ -613,7 +614,7 @@ public static partial class NineLivesEndpoints
                 : 0;
             http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
             return Results.File(
-                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl, ledger), withNotes: notes is not false, otherCampaignReports: otherCampaignReports),
+                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl, ledger, securityOptions.Value.ExternalReportContact), withNotes: notes is not false, otherCampaignReports: otherCampaignReports),
                 "text/html; charset=utf-8",
                 $"{found.CaseId}-report.html");
         }).RequirePermission(NineLivesPermissions.CasesRead);
@@ -758,6 +759,10 @@ public static partial class NineLivesEndpoints
 
                 var result = await workflow.RecordSampleAsync(sample, principal!, http.GetClientIp(), ct);
                 return Results.Ok(mayRead || string.IsNullOrWhiteSpace(sample.CaseId) ? result : result with { Explanation = null });
+            }
+            catch (ReporterMutedException ex)
+            {
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ReporterMuted", ex.Message));
             }
             catch (SampleTooLargeException ex)
             {

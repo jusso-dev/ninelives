@@ -65,6 +65,18 @@ public sealed class NineLivesSecurityOptions
     /// Private/internal IP, loopback, link-local, metadata, and DNS rebinding blocks always remain enforced.
     /// </summary>
     public List<int> AllowedOutboundWebPorts { get; set; } = [];
+
+    /// <summary>
+    /// Optional team contact address or label (for example <c>soc@example.com</c>) shown on external HTML reports
+    /// (<c>notes=false</c>) instead of the exporting analyst's personal work email. Empty falls back to the exporter.
+    /// </summary>
+    public string ExternalReportContact { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional list of reporter email addresses temporarily muted during a compromised-mailbox report flood.
+    /// Reports from these addresses are refused at ingestion (<c>400 ReporterMuted</c>) without affecting other staff.
+    /// </summary>
+    public List<string> MutedReporters { get; set; } = [];
 }
 
 public sealed class ScopedApiKeyConfig

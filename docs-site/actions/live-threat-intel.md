@@ -73,5 +73,6 @@ Cyberbro has no sign-in, and its pages show text that comes from elsewhere. So i
 - Only a few of its pages can be reached, and only with `enrich:cyberbro`. Opening `/cyberbro` is recorded in the ledger as `cyberbro.live_ui.open`, submitting observables via `POST /analyze` as `cyberbro.live_ui.analyze` (with the first 50 defanged indicators), and exporting or downloading results via `GET /export/{analysisId}` or `GET /api/results/{analysisId}` as `cyberbro.live_ui.export`.
 - Only the scripts of Cyberbro itself run on its pages. One that arrives through an indicator or the answer of a service is blocked.
 - Addresses that lead out of its folder are refused, and errors do not name internal hosts.
+- **Resilience against broken or dishonest responses:** NineLives rejects results for observables it did not request (so another sample's verdict can never be injected into a case), resolves duplicate conflicting engine answers to the strongest verdict (`Malicious` over `Suspicious` over `Benign`), caps result responses at **4 MiB** (64 KiB on status/submit calls) to prevent memory exhaustion, and never lets a `"Benign"` Cyberbro answer downgrade static email/file or phishing-inspection detections.
 
 The [threat model](/architecture/threat-model) has the details under `TM-02` and `TM-27`.

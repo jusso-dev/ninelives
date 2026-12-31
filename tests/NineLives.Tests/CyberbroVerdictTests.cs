@@ -113,7 +113,7 @@ public sealed class CyberbroVerdictTests
             ("/api/results/a1", 4) => "[]",
             ("/api/is_analysis_complete/a1", 5) => """{"complete":false}""",
             ("/api/is_analysis_complete/a1", _) => """{"complete":true}""",
-            _ => """[{"observable":"a.example","threatfox":{"count":1,"malware_printable":["Lumma"]}}]"""
+            _ => """[{"observable":"a.example.com","threatfox":{"count":1,"malware_printable":["Lumma"]}}]"""
         }, emptyResultGraceMs: 8000);
 
         Assert.Equal((true, ThreatVerdict.Malicious), (report.Completed, report.Verdict));
@@ -125,7 +125,7 @@ public sealed class CyberbroVerdictTests
         var polls = 0;
         var report = await LookUpAsync(path => ++polls is 1 or 3
             ? throw new HttpRequestException("connection reset")
-            : path.StartsWith("/api/results", StringComparison.Ordinal) ? """[{"observable":"a.example"}]""" : """{"complete":true}""");
+            : path.StartsWith("/api/results", StringComparison.Ordinal) ? """[{"observable":"a.example.com"}]""" : """{"complete":true}""");
 
         Assert.True(report.Completed, report.ErrorMessage);
     }

@@ -27,6 +27,8 @@ public sealed class CyberbroClient : ICyberbroClient
     public const int MaxIndicators = 50;
 
     private const int MaxSummary = 240;
+    private const int MaxControlResponseBytes = 64 * 1024;
+    internal const int MaxResultsResponseBytes = 4 * 1024 * 1024;
     private const string QueryLeftOut = " (asked without the part from the first ? or # on)";
 
     /// <summary>How long an analysis may be complete without any result before that is believed.</summary>
@@ -102,7 +104,7 @@ public sealed class CyberbroClient : ICyberbroClient
         var addresses = asked.Where(q => q.Asked.Contains("://", StringComparison.Ordinal)).Select(q => q.Asked).ToList();
         var batches = asked.ToLookup(q => !q.Asked.Contains("://", StringComparison.Ordinal) && addresses.Exists(url => url.Contains(q.Asked, StringComparison.Ordinal)));
         var reports = await Task.WhenAll(new[] { false, true }.Where(batches.Contains).Select(isPartOfUrl => AskAsync([.. batches[isPartOfUrl].Select(q => q.Asked).Distinct(StringComparer.Ordinal)], selectedEngines, ct))).ConfigureAwait(false);
-        return Combine(questions, reports);
+        return Combine(questions, asked, reports);
     }
 
     /// <param name="Indicator">How NineLives writes it.</param>
@@ -141,7 +143,7 @@ public sealed class CyberbroClient : ICyberbroClient
     private static readonly SearchValues<char> EndOfUrl = SearchValues.Create(" \t\r\n<>\"'?#,;[]{}");
 
     /// <summary>Gives the answers back to the indicators that were asked about, and counts those that got none.</summary>
-    private static CyberbroAnalysisReport Combine(List<Question> questions, CyberbroAnalysisReport[] reports)
+    private static CyberbroAnalysisReport Combine(List<Question> questions, List<Question> asked, CyberbroAnalysisReport[] reports)
     {
         var completed = reports.Where(r => r.Completed).ToList();
         if (completed.Count == 0)
@@ -149,9 +151,23 @@ public sealed class CyberbroClient : ICyberbroClient
             return reports[0];
         }
 
-        var known = questions.ToLookup(q => q.Asked, IndicatorComparer.Instance);
-        IEnumerable<string> Named(string answered) => known.Contains(answered) ? known[answered].Select(q => q.Indicator) : [answered];
+        // Index only indicators that were actually asked (accepting both the expanded Asked form and canonical Indicator form, e.g. compressed IPv6).
+        var known = asked
+            .SelectMany(q => IndicatorComparer.Instance.Equals(q.Asked, q.Indicator)
+                ? new[] { (Key: q.Asked, Question: q) }
+                : new[] { (Key: q.Asked, Question: q), (Key: q.Indicator, Question: q) })
+            .ToLookup(pair => pair.Key, pair => pair.Question, IndicatorComparer.Instance);
+        // Reject unrequested observables so a broken or dishonest Cyberbro cannot inject results from another sample.
+        IEnumerable<string> Named(string answered) => known.Contains(answered) ? known[answered].Select(q => q.Indicator).Distinct(IndicatorComparer.Instance) : [];
         var indicators = completed.SelectMany(r => r.SubmittedIndicators).SelectMany(Named).Distinct(IndicatorComparer.Instance).ToList();
+        if (indicators.Count == 0)
+        {
+            return FailedReport(completed[0].AnalysisId, "Cyberbro returned results only for indicators that were not requested.") with
+            {
+                SkippedIndicatorCount = questions.Count
+            };
+        }
+
         var results = completed.SelectMany(r => r.EngineResults)
             .SelectMany(r => Named(r.Indicator).Select(name => (Result: r, Name: name, IsShortened: name.Length > r.Indicator.Length && name.Contains("://", StringComparison.Ordinal))))
             .Select(a => a.Result with
@@ -163,8 +179,9 @@ public sealed class CyberbroClient : ICyberbroClient
                 Summary = a.IsShortened ? $"{Truncate(a.Result.Summary, MaxSummary - QueryLeftOut.Length)}{QueryLeftOut}" : a.Result.Summary
             })
 
-            // It finds the host of a link as well, so an indicator can be in both analyses, and one of them without an answer
+            // Keep the strongest verdict when an engine answers more than once (e.g. Malicious before Benign, answered before NoAnswer).
             .OrderBy(r => r.Status == CyberbroAnalysisReport.NoAnswer)
+            .ThenByDescending(r => VerdictRank(r.Verdict))
             .GroupBy(r => r.EngineName).SelectMany(engine => engine.DistinctBy(r => r.Indicator, IndicatorComparer.Instance))
             .ToList();
         var answered = indicators.ToHashSet(IndicatorComparer.Instance);
@@ -172,6 +189,14 @@ public sealed class CyberbroClient : ICyberbroClient
         {
             // It also keeps no entry for one whose lookup crashed
             SkippedIndicatorCount = questions.Count(q => !answered.Contains(q.Indicator))
+        };
+
+        static int VerdictRank(ThreatVerdict verdict) => verdict switch
+        {
+            ThreatVerdict.Malicious => 3,
+            ThreatVerdict.Suspicious => 2,
+            ThreatVerdict.Benign => 1,
+            _ => 0
         };
     }
 
@@ -192,18 +217,29 @@ public sealed class CyberbroClient : ICyberbroClient
                 analyzeRequest,
                 OrchestratorJsonContext.Default.CyberbroAnalyzeRequest);
 
-            using var submitResponse = await client.PostAsync("api/analyze", submitContent, ct).ConfigureAwait(false);
+            using var submitRequest = new HttpRequestMessage(HttpMethod.Post, "api/analyze")
+            {
+                Content = submitContent
+            };
+            using var submitResponse = await client.SendAsync(submitRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!submitResponse.IsSuccessStatusCode)
             {
-                var errBody = await submitResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                var errBytes = await ReadBoundedAsync(submitResponse.Content, MaxControlResponseBytes, ct).ConfigureAwait(false);
+                var errBody = errBytes is null ? "response exceeded size limit" : System.Text.Encoding.UTF8.GetString(errBytes);
                 return FailedReport(
                     string.Empty,
                     $"Cyberbro /api/analyze returned HTTP {(int)submitResponse.StatusCode}: {Truncate(errBody, 200)}");
             }
 
-            var analyzeResponse = await submitResponse.Content.ReadFromJsonAsync(
-                OrchestratorJsonContext.Default.CyberbroAnalyzeResponse,
-                ct).ConfigureAwait(false);
+            var submitBytes = await ReadBoundedAsync(submitResponse.Content, MaxControlResponseBytes, ct).ConfigureAwait(false);
+            if (submitBytes is null)
+            {
+                return FailedReport(string.Empty, "Cyberbro /api/analyze response exceeded the 64 KiB safety limit.");
+            }
+
+            var analyzeResponse = JsonSerializer.Deserialize(
+                submitBytes,
+                OrchestratorJsonContext.Default.CyberbroAnalyzeResponse);
 
             var analysisId = analyzeResponse?.AnalysisId;
             if (string.IsNullOrWhiteSpace(analysisId))
@@ -241,6 +277,13 @@ public sealed class CyberbroClient : ICyberbroClient
                         return report;
                     }
 
+                    // Do not loop for EmptyResultGrace on explicit failures such as oversized (>4 MiB) or malformed payloads;
+                    // only wait out empty results or temporary 404s while Cyberbro finishes storing a fresh analysis.
+                    if (!report.Completed && report.ErrorMessage is not null && !report.ErrorMessage.Contains("returned HTTP 404:", StringComparison.Ordinal))
+                    {
+                        return report;
+                    }
+
                     emptySince ??= DateTimeOffset.UtcNow;
                     if (DateTimeOffset.UtcNow - emptySince >= EmptyResultGrace)
                     {
@@ -274,23 +317,76 @@ public sealed class CyberbroClient : ICyberbroClient
 
     private static async Task<bool> IsCompleteAsync(HttpClient client, string analysisId, CancellationToken ct)
     {
-        using var response = await client.GetAsync($"api/is_analysis_complete/{Uri.EscapeDataString(analysisId)}", ct).ConfigureAwait(false);
-        return response.IsSuccessStatusCode &&
-               (await response.Content.ReadFromJsonAsync(OrchestratorJsonContext.Default.CyberbroStatusResponse, ct).ConfigureAwait(false))?.Complete == true;
+        using var response = await client.GetAsync($"api/is_analysis_complete/{Uri.EscapeDataString(analysisId)}", HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            return false;
+        }
+
+        var bytes = await ReadBoundedAsync(response.Content, MaxControlResponseBytes, ct).ConfigureAwait(false);
+        return bytes is not null &&
+               JsonSerializer.Deserialize(bytes, OrchestratorJsonContext.Default.CyberbroStatusResponse)?.Complete == true;
     }
 
     private static async Task<CyberbroAnalysisReport> ReadResultsAsync(HttpClient client, string analysisId, CancellationToken ct)
     {
-        using var response = await client.GetAsync($"api/results/{Uri.EscapeDataString(analysisId)}", ct).ConfigureAwait(false);
+        using var response = await client.GetAsync($"api/results/{Uri.EscapeDataString(analysisId)}", HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var errBytes = await ReadBoundedAsync(response.Content, MaxControlResponseBytes, ct).ConfigureAwait(false);
+            var body = errBytes is null ? "response exceeded size limit" : System.Text.Encoding.UTF8.GetString(errBytes);
             return FailedReport(analysisId, $"Cyberbro /api/results/{analysisId} returned HTTP {(int)response.StatusCode}: {Truncate(body, 200)}");
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+        if (response.Content.Headers.ContentLength is > MaxResultsResponseBytes)
+        {
+            return FailedReport(analysisId, "Cyberbro response exceeded the 4 MiB safety limit.");
+        }
+
+        var bytes = await ReadBoundedAsync(response.Content, MaxResultsResponseBytes, ct).ConfigureAwait(false);
+        if (bytes is null)
+        {
+            return FailedReport(analysisId, "Cyberbro response exceeded the 4 MiB safety limit.");
+        }
+
+        using var document = JsonDocument.Parse(bytes);
         return ParseResultsDocument(analysisId, document.RootElement);
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is { } declared && declared > maxBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream(Math.Min(maxBytes, 16 * 1024));
+        var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
+        {
+            var total = 0;
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    return ms.ToArray();
+                }
+
+                total += read;
+                if (total > maxBytes)
+                {
+                    return null;
+                }
+
+                ms.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     /// <summary>Reads Cyberbro's answer: one object per indicator, holding one property per engine that was asked.</summary>

@@ -9,7 +9,8 @@ namespace NineLives.Core.Services;
 
 /// <param name="Entry">The entry of the ledger for this report, with which a reader can ask whether it is the original.</param>
 /// <param name="Ledger">What the ledger has about the case, the oldest first.</param>
-public sealed record CaseReportOrigin(string ExportedBy, AuditEntry Entry, string Version, string PortalUrl, IReadOnlyList<AuditEntry> Ledger);
+/// <param name="ExternalContact">Optional team contact address shown on external reports (<c>notes=false</c>) instead of the exporting analyst's personal work email.</param>
+public sealed record CaseReportOrigin(string ExportedBy, AuditEntry Entry, string Version, string PortalUrl, IReadOnlyList<AuditEntry> Ledger, string? ExternalContact = null);
 
 /// <summary>
 /// A case as a document for people without access: managers, lawyers, customers, or a ticket. It is one HTML file without
@@ -41,7 +42,8 @@ public static class CaseReport
 
             """);
         page.Append("<title>").Append(Text(investigationCase.CaseId)).Append(" – investigation report</title>\n<style>").Append(Style).Append("</style>\n</head>\n<body>\n<main>\n");
-        WriteHead(page, investigationCase, withNotes);
+        var hideStaff = !withNotes && !string.IsNullOrWhiteSpace(origin.ExternalContact);
+        WriteHead(page, investigationCase, withNotes, hideStaff);
         if (withNotes)
         {
             WriteConclusion(page, investigationCase);
@@ -50,8 +52,8 @@ public static class CaseReport
         WriteEmails(page, investigationCase, withNotes);
         WriteExplanation(page, investigationCase.Verdict, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
         WriteExposure(page, investigationCase.Exposure);
-        WriteCopies(page, investigationCase.EmailCopies, otherCampaignReports);
-        WriteMeasures(page, investigationCase, withNotes, origin.Entry.TimestampUtc);
+        WriteCopies(page, investigationCase.EmailCopies, otherCampaignReports, hideStaff);
+        WriteMeasures(page, investigationCase, withNotes, hideStaff, origin.Entry.TimestampUtc);
         WriteEvidence(page, investigationCase);
         if (withNotes)
         {
@@ -64,7 +66,7 @@ public static class CaseReport
         return Encoding.UTF8.GetBytes(page.ToString());
     }
 
-    private static void WriteHead(StringBuilder page, InvestigationCase c, bool withNotes)
+    private static void WriteHead(StringBuilder page, InvestigationCase c, bool withNotes, bool hideStaff)
     {
         // Somebody has written the title of a case that was entered by hand, for colleagues
         var title = withNotes || c.Source != "Manual" ? c.Title : ReportedEmails.SubjectOf(c) ?? c.CaseId;
@@ -82,11 +84,11 @@ public static class CaseReport
                 "SampleUpload" => c.Reporter is null ? "A file that was uploaded" : "An email that somebody has reported",
                 _ => "Entered by hand"
             }),
-            ("Created", $"{Time(c.CreatedAtUtc)}, {c.CreatedBy}"),
-            ("Assigned to", c.AssignedTo),
+            ("Created", hideStaff ? Time(c.CreatedAtUtc) : $"{Time(c.CreatedAtUtc)}, {c.CreatedBy}"),
+            ("Assigned to", hideStaff ? null : c.AssignedTo),
             ("First closed", withNotes && c.FirstResolution is { } first && first != c.Resolution ? $"{Time(first.ClosedAtUtc)}, {first.ClosedBy} ({first.Classification}{DescribeVerdictAtClose(first)})" : null),
             ("Reopened", withNotes && c.ReopenCount is > 0 and var reopens ? $"{reopens.ToString(CultureInfo.InvariantCulture)} {(reopens == 1 ? "time" : "times")}" : null),
-            ("Closed", c.Resolution is { } closed ? $"{Time(closed.ClosedAtUtc)}, {closed.ClosedBy}" : null)
+            ("Closed", c.Resolution is { } closed ? (hideStaff ? Time(closed.ClosedAtUtc) : $"{Time(closed.ClosedAtUtc)}, {closed.ClosedBy}") : null)
         ]);
         page.Append("</header>\n");
     }
@@ -240,7 +242,7 @@ public static class CaseReport
         }
     }
 
-    private static void WriteCopies(StringBuilder page, EmailCopies? copies, int otherCampaignReports)
+    private static void WriteCopies(StringBuilder page, EmailCopies? copies, int otherCampaignReports, bool hideStaff)
     {
         if (copies is null && otherCampaignReports <= 0)
         {
@@ -268,20 +270,20 @@ public static class CaseReport
             [
                 c.Recipient, c.Subject, c.ReceivedAtUtc is { } received ? Time(received) : null,
                 c.StillThereAtUtc is { } seen ? $"Still in the mailbox on {Time(seen)}, although Defender accepted its removal on {Time(c.RemovedAtUtc!.Value)}"
-                : c.IsRemoved ? $"Removed on {Time(c.RemovedAtUtc!.Value)} by {c.RemovedBy}{(c.IsRemovalUnconfirmed is true ? ", which Defender did not confirm" : string.Empty)}"
-                : c.ReturnedAtUtc is { } returned ? $"Put back on {Time(returned)} by {c.ReturnedBy}"
+                : c.IsRemoved ? $"Removed on {Time(c.RemovedAtUtc!.Value)}{(hideStaff ? string.Empty : $" by {c.RemovedBy}")}{(c.IsRemovalUnconfirmed is true ? ", which Defender did not confirm" : string.Empty)}"
+                : c.ReturnedAtUtc is { } returned ? $"Put back on {Time(returned)}{(hideStaff ? string.Empty : $" by {c.ReturnedBy}")}"
                 : c.Location ?? "In the mailbox"
             ]).ToList(), "sightings");
         }
     }
 
-    private static void WriteMeasures(StringBuilder page, InvestigationCase c, bool withNotes, DateTimeOffset now)
+    private static void WriteMeasures(StringBuilder page, InvestigationCase c, bool withNotes, bool hideStaff, DateTimeOffset now)
     {
         var measures = new List<string>();
         measures.AddRange((c.DefenderBlocks ?? []).Select(b =>
             !b.Succeeded ? $"{CaseExplainer.Defang(b.Value)} could not be blocked in Microsoft Defender."
             : b.RemovedAtUtc is { } removed ? $"{CaseExplainer.Defang(b.Value)} was blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} to {Time(removed)}."
-            : $"{CaseExplainer.Defang(b.Value)} {(b.IsActive(now) ? "is" : "was")} blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} until {Time(b.ExpiresAtUtc)}, by {b.RequestedBy}."));
+            : $"{CaseExplainer.Defang(b.Value)} {(b.IsActive(now) ? "is" : "was")} blocked in Microsoft Defender from {Time(b.RequestedAtUtc)} until {Time(b.ExpiresAtUtc)}{(hideStaff ? string.Empty : $", by {b.RequestedBy}")}."));
         if (c.EmailCopies?.Copies.Where(e => e.IsRemoved).ToList() is { Count: > 0 } removedEmails)
         {
             measures.Add($"Defender was asked to take {removedEmails.Count.ToString(CultureInfo.InvariantCulture)} {(removedEmails.Count == 1 ? "email" : "emails")} out of the mailboxes, last on {Time(removedEmails.Max(e => e.RemovedAtUtc!.Value))}. {(removedEmails.Count == 1 ? "It" : "They")} can be restored.");
@@ -305,20 +307,24 @@ public static class CaseReport
             }
         }
 
-        measures.AddRange(c.Chambers.Where(b => b.Status != ChamberStatus.Failed).Select(DescribeVisit));
+        measures.AddRange(c.Chambers.Where(b => b.Status != ChamberStatus.Failed).Select(chamber => DescribeVisit(chamber, hideStaff)));
         Heading(page, "What was done");
         WriteList(page, measures, $"Nothing was blocked or passed on from NineLives.{(withNotes ? " Measures elsewhere are in the history, if somebody noted them." : string.Empty)}");
     }
 
     /// <summary>To start a browser is not to look at the page, and it can be somebody else who does.</summary>
-    private static string DescribeVisit(DetonationChamber chamber)
+    private static string DescribeVisit(DetonationChamber chamber, bool hideStaff)
     {
-        var started = $"{chamber.CreatedBy} started an isolated {chamber.BrowserName}{(string.IsNullOrEmpty(chamber.TargetUrl) ? string.Empty : $" with {CaseExplainer.Defang(chamber.TargetUrl)}")} on {Time(chamber.CreatedAtUtc)}";
+        var urlPart = string.IsNullOrEmpty(chamber.TargetUrl) ? string.Empty : $" with {CaseExplainer.Defang(chamber.TargetUrl)}";
+        var started = hideStaff
+            ? $"An isolated {chamber.BrowserName}{urlPart} was started on {Time(chamber.CreatedAtUtc)}"
+            : $"{chamber.CreatedBy} started an isolated {chamber.BrowserName}{urlPart} on {Time(chamber.CreatedAtUtc)}";
         var ended = chamber.BurnedAtUtc is { } end ? $" It ended on {Time(end)}." : string.Empty;
         return chamber.OpenedBy switch
         {
             null => $"{started}.{ended}",
             [] => $"{started}. Nobody opened it.{ended}",
+            var openings when hideStaff => $"{started}. Opened on {string.Join(" and on ", openings.Select(o => Time(o.AtUtc)))}.{ended}",
             var openings => $"{started}. Opened by {string.Join(" and by ", openings.Select(o => $"{o.Person} on {Time(o.AtUtc)}"))}.{ended}"
         };
     }
@@ -331,7 +337,11 @@ public static class CaseReport
             WriteTable(page, ["Address", "Led to", "Verdict", "What was found"], c.PhishingInspections.Select(i => (IReadOnlyList<string?>)
             [
                 CaseExplainer.Defang(i.OriginalUrl), i.FinalUrl is null || i.FinalUrl == i.OriginalUrl ? null : CaseExplainer.Defang(i.FinalUrl),
-                !string.IsNullOrWhiteSpace(i.BlockedReason) ? "Not opened" : i.HttpStatusCode == 0 ? "No answer" : i.Verdict.ToString(), string.Join("\n", i.Findings)
+                !string.IsNullOrWhiteSpace(i.BlockedReason) ? "Not opened"
+                    : i.Verdict is ThreatVerdict.Suspicious or ThreatVerdict.Malicious ? i.Verdict.ToString()
+                    : PhishingInspector.IsPersonalActionSkipped(i) ? "Not opened"
+                    : i.HttpStatusCode == 0 ? "No answer"
+                    : i.Verdict.ToString(), string.Join("\n", i.Findings)
             ]).ToList(), "links");
         }
 
@@ -412,15 +422,18 @@ public static class CaseReport
     private static void WriteOrigin(StringBuilder page, InvestigationCase c, CaseReportOrigin origin, bool withNotes)
     {
         Heading(page, "About this report");
+        var contact = !withNotes && !string.IsNullOrWhiteSpace(origin.ExternalContact)
+            ? origin.ExternalContact.Trim()
+            : origin.ExportedBy;
         if (!withNotes)
         {
-            Paragraph(page, $"The history of the case and the notes of the analysts are left out. Any earlier decisions before reopening and raw hidden HTML text from emails are also left out. To request the complete report, contact {origin.ExportedBy} or the security team and cite case {c.CaseId} and audit ledger entry {origin.Entry.SequenceId.ToString(CultureInfo.InvariantCulture)}.");
+            Paragraph(page, $"The history of the case and the notes of the analysts are left out. Any earlier decisions before reopening and raw hidden HTML text from emails are also left out. To request the complete report, contact {contact} or the security team and cite case {c.CaseId} and audit ledger entry {origin.Entry.SequenceId.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         Paragraph(page, "All times are in UTC. Addresses are written so that nobody opens them by accident: “hxxp” stands for “http”, “mailto[:]” for “mailto:”, and “[.]” for a dot.");
         WriteFacts(page,
         [
-            ("Exported", $"{Time(origin.Entry.TimestampUtc)}, {origin.ExportedBy}"),
+            ("Exported", $"{Time(origin.Entry.TimestampUtc)}, {contact}"),
             ("Entry in the audit ledger", $"{origin.Entry.SequenceId.ToString(CultureInfo.InvariantCulture)}, {origin.Entry.EntryHash}"),
             ("The case in NineLives", $"{origin.PortalUrl.TrimEnd('/')}/cases/{c.CaseId}"),
             ("NineLives", origin.Version)

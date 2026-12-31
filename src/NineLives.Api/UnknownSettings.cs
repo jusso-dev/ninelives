@@ -15,7 +15,7 @@ public static class UnknownSettings
         [NineLivesSecurityOptions.SectionName] =
         [
             "SessionEncryptionKeyBase64", "SessionCookieName", "ChamberCookieName", "SessionTtlMinutes", "AdminSessionTtlMinutes", "RequireHttpsCookies", "RequireAuthForMetrics", "MetricsToken", "BlockListToken", "TrustedProxyCidrs",
-            "EnableDevBootstrapAuth", "ApiKeys", "RateLimitRequestsPerMinute", "MaxSampleSizeBytes", "AllowedOutboundWebPorts"
+            "EnableDevBootstrapAuth", "ApiKeys", "RateLimitRequestsPerMinute", "MaxSampleSizeBytes", "AllowedOutboundWebPorts", "ExternalReportContact", "MutedReporters"
         ],
         [Saml2Options.SectionName] =
         [
@@ -43,7 +43,7 @@ public static class UnknownSettings
         [StorageOptions.SectionName] = ["SqliteConnectionString", "AuditLogExportPath", "RetentionDays", "DeleteClosedCasesAfterDays"]
     };
 
-    public static readonly IReadOnlyCollection<string> Lists = ["TrustedProxyCidrs", "ApiKeys", "AllowedOutboundWebPorts", "IdpSigningCertificatesPem", "RoleAttributeNames", "GroupToRoleMap", "DefaultEngines", "ProtectedDomains"];
+    public static readonly IReadOnlyCollection<string> Lists = ["TrustedProxyCidrs", "ApiKeys", "AllowedOutboundWebPorts", "MutedReporters", "IdpSigningCertificatesPem", "RoleAttributeNames", "GroupToRoleMap", "DefaultEngines", "ProtectedDomains"];
 
     private static readonly string[] NamesOfApiKey = ["Name", "Secret", "Roles", "Permissions"];
 

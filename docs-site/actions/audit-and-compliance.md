@@ -116,6 +116,7 @@ The role in an entry has all roles that the person had at that moment, for examp
 | **Threat Intel** | `cyberbro.live_ui.analyze` | `Success` / `Failed` / `Degraded` | Analyst submitted indicators through the Cyberbro pass-through route `POST /analyze`, recording the upstream outcome, body size, and up to 50 sanitized/defanged indicators across the submitted payload (including form-encoded fields). |
 | **Threat Intel** | `cyberbro.live_ui.export` | `Success` / `Failed` / `Degraded` | Analyst exported or downloaded threat-intelligence results through the Cyberbro pass-through routes `GET /export/{analysisId}` or `GET /api/results/{analysisId}`, recording the upstream outcome. |
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
+| **Static Malware** | `sample.reporter_muted` | `Refused` | An email upload was refused (`400 ReporterMuted`) because its reporter or sender address is currently listed in `Security:MutedReporters`. |
 | **Chambers** | `chamber.launch` | `Success` / `Failed` | An isolated browser was started, with the address that it opened, or could not be started, with the reason. |
 | **Chambers** | `chamber.launch.blocked_ssrf` | `Denied` | A chamber was asked to open an address inside a network. |
 | **Chambers** | `chamber.launch.blocked` | `Denied` | A legacy Neko chamber launch was refused (`503 SandboxNotIsolated`) because the host `INPUT`/`DOCKER-USER` firewall probe did not pass and `Neko:AllowUnverifiedFirewall` is `false`. |

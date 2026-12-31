@@ -13,6 +13,12 @@ namespace NineLives.Core.Services;
 
 public sealed class PhishingInspector : IPhishingInspector
 {
+    internal const string PersonalActionNotice = "looks like a personal one-click action";
+
+    /// <summary>True when a URL was deliberately skipped as a personal one-click action link rather than failing to answer.</summary>
+    public static bool IsPersonalActionSkipped(PhishingInspectionResult result) =>
+        result.Findings.Any(f => f.Contains(PersonalActionNotice, StringComparison.OrdinalIgnoreCase));
+
     private const int MaxRedirects = 8;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
@@ -468,6 +474,38 @@ public sealed class PhishingInspector : IPhishingInspector
                 BlockedReason: reason);
         }
 
+        // Personal one-click state-changing links (unsubscribe, workflow approval, password reset, meeting RSVP) carrying
+        // a query token/parameter or path token are never fetched automatically so NineLives does not act in the
+        // recipient's name or burn a single-use token. URL heuristics still run and Benign is lifted to Unknown.
+        if (Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsedInitial) && IsPersonalActionLink(parsedInitial))
+        {
+            findings.Add($"The link {PersonalActionNotice} (unsubscribe, approval, password reset, or meeting reply), so it was not opened automatically and what is there {AnalysisGap.Marker}.");
+            var actionHeuristics = EvaluateHeuristics(
+                url,
+                finalUrl: null,
+                redirectChain,
+                tlsState,
+                inspectedAt,
+                findings,
+                isBlocked: false);
+
+            return new PhishingInspectionResult(
+                OriginalUrl: url,
+                FinalUrl: null,
+                RedirectChain: redirectChain,
+                ResolvedIpAddresses: resolvedIps,
+                TlsSubject: null,
+                TlsIssuer: null,
+                TlsValidFromUtc: null,
+                TlsValidToUtc: null,
+                IsPunycode: actionHeuristics.IsPunycode,
+                HttpStatusCode: 0,
+                Findings: findings,
+                RiskScore: actionHeuristics.RiskScore,
+                Verdict: WithoutResponse(actionHeuristics.Verdict),
+                InspectedAtUtc: inspectedAt);
+        }
+
         // Track the proxy endpoint for the active hop only (never across redirects) so a later hop that bypasses
         // the proxy cannot match an earlier hop's proxy host:port and skip connection-time SSRF validation.
         (string Host, int Port)? activeHopProxy = null;
@@ -598,6 +636,14 @@ public sealed class PhishingInspector : IPhishingInspector
                     }
 
                     var nextUrl = nextUri.AbsoluteUri;
+                    if (IsPersonalActionLink(nextUri))
+                    {
+                        finalUrl = nextUrl;
+                        redirectChain.Add(nextUrl);
+                        findings.Add($"Redirect hop {hop + 1} {PersonalActionNotice} (unsubscribe, approval, password reset, or meeting reply), so it was not opened automatically and the destination page {AnalysisGap.Marker}.");
+                        break;
+                    }
+
                     if (visited.Contains(visit.PlaceOf(nextUrl)) || (!isRedirect && nextUrl == currentUrl && visit.IsReload(nextUrl)))
                     {
                         if (!isRedirect && string.Equals(nextUrl, currentUrl, StringComparison.Ordinal))
@@ -676,6 +722,76 @@ public sealed class PhishingInspector : IPhishingInspector
             BlockedReason: blockedReason,
             Download: page?.Download);
     }
+
+    /// <summary>
+    /// True when a URL points to a personal one-click state-changing endpoint (unsubscribe/opt-out, workflow approval,
+    /// password reset/magic link, email verification, or meeting RSVP) carrying either query parameters or an embedded
+    /// path token so an automatic GET could act in the recipient's name or consume a single-use token.
+    /// </summary>
+    internal static bool IsPersonalActionLink(Uri uri)
+    {
+        var hasQuery = !string.IsNullOrEmpty(uri.Query) && uri.Query != "?";
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var seg = segments[i].ToLowerInvariant();
+            if (!PersonalActionPathSegments.Contains(seg))
+            {
+                continue;
+            }
+
+            if (hasQuery)
+            {
+                return true;
+            }
+
+            // Catch path-token endpoints such as /reset-password/<token> or /unsubscribe/<token> (long opaque token segment).
+            if (i + 1 < segments.Length && LooksLikePathToken(segments[i + 1]))
+            {
+                return true;
+            }
+        }
+
+        if (!hasQuery)
+        {
+            return false;
+        }
+
+        foreach (var part in uri.Query.TrimStart('?').Split(['&', ';'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = part.IndexOf('=');
+            if (eq <= 0)
+            {
+                continue;
+            }
+
+            var key = part[..eq].Trim().TrimStart('?').ToLowerInvariant();
+            var value = part[(eq + 1)..].Trim().ToLowerInvariant();
+            if (key is "action" or "cmd" or "op" && value is "unsubscribe" or "optout" or "opt-out" or "approve" or "reject" or "decline" or "accept" or "cancel" or "revoke" or "reset" or "confirm")
+            {
+                return true;
+            }
+
+            if (key is "response" or "rsvp" && value is "accept" or "decline" or "tentative" or "yes" or "no")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool LooksLikePathToken(string segment) =>
+        segment.Length >= 12 &&
+        !segment.Contains('.', StringComparison.Ordinal) &&
+        segment.Any(char.IsAsciiDigit);
+
+    private static readonly FrozenSet<string> PersonalActionPathSegments = FrozenSet.ToFrozenSet(
+    [
+        "unsubscribe", "opt-out", "optout", "approve", "approval", "reject", "decline",
+        "reset-password", "password-reset", "resetpassword", "forgot-password", "magic-link",
+        "confirm-email", "verify-email", "email-confirm", "rsvp"
+    ], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// True for private addresses, for names that nobody can register, and for servers of the organisation. Not for the service

@@ -144,7 +144,7 @@ public static partial class Redactor
     private static partial Regex AuthSchemeTokenRegex();
 
     [GeneratedRegex(
-        @"(?i)([""']?(?:api[_-]?key|x-api-key|secret|password|passwd|pwd|client_secret|access_token|refresh_token|id_token|session[_-]?token|auth[_-]?token|(?<![a-z0-9_-])token|(?<![a-z0-9_-])sig|(?<![a-z0-9_-])jwt|authorization|webhook[_-]?secret)[""']?\s*[:=]\s*)(?:""[^""]*""|'[^']*'|[^\s,&;]+)",
+        @"(?i)((?:[""']?(?:api[_-]?key|x-api-key|secret|password|passwd|pwd|client_secret|access[_-]?token|refresh[_-]?token|id[_-]?token|session[_-]?token|auth[_-]?token|reset[_-]?token|verify[_-]?token|(?<![a-z0-9_-])token|(?<![a-z0-9_-])sig|(?<![a-z0-9_-])jwt|authorization|webhook[_-]?secret)[""']?\s*[:=]\s*)|(?:(?<![a-z0-9_-])(?:code|key)\s*=\s*))(?:""[^""]*""|'[^']*'|[^\s,&;]+)",
         RegexOptions.CultureInvariant)]
     private static partial Regex KeyValueSecretRegex();
 

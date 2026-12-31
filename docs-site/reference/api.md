@@ -21,7 +21,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `error` | Status | What a client can do |
 | :--- | :--- | :--- |
 | `InvalidRequest`, `ValidationError`, `InvalidPayload`, `SampleTooLarge`, `UnsupportedMediaType`, `MethodNotAllowed`, `InvalidPath` | `400`, `405`, `413`, `415` | Correct the request. The message says what is wrong with it. |
-| `ChamberLaunchRejected`, `PolicyViolation` | `400` | Nothing. The rules do not allow it, for example an address inside a network. |
+| `ChamberLaunchRejected`, `PolicyViolation`, `ReporterMuted` | `400` | Nothing. The rules do not allow it (for example an internal network address, or an email reported by a mailbox currently muted in `Security:MutedReporters` during a compromise/flood). |
 | `Unauthorized`, `SessionEnded`, `Forbidden`, `CsrfValidationFailed`, `SamlValidationFailed` | `401`, `403` | Sign in again (or after an administrator ended your sessions), or ask for the role that the message names. |
 | `NotFound`, `ChamberUnavailable` | `404` | The case or chamber does not exist, or no longer. |
 | `CaseChanged`, `InvalidChamberState` | `409` | Read the case or chamber again and decide anew (for example with an updated `expectedActivityCount`). |
