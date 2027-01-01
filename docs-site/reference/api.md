@@ -27,7 +27,7 @@ Every endpoint is documented below along with its exact required permission, all
 | `CaseChanged`, `InvalidChamberState` | `409` | Read the case or chamber again and decide anew (for example with an updated `expectedActivityCount`). |
 | `CaseClosedByAnalyst` | `409` | **Do not retry in a loop.** A human analyst has closed this case, so an API key cannot alter `status`, `assignedTo`, `severity`, `classification`, `isReporterAnswered`, or `maliciousIndicators`. If your script needs to record its result, send a note-only `PATCH` (`{ "comment": "..." }`). |
 | `ReviewChanged` | `409` | Refresh **System** and review the current emergency sign-in. The earlier entry is no longer awaiting acknowledgement. |
-| `SessionChanged` | `409` | Nothing was changed. The header `X-NineLives-Person` named somebody else than the session. The console sends it, because all tabs of a browser share one session. |
+| `SessionChanged` | `409` | Nothing was changed. The header `X-NineLives-Person` named somebody else than the session. Tabs in a browser profile share one session. On detecting a mismatch the console stops new requests from the old page and reloads. Check the active account and current case before resubmitting. See [account changes](/getting-started/authentication#when-another-account-signs-in). |
 | `CaseInUse` | `409` | Undo what the message names, then delete the case. |
 | `ChamberQuarantined` | `423` | Wait until an administrator releases it. |
 | `RateLimitExceeded`, `Busy`, `ChamberLimitReached` | `429`, `503` | Repeat the request after the seconds in `Retry-After`. |

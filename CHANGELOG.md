@@ -4,6 +4,8 @@ What changes for the people who run NineLives, use its API or act on its verdict
 
 ## Unreleased
 
+- **Account changes across tabs** now stop pending console actions during reload. Previously a case could change under the new account despite the warning. Reload all open tabs after upgrading. No settings or permissions change.
+
 - **End Sessions** stays degraded for outstanding launches without a provider ID, including on repeat calls. Failed rows and linked cases show who verified removal, when and under which incident ID. A late update preserves that confirmation. The original warning stays open across table refreshes. Cleanup age includes the first wait for the provider. A Sentinel retry can launch a replacement when every previous chamber failed and all attempts are resolved.
 
 - **Overview** counts unconfirmed workspaces across retained history. **Detonation chambers** shows owner, age, expiry and the next check. Signed-in administrators can record an incident reference after independently verifying a missing-ID launch. Case deletion and retention wait for that check. Existing failures with a chamber search hint appear on upgrade. A new ledger index is created automatically. Reload console tabs. No new settings or permissions.

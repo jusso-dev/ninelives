@@ -163,3 +163,35 @@ test('Ending access ignores an earlier session’s delayed activity failure afte
   await expect(page.locator('#accountPopover')).toBeVisible();
   await expect(page.locator('#toastRegion')).not.toContainText('Activity could not be recorded');
 });
+
+test('A pending account change stops actions from the previous tab until reload', async ({ page }) => {
+  await signIn(page, 'analyst@shift.example', ENTRA_GROUPS.SOC_ANALYST);
+  const created = await page.request.post('/api/v1/cases', {
+    headers, data: { title: 'Handover', rawInput: 'text', runCyberbro: false }
+  });
+  const path = '/cases/' + (await created.json()).caseId;
+  await page.goto(path);
+  await expect(page.getByTestId('case-take-btn')).toBeVisible();
+  const next = await page.context().newPage();
+  await signIn(next, 'lead@shift.example', ENTRA_GROUPS.PLATFORM_ADMIN);
+  await page.bringToFront();
+
+  // Exercise a queued action while the old page still owns the controls.
+  await page.evaluate(() => {
+    window.addEventListener('beforeunload', () => {
+      const calls: string[] = [];
+      const send = window.fetch;
+      window.fetch = (input, options) => {
+        calls.push(options?.method || 'GET');
+        return send(input, options);
+      };
+      document.querySelector<HTMLButtonElement>('[data-testid="case-take-btn"]')!.click();
+      sessionStorage.setItem('outgoingCalls', JSON.stringify(calls));
+    }, { once: true });
+  });
+  await page.keyboard.press('Shift');
+  await expect(page.locator('#authPill')).toHaveText('lead@shift.example');
+  expect(await page.evaluate(() => sessionStorage.getItem('outgoingCalls'))).toBe('[]');
+  const stored = await page.request.get('/api/v1' + path);
+  expect((await stored.json()).status).toBe('Open');
+});

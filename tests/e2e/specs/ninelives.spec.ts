@@ -1372,16 +1372,19 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
   test('Journey 14 — Analyst Takes, Annotates and Closes a Case, and an Expired Session Is Obvious', async ({ page }) => {
     const analyst = { email: 'case.owner@contoso.com', displayName: 'Case Owner', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST] };
     await loginViaSamlPost(page, E2E_BASE_URL, analyst);
-    const title = 'Supplier invoice lure';
+    // The server keeps the earlier cases when Playwright retries a journey.
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const title = 'Supplier invoice lure ' + suffix;
+    const domain = 'supplier-invoice-' + suffix;
     await page.request.post('/api/v1/cases', {
       headers: { 'X-Requested-With': 'NineLives' },
-      data: { title, rawInput: 'https://supplier-invoice.sbs/pay', severity: 'High', runCyberbro: false, runPhishingInspection: false }
+      data: { title, rawInput: `https://${domain}.sbs/pay`, severity: 'High', runCyberbro: false, runPhishingInspection: false }
     });
 
     // Search covers indicators, including ones pasted defanged
     const row = page.getByTestId('cases-body').locator('tr', { hasText: title });
     await openWorkspace(page, 'casesCard');
-    await page.fill('#caseFilter', 'supplier-invoice[.]sbs');
+    await page.fill('#caseFilter', domain + '[.]sbs');
     await expect(row).toContainText('Unassigned');
     await expect(page.getByTestId('cases-body').locator('tr')).toHaveCount(1);
     await row.getByTestId('inspect-case-btn').click();
@@ -1415,7 +1418,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(bad).toBeChecked();
     await closeForm.getByTestId('case-close-confirm-btn').click();
     await expect(drawer.getByTestId('case-resolution')).toContainText('Credential phishing, two users reset.');
-    await expect(drawer.getByTestId('named-indicators')).toHaveText('hxxps://supplier-invoice[.]sbs/pay');
+    await expect(drawer.getByTestId('named-indicators')).toHaveText('hxxps://' + domain + '[.]sbs/pay');
     await expect(page.locator('#caseResolutionHeading')).toBeFocused();
 
     // Closed cases leave the active queue and stay findable
@@ -1486,7 +1489,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.keyboard.press('Escape');
     await openWorkspace(page, 'overviewView');
     await page.click('#refreshAllBtn');
-    const change = page.getByTestId('changes-list').locator('li', { hasText: 'Closed as false positive' });
+    const change = page.getByTestId('changes-list').locator('li', { hasText: title }).filter({ hasText: 'Closed as false positive' });
     await expect(change).toContainText('second.opinion@contoso.com');
     await expect(page.locator('#navChangesCount')).toBeVisible();
     await change.getByRole('button').click();
@@ -1506,6 +1509,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(page.locator('#toastRegion')).toContainText('This browser is now signed in as case.admin@contoso.com. Nothing was changed.');
     await expect(drawer.getByTestId('case-resolution')).toContainText('Harmless.');
     await expect(page.locator('#authPill')).toContainText('case.admin@contoso.com');
+    const afterSwitch = await page.request.get(`/api/v1/cases/${created.caseId}`);
+    expect((await afterSwitch.json()).status).toBe('Closed');
+    if (process.env.NL_CAPTURE) await page.locator('#toastRegion .toast').filter({ hasText: 'Nothing was changed' }).screenshot({ path: process.env.NL_CAPTURE + '/40-account-change.png' });
   });
 
   test('Journey 15 — A Reported Phishing Email Becomes a Case With Its Links and Attachments', async ({ page }) => {

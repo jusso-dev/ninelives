@@ -32,6 +32,19 @@ NineLives refuses to start in production when the form for developers is switche
 
 Successful SAML sign-ins are recorded as `saml.acs.authenticated`. Assertion refusals use `saml.acs.rejected` with a reason. NineLives samples repeated refusals per action over one-hour windows. For unauthenticated requests the counter uses the source network. For authenticated permission denials it uses the actor and required permission. Each counter records attempts 1–20, then 100, 1,000 and subsequent powers of ten. Once 10,000 groups are active, new groups share an overflow counter per action. Even the first refusal from a new source can go unrecorded. Use proxy logs to count all requests. [Entra ID and SAML](/integrations/saml-entra-id) explains the setup and what to do when it does not work.
 
+## When another account signs in
+
+Tabs in the same browser profile share the NineLives sign-in. This applies to every console role. Use separate browser profiles for concurrent accounts.
+
+1. Before changing accounts, save your work and sign out. Check the address at the top right after signing in again.
+2. If a tab detects a different account, its controls stop responding while it reloads. NineLives shows the new address in a warning. The tab discards pending actions instead of replaying them.
+3. Check the account and the case’s **Activity** before continuing. The warning covers the refused request. Work already accepted by the server may have completed. If the wrong account is active, sign out and sign back in with the intended account.
+4. If the tab stays inactive, check connectivity and reload it manually. If the change was unexpected, tell your administrator the time and case ID so they can check the sign-in and case history.
+
+![Account change warning after the console reloads](/screenshots/40-account-change.png)
+
+This protection has no settings or role changes. After upgrading, reload all open console tabs to use the updated code.
+
 ## See your own session
 
 Choose your address at the top right. **Idle lock** is the maximum gap between recorded interactions. **Latest end (UTC)** is the absolute end set at sign-in. An administrator can end access earlier.

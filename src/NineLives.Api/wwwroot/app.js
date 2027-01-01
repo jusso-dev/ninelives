@@ -68,6 +68,7 @@
   let lastDevBootstrapEnabled = false;
   let linkedCaseIdOwner = null;
   let isSigningOut = false;
+  let accountReload = null;
   let cachedChambers = [];
   let cachedCases = [];
   let caseQueue = { total: 0, verdictCounts: {} };
@@ -376,6 +377,8 @@
   const fetchOrExplain = (url, options) => fetch(url, options).catch(() => { throw new Error("NineLives does not answer. Check your connection and try again."); });
 
   async function apiFetch(url, options = {}) {
+    // An activity response can start a reload before the same interaction reaches its button.
+    if (accountReload) return accountReload;
     const person = currentPrincipal;
     const { headers: customHeaders, onSuccess, ...restOptions } = options;
     const response = await fetchOrExplain(url, {
@@ -389,6 +392,7 @@
       }
     });
     const text = await response.text();
+    if (accountReload) return accountReload;
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
     if (response.status === 401 && person && currentPrincipal === person && !isSigningOut) {
@@ -398,10 +402,12 @@
     if (json?.error === "SessionChanged" && currentPrincipal === person) {
       // Somebody has signed in with another account in another tab, and this page still shows the old name
       try { window.sessionStorage.setItem("ninelives:notice", json.message); } catch { /* The page shows the other name anyway */ }
+      // Stop both queued requests and their continuations until the replacement document takes over.
+      accountReload = new Promise(() => {});
+      document.body.inert = true;
       currentPrincipal = null;
       window.location.reload();
-      // Whoever has asked must not go on with a page that ends now
-      return new Promise(() => {});
+      return accountReload;
     }
     if (!response.ok) {
       const error = new Error((json && (json.message || json.error)) || `HTTP ${response.status}`);
@@ -7396,7 +7402,9 @@
   // A download has no header that could name the person of the page, so ask before
   document.addEventListener("click", async (evt) => {
     const link = evt.target.closest?.('a[href^="/api/"]');
-    if (!link || !currentPrincipal || link.dataset.isChecked) return;
+    if (!link) return;
+    if (accountReload) return evt.preventDefault();
+    if (!currentPrincipal || link.dataset.isChecked) return;
     evt.preventDefault();
     try { await apiFetch("/api/v1/auth/status"); } catch { /* The download says what is wrong */ }
     link.dataset.isChecked = "true";

@@ -1,5 +1,9 @@
 # Verification evidence
 
+## Changing accounts in another tab
+
+On 2 January 2027 AEDT, a Firefox CI trace showed a synthetic case reopened under the second account despite the account-change warning. A local regression reproduced the unexpected update request. With the fix, we checked that an action queued when the old page was unloading sent no update and verified the stored case remained open in Chromium, Firefox and WebKit. The separate closed-case journey verified the new account, warning, original finding and stored **Closed** status. We repeated both journeys twice in Firefox on the same database using distinct case data. These checks used a local test identity provider and synthetic accounts.
+
 ## Unconfirmed workspaces
 
 On 2 January 2027 AEDT we followed the [provider check procedure](/actions/detonation-chambers#unconfirmed-workspaces) in a local Chromium session against a managed Release build and a disposable SQLite database. We seeded a missing-ID launch, a pending removal and a quarantine warning. Overview showed three and the oldest age. We cancelled the first entry, recorded a synthetic incident reference on the second attempt, saw two rows remain and verified the administrator in `chamber.end_confirmed`. The screenshots use these synthetic records.
