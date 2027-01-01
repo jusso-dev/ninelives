@@ -93,7 +93,7 @@ Use this list at shift handover, after **End Sessions** and after a provider out
 
 | Next step | What to check |
 | --- | --- |
-| **Verify termination** | NineLives blocks access and requests destruction. Age starts at the first end request. The failure count tracks unsuccessful attempts. The worker retries known IDs on its 30-second sweep. Choose **Terminating** in the status filter to find recent rows. Check provider availability, permissions and actual removal. A successful provider response clears the row. |
+| **Verify termination** | NineLives blocks access and requests destruction. Age starts at the first end request, including time spent waiting for the provider to clean up a failed launch. Retries keep that time. The failure count tracks unsuccessful attempts. The worker retries known IDs on its 30-second sweep. Choose **Terminating** in the status filter to find recent rows. Check provider availability, permissions and actual removal. A successful provider response clears the row. |
 | **Verify containment** | Age starts when the chamber was quarantined. Read the warning in the chamber history. A failed hold is retried. A session may instead be held after an unsuccessful termination request. Follow [quarantine recovery](/actions/workspace-quarantine) and confirm containment before any release. |
 | **No provider ID** | Age starts when the launch was recorded as failed. The provider may have started a session. Search for the exact identifier shown, including `NINELIVES_CHAMBER_ID=` in Kasm. Do not launch a replacement until you have reconciled the first attempt. |
 
@@ -107,10 +107,12 @@ Only a signed-in `PlatformAdmin` with `chambers:quarantine` can record this chec
 
    ![Three outstanding workspaces and a provider check for a launch without an ID](/screenshots/37-unconfirmed-workspaces.png)
 
-4. In **Detonation chambers**, find the failed row. Check the administrator, UTC time and incident ID. Expand **Original launch report** to see the warning as it appeared before the check. For a linked case, open its ID and select **Evidence** for the same record or **Activity** for the history entry. Standalone chambers have no case history. If the row has left recent history, use the ledger.
+4. In **Detonation chambers**, find the failed row. Check the administrator, UTC time and incident ID. Expand **Original launch report** to see the warning as it appeared before the check. It stays open on refresh while that row remains in the table. For a linked case, open its ID and select **Evidence** for the same record or **Activity** for the history entry. Standalone chambers have no case history. If the row has left recent history, use the ledger.
 5. After a cutoff, repeat **End Sessions** for the exact sign-in address. Each unresolved launch by that person counts once even if it failed before the first cutoff. The count falls when you record the check or automatic cleanup succeeds. Check for other outstanding workspaces before closing the incident.
 
 ![Failed chamber with the recorded provider check, UTC time, incident ID and original report](/screenshots/38-provider-check.png)
+
+![After a refresh, the original report remains expanded for INC-42 while the new row above stays closed](/screenshots/39-expanded-report.png)
 
 Recording a check makes no provider request. A [Sentinel retry](/integrations/sentinel-soar#retries) with automatic launch enabled can now start a replacement if every earlier attempt failed and none remains uncertain.
 

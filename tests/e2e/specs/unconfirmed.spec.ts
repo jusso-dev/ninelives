@@ -17,7 +17,9 @@ test('Unconfirmed workspaces stay visible outside recent history and require an 
     { ...common, chamberId: 'chm-71b990500a81', status: 'Terminating', sinceUtc: '2027-01-02T04:15:00Z' }
   ];
   let offline = false;
-  await page.route('**/api/v1/chambers?limit=*', route => route.fulfill({ json: [{
+  const other = { ...lost, chamberId: 'chm-63528fb4732a', createdBy: lost.owner, browserProfile: 'Firefox',
+    burnedAtUtc: lost.sinceUtc, burnReason: 'Earlier warning', endConfirmation: { actor: 'lead@shift.example', atUtc: '2027-01-02T04:28:00Z', reference: 'INC-43' } };
+  await page.route('**/api/v1/chambers?limit=*', route => route.fulfill({ json: [...(offline ? [other] : []), {
     ...lost, createdBy: lost.owner, browserProfile: 'Firefox', burnedAtUtc: lost.sinceUtc,
     burnReason: 'Look for NINELIVES_CHAMBER_ID=' + lost.chamberId,
     endConfirmation: items.includes(lost) ? null : { actor: 'lead@shift.example', atUtc: '2027-01-02T04:25:00Z', reference: 'INC-42' }
@@ -67,9 +69,16 @@ test('Unconfirmed workspaces stay visible outside recent history and require an 
   await page.click('#refreshAllBtn');
   await expect(page.locator('#pendingNotice')).toBeVisible();
   await expect(page.locator('#pendingCount')).toHaveText('–');
+  await expect(page.locator('#chambersBody')).toContainText(other.chamberId);
+  await expect(page.getByText('Earlier warning')).toBeHidden();
+  await expect(reason).toBeVisible();
   offline = false;
   items = [];
   await page.click('#refreshAllBtn');
   await expect(panel).toBeHidden();
+  await expect(page.locator('#chambersBody')).not.toContainText(other.chamberId);
+  await expect(reason).toBeVisible();
   await expect(page.locator('#pendingCount')).toHaveText('0');
+  await row.getByText('Original launch report').click();
+  await expect(reason).toBeHidden();
 });

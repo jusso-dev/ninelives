@@ -4582,12 +4582,13 @@
     return undefined;
   }
 
-  function appendEndConfirmation(parent, ch) {
+  function appendEndConfirmation(parent, ch, expanded = false) {
     const check = ch.endConfirmation;
     const action = check.reference ? "Provider check recorded" : "Leftover session ended";
     parent.appendChild(createCellNote(`${action} by ${check.actor} on ${formatMinute(check.atUtc)}${check.reference ? " · " + check.reference : ""}`));
     if (ch.burnReason) {
       const original = document.createElement("details");
+      original.open = expanded;
       original.append(Object.assign(document.createElement("summary"), { textContent: "Original launch report" }), createCellNote(ch.burnReason));
       parent.appendChild(original);
     }
@@ -4615,6 +4616,7 @@
     const rowOf = (id) => tbody.querySelector(`[data-chamber="${id}"]`);
     const hovered = tbody.querySelector("[data-chamber]:hover")?.dataset.chamber;
     const hoveredAt = hovered && rowOf(hovered).getBoundingClientRect().top;
+    const expandedReports = new Set([...tbody.querySelectorAll("details[open]")].map(report => report.closest("tr").dataset.chamber));
 
     tbody.replaceChildren();
     if (!visible.length) {
@@ -4674,7 +4676,7 @@
         warning.textContent = ch.quarantineWarning;
         statusTd.appendChild(warning);
       }
-      if (ch.endConfirmation) appendEndConfirmation(statusTd, ch);
+      if (ch.endConfirmation) appendEndConfirmation(statusTd, ch, expandedReports.has(ch.chamberId));
       else if (["Burned", "Failed"].includes(ch.status)) statusTd.appendChild(createCellNote([ch.burnReason?.replace(/\.$/, ""), ch.status === "Burned" && ch.burnedBy && `by ${ch.burnedBy}`].filter(Boolean).join(ch.burnReason === "Ended by hand" ? " " : ", ")));
 
       const actionTd = document.createElement("td");
@@ -4700,7 +4702,7 @@
     if (hovered && Math.abs((rowOf(hovered)?.getBoundingClientRect().top ?? Infinity) - hoveredAt) > 2) chambersMovedAt = performance.now();
     if (focused && !document.activeElement?.closest?.("#chambersBody")) {
       const row = (confirm && tbody.querySelector(`[data-confirm="${confirm}"]`)) || rowOf(focusedRow);
-      const same = [...row?.querySelectorAll("button, input") || []].find((button) => (focused.dataset.testid ? button.dataset.testid === focused.dataset.testid : button.textContent === focused.textContent));
+      const same = [...row?.querySelectorAll("button, input, summary") || []].find((button) => (focused.dataset.testid ? button.dataset.testid === focused.dataset.testid : button.textContent === focused.textContent));
       (same || row?.querySelector(".btn-group button, button") || el("workspaceTitle")).focus({ preventScroll: true });
     }
   }

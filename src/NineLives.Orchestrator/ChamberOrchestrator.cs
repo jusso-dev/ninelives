@@ -372,12 +372,13 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
     private async Task FailLaunchAsync(DetonationChamber chamber, AuditActor actor, Exception failure, bool mayRun)
     {
         var reason = failure is OperationCanceledException ? "The caller stopped waiting." : failure.Message;
+        var requestedAt = DateTimeOffset.UtcNow;
         var isGone = !mayRun || IsSimulated(chamber) || (chamber.ContainerId.Length > 0 && await TryEndAsync(chamber).ConfigureAwait(false));
         try
         {
             if (!isGone && chamber.ContainerId.Length > 0)
             {
-                await KeepEndingAsync(chamber, reason, actor, isRetry: false).ConfigureAwait(false);
+                await KeepEndingAsync(chamber with { EndRequestedAtUtc = requestedAt }, reason, actor, isRetry: false).ConfigureAwait(false);
             }
             else
             {
@@ -584,7 +585,6 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             Status = ChamberStatus.Terminating,
             AccessUrl = string.Empty,
             BurnReason = reason,
-            EndRequestedAtUtc = isRetry ? chamber.EndRequestedAtUtc : chamber.EndRequestedAtUtc ?? DateTimeOffset.UtcNow,
             EndFailures = isRetry ? chamber.EndFailures + 1 : 1
         }).ConfigureAwait(false);
 

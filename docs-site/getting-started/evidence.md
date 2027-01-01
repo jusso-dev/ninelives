@@ -9,11 +9,11 @@ We also created a case in the running console’s API and seeded a lost launch a
 Separate tests covered the following paths.
 
 - A missing-ID launch before or during cutoff kept `session.end` degraded across repeats, including a non-ASCII case variant of the owner. A different owner’s pending check did not keep this person’s cutoff degraded.
-- A simulated Kasm timeout blocked a duplicate Sentinel launch. After either an administrator check or a successful leftover burn, the next delivery started one replacement. A further delivery reused it.
-
+- A simulated Kasm timeout blocked a duplicate Sentinel launch. After either an administrator check or a successful leftover burn, the next delivery started one replacement. A delayed case sync carrying the unconfirmed launch after either resolution preserved the check. A further delivery reused the replacement.
+- A failed launch with a known ID measured cleanup from before the provider received the first deletion request. A failed retry preserved that time and raised the failure count to two.
 - A provider stand-in refused removal twice, then accepted it. The first request time stayed fixed, the failure count increased and the row cleared. A definite launch rejection stayed out of the list. A lost response and an interrupted launch appeared.
 - With the recent list limited to one newer item, two older unresolved failures remained visible and survived retention. Case deletion was blocked until reconciliation. Concurrent confirmations wrote one ledger entry. The second request returned 409. A viewer could read the list but could not record a check.
-- Chromium, Firefox and WebKit used controlled list responses to test the count, viewer and administrator controls, cancellation, refresh while typing, a failed refresh and recovery to a verified empty list. The failed refresh showed an unavailable count.
+- Chromium, Firefox and WebKit used controlled list responses to test the count, viewer and administrator controls, cancellation, refresh while typing, a failed refresh and recovery to a verified empty list. The failed refresh showed an unavailable count. With the original launch report open, we inserted a different row above it and refreshed. Only the original chamber stayed expanded. Removing the extra row on the next refresh left the report open.
 
 No real provider was contacted. These exercises verify NineLives records and controls. Actual session absence, provider log coverage and the agency's escalation interval require independent verification.
 

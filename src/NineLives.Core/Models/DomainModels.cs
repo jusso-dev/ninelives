@@ -811,10 +811,14 @@ public sealed record InvestigationCase(
     /// <summary>Adds a chamber, or replaces the earlier copy of the same chamber (never duplicating live session URLs into the case record).</summary>
     public InvestigationCase WithChamber(DetonationChamber chamber)
     {
+        var existing = Chambers.FirstOrDefault(c => c.ChamberId == chamber.ChamberId);
+        // Confirmation is final. A delayed launch sync may still carry the earlier, unconfirmed copy.
+        if (existing?.EndConfirmation is not null) return this;
+
         var safe = chamber.WithoutAccessUrl();
         return this with
         {
-            Chambers = Chambers.Any(c => c.ChamberId == safe.ChamberId)
+            Chambers = existing is not null
                 ? Chambers.Select(c => c.ChamberId == safe.ChamberId ? safe : c).ToList()
                 : [.. Chambers, safe]
         };

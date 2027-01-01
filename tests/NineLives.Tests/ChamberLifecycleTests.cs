@@ -125,6 +125,8 @@ public sealed class ChamberLifecycleTests
             Assert.Equal(HttpStatusCode.NoContent, check.StatusCode);
         }
 
+        // The failed launch saved the chamber first. Its case sync can arrive after confirmation.
+        await ChamberCaseLink.SyncAsync(store, lost, NullLogger.Instance);
         var third = await IngestAsync();
         Assert.Null(third.DetonationError);
         var replacement = Assert.Single(third.Case.Chambers, c => c.Status == ChamberStatus.Running);
@@ -193,6 +195,33 @@ public sealed class ChamberLifecycleTests
         Assert.Contains("PollReadyTimeoutSeconds", error.Message);
         Assert.Empty(kasm.Live);
         Assert.Equal(ChamberStatus.Failed, Assert.Single(await store.ListChambersAsync()).Status);
+    }
+
+    [Fact]
+    public async Task FailedLaunch_TracksCleanupFromFirstRequestEvenWhenDeletionFails()
+    {
+        await using var store = await StoreAsync();
+        DateTimeOffset? firstRequest = null;
+        var kasm = new FakeKasm
+        {
+            Status = "starting",
+            DestroyAnswer = () =>
+            {
+                firstRequest ??= DateTimeOffset.UtcNow;
+                return Json("{}", HttpStatusCode.BadGateway);
+            }
+        };
+        using var service = Kasm(store, kasm, readyAfterSeconds: 1);
+
+        await Assert.ThrowsAsync<UpstreamServiceException>(() => Launch(service, Alice));
+        var pending = Assert.Single((await store.UnconfirmedChambersAsync(default)).Items);
+        Assert.NotNull(firstRequest);
+        Assert.NotNull(pending.SinceUtc);
+        Assert.True(pending.SinceUtc <= firstRequest);
+        await service.ReapExpiredChambersAsync();
+        var retried = Assert.Single((await store.UnconfirmedChambersAsync(default)).Items);
+        Assert.Equal(pending.SinceUtc, retried.SinceUtc);
+        Assert.Equal(2, retried.EndFailures);
     }
 
     [Theory]
