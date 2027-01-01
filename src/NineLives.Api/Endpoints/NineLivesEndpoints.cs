@@ -290,81 +290,87 @@ public static partial class NineLivesEndpoints
             }
 
             var person = request.Person?.Trim();
-            if (string.IsNullOrEmpty(person))
+            if (string.IsNullOrEmpty(person) || person.Length > 320 || person.Any(char.IsControl))
             {
-                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Name the person whose sessions are to end, as the list of sessions shows them."));
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", "Enter the exact sign-in address, up to 320 characters."));
             }
 
-            // Once validated, finish revoking sessions, destroying active chambers, and writing the audit entry even if the caller disconnects.
-            var endedAt = clock.GetUtcNow();
-            var ended = new List<string>();
-            foreach (var session in (await sessions.GetSessionsAsync(CancellationToken.None)).Where(s => s.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))
-            {
-                if (await sessions.RevokeSessionAsync(session.SessionId, session.ExpiresAtUtc, CancellationToken.None))
-                {
-                    ended.Add(session.SessionId);
-                }
-            }
-
-            await sessions.RecordSessionsEndedAsync(person, endedAt, CancellationToken.None);
-
-            // Destroy running or starting chambers launched or opened by this person concurrently so a slow upstream deletion cannot delay other chambers.
-            var actor = AuditActor.From(principal!, http.GetClientIp());
-            var chambersEnded = new System.Collections.Concurrent.ConcurrentBag<string>();
-            var chambersFailed = new System.Collections.Concurrent.ConcurrentBag<string>();
-            var chambersManual = new System.Collections.Concurrent.ConcurrentBag<(string ChamberId, string Instruction)>();
-            var activeChambers = await store.ListChambersAsync(activeOnly: true, CancellationToken.None);
-            var targets = activeChambers.Where(c =>
-                c.Status is ChamberStatus.Running or ChamberStatus.Provisioning &&
-                (c.CreatedBy.Equals(person, StringComparison.OrdinalIgnoreCase) ||
-                 (c.OpenedBy ?? []).Any(o => o.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))).ToList();
-
-            await Parallel.ForEachAsync(
-                targets,
-                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = CancellationToken.None },
-                async (chamber, _) =>
-                {
-                    try
-                    {
-                        var result = await orchestrator.BurnActiveChamberAsync(chamber.ChamberId, $"Sessions ended for {person}", actor, CancellationToken.None);
-                        if (result is { Status: ChamberStatus.Burned })
-                        {
-                            chambersEnded.Add(chamber.ChamberId);
-                        }
-                        else if (result is { Status: ChamberStatus.Failed })
-                        {
-                            var instruction = string.IsNullOrWhiteSpace(result.BurnReason)
-                                ? $"Check Kasm/Docker manually for chamber {chamber.ChamberId} and remove any running session."
-                                : result.BurnReason;
-                            chambersManual.Add((chamber.ChamberId, instruction));
-                        }
-                    }
-                    catch (UpstreamServiceException)
-                    {
-                        // BurnActiveChamberAsync already moved the chamber to Terminating (blocking access) and queued reaper retries.
-                        chambersFailed.Add(chamber.ChamberId);
-                    }
-                });
-
-            var endedChambers = chambersEnded.Order(StringComparer.Ordinal).ToList();
-            var failedChambers = chambersFailed.Order(StringComparer.Ordinal).ToList();
-            var manualChambers = chambersManual.OrderBy(x => x.ChamberId, StringComparer.Ordinal).ToList();
-            var manualInstructions = manualChambers.Count > 0 ? manualChambers.Select(x => $"{x.ChamberId}: {x.Instruction}").ToList() : null;
-            var outcome = failedChambers.Count == 0 && manualChambers.Count == 0 ? "Success" : "Degraded";
-
-            await store.AppendAuditAsync(new LedgerEntry(
-                actor, "session.end", "Person", person, outcome,
-                new()
-                {
-                    ["ended"] = ended.Count.ToString(CultureInfo.InvariantCulture),
-                    ["sessions"] = string.Join(", ", ended),
-                    ["chambersEnded"] = endedChambers.Count.ToString(CultureInfo.InvariantCulture),
-                    ["chambersFailed"] = failedChambers.Count.ToString(CultureInfo.InvariantCulture),
-                    ["chambersNeedingManualCleanup"] = manualChambers.Count.ToString(CultureInfo.InvariantCulture),
-                    ["chambers"] = string.Join(", ", endedChambers.Concat(failedChambers).Concat(manualChambers.Select(x => x.ChamberId)))
-                }));
-            return Results.Ok(new EndSessionsResult(person, ended.Count, endedChambers.Count, failedChambers.Count, manualChambers.Count, manualInstructions));
+            return Results.Ok(await EndPersonAsync(person, AuditActor.From(principal!, http.GetClientIp()), sessions, store, orchestrator, clock));
         }).RequirePermission(NineLivesPermissions.AdminSessions);
+    }
+
+    private static async Task<EndSessionsResult> EndPersonAsync(string person, AuditActor actor, ISessionRevocationStore sessions,
+        IAuditAndCaseStore store, INekoChamberOrchestrator orchestrator, TimeProvider clock)
+    {
+        // Once validated, finish revoking sessions, destroying active chambers, and writing the audit entry even if the caller disconnects.
+        var endedAt = clock.GetUtcNow();
+        var ended = new List<string>();
+        var signedIn = await sessions.GetSessionsAsync(CancellationToken.None);
+        // Block every entry point before any individual writes or slow provider calls.
+        await sessions.RecordSessionsEndedAsync(person, endedAt, CancellationToken.None);
+        foreach (var session in signedIn.Where(s => s.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (await sessions.RevokeSessionAsync(session.SessionId, session.ExpiresAtUtc, CancellationToken.None))
+            {
+                ended.Add(session.SessionId);
+            }
+        }
+
+        // Destroy running or starting chambers launched or opened by this person concurrently so a slow upstream deletion cannot delay other chambers.
+        var chambersEnded = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var chambersFailed = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var chambersManual = new System.Collections.Concurrent.ConcurrentBag<(string ChamberId, string Instruction)>();
+        var activeChambers = await store.ListChambersAsync(activeOnly: true, CancellationToken.None);
+        var targets = activeChambers.Where(c =>
+            c.Status is ChamberStatus.Running or ChamberStatus.Provisioning &&
+            (c.CreatedBy.Equals(person, StringComparison.OrdinalIgnoreCase) ||
+             (c.OpenedBy ?? []).Any(o => o.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))).ToList();
+
+        await Parallel.ForEachAsync(
+            targets,
+            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = CancellationToken.None },
+            async (chamber, _) =>
+            {
+                try
+                {
+                    var result = await orchestrator.BurnActiveChamberAsync(chamber.ChamberId, $"Sessions ended for {person}", actor, CancellationToken.None);
+                    if (result is { Status: ChamberStatus.Burned })
+                    {
+                        chambersEnded.Add(chamber.ChamberId);
+                    }
+                    else if (result is { Status: ChamberStatus.Failed })
+                    {
+                        var instruction = string.IsNullOrWhiteSpace(result.BurnReason)
+                            ? $"Check Kasm/Docker manually for chamber {chamber.ChamberId} and remove any running session."
+                            : result.BurnReason;
+                        chambersManual.Add((chamber.ChamberId, instruction));
+                    }
+                }
+                catch (UpstreamServiceException)
+                {
+                    // BurnActiveChamberAsync already moved the chamber to Terminating (blocking access) and queued reaper retries.
+                    chambersFailed.Add(chamber.ChamberId);
+                }
+            });
+
+        var endedChambers = chambersEnded.Order(StringComparer.Ordinal).ToList();
+        var failedChambers = chambersFailed.Order(StringComparer.Ordinal).ToList();
+        var manualChambers = chambersManual.OrderBy(x => x.ChamberId, StringComparer.Ordinal).ToList();
+        var manualInstructions = manualChambers.Count > 0 ? manualChambers.Select(x => $"{x.ChamberId}: {x.Instruction}").ToList() : null;
+        var outcome = failedChambers.Count == 0 && manualChambers.Count == 0 ? "Success" : "Degraded";
+
+        await store.AppendAuditAsync(new LedgerEntry(
+            actor, "session.end", "Person", person, outcome,
+            new()
+            {
+                ["ended"] = ended.Count.ToString(CultureInfo.InvariantCulture),
+                ["sessions"] = string.Join(", ", ended),
+                ["chambersEnded"] = endedChambers.Count.ToString(CultureInfo.InvariantCulture),
+                ["chambersFailed"] = failedChambers.Count.ToString(CultureInfo.InvariantCulture),
+                ["chambersNeedingManualCleanup"] = manualChambers.Count.ToString(CultureInfo.InvariantCulture),
+                ["chambers"] = string.Join(", ", endedChambers.Concat(failedChambers).Concat(manualChambers.Select(x => x.ChamberId)))
+            }));
+        return new EndSessionsResult(person, ended.Count, endedChambers.Count, failedChambers.Count, manualChambers.Count, manualInstructions);
     }
 
     /// <summary>

@@ -1,5 +1,26 @@
 # Verification evidence
 
+## Ending access
+
+On 2 January 2027 AEDT we followed the [leaver procedure](/roles/platform-admin#when-somebody-leaves-or-loses-a-role) on a local managed Release build. One browser engine at a time ran two separate signed SAML sessions for a fictitious operator and a third for an administrator. We used a disposable test database and a dry-run workspace. The operator's original bearer and workspace credentials worked before cutoff. Cancelling the confirmation left access intact.
+
+### Time to observe denial
+
+Elapsed milliseconds from Playwright observing the administrator's POST, rounded up. After confirmation we probed all four credentials concurrently. Each returned HTTP 401. The final column records when the administrator observed the simulated workspace as Burned.
+
+| Engine | Confirmation | Browser 1 | Browser 2 | Bearer | Workspace link | Simulated state |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chromium | 21 | 24 | 24 | 24 | 26 | 29 |
+| Firefox | 7 | 9 | 10 | 9 | 12 | 14 |
+| WebKit | 8 | 12 | 13 | 12 | 16 | 19 |
+
+These are individual observations on loopback. They include client scheduling and the first probes. They do not establish a worst case, an identity provider propagation time or the time to stop a real remote display. No live tenant was used. For acceptance, repeat with an authorised provider and verify the last frame and actual destruction independently.
+
+- **Live export.** In a separate in-process test, held the first write of a 50-record CEF exercise, started a monotonic timer before submitting the cutoff and released the write on confirmation. The handler exited after 33.16 ms in the larger test run and 8.00 ms in a focused repeat. The captured output included the incomplete marker and excluded the last fixture. Backpressure and bytes already delivered remain outside the cutoff guarantee.
+- **Recovery.** The administrator retained access. Repeated the cutoff with no active session. In a separate provider stand-in test, logged out the operator before the cutoff, observed a successful removal request for the remaining workspace and checked that the old link returned 401. Tested persistence of denial across restart and the provider failure and missing-ID paths using stand-ins. Tested successful sign-in with changed roles, refusal of a disabled emergency account, normal permissions for an enabled emergency identity and the warning viewed by another administrator.
+- **Console.** Set the idle limit to one minute in a separate local Chromium run. Left the console untouched with its normal refreshes. The workspace was hidden and the next queue request returned HTTP 401 after 59.617 seconds measured from workspace visibility. Sign-in preceded visibility.
+- **Deadlines.** With a controlled clock, checked polling, a deliberate activity report, two sessions of one person, restart, refusal of late activity, short administrator limits and a workspace token capped by idle expiry. Tested a database without the defaults marker on two starts. No directory lockout, password rotation, remote device wipe or real provider shutdown was tested.
+
 ## Monthly handover checks
 
 On 1 January 2027 we followed [Hand over a shift](/actions/reports#hand-over-a-shift) on local Release builds, signed test identities, synthetic reports and dry-run chambers. The screenshot shows one active unassigned report and one unanswered closed report. No mail was sent.

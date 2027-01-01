@@ -91,17 +91,43 @@ If you inherit a running NineLives deployment from a colleague who left with no 
        sqlite3 "$tmp" 'PRAGMA integrity_check;')
      ```
 
+## Session policy
+
+1. As `PlatformAdmin` open **System** and read **Settings in force**. **Sessions** gives the general and administrator limits. **Session policy** names the idle limit and flags differences from 15 minutes idle and 12 hours total. The account menu shows each person's own limits.
+2. The server operator sets `SECURITY_SESSION_IDLE_MINUTES`, `SECURITY_SESSION_TTL_MINUTES` and optionally `SECURITY_ADMIN_SESSION_TTL_MINUTES`. For example, use `15`, `720` and `60` for an hour of privileged access. Shorten limits as required. Document approval for longer limits or disabling idle lock. Users cannot change them. See [all ranges and defaults](/reference/configuration#security-ninelivessecurityoptions).
+3. Back up the database, apply the configuration, recreate the API service, reload all console tabs and check **System** again. A new database uses 15 minutes idle and 720 total. An existing ledger keeps idle off and 480 total by default. Explicit settings still win. Administrator lifetime 0 inherits the general limit. An administrator who wants 15 minutes idle on upgrade must set it explicitly.
+4. The database remembers which defaults apply. Activity and the last idle deadline survive restart. A stricter setting can shorten existing access. End old sessions when changing policy. Before returning to an older version, end sessions, turn off emergency access at the provider and remove the new settings. Explicitly set the old total, for example `480`. Older versions cannot enforce idle lock or the emergency gate.
+
+### Failed sign-ins and recovery
+
+NineLives receives a signed assertion. It never receives failed password attempts. Configure and verify the following with your identity team before rollout.
+
+- Require a per-account lock after five failed sign-ins, automatic release after 15 minutes, persistent manual locks and monitored throttling for the emergency identity. Verify a server operator can unlock the account through the identity provider's administrative recovery process. Record any unsupported setting as a gap.
+- Preserve MFA and the existing NineLives request limit per source address. A rejected assertion cannot identify the password owner. The application does not lock an address supplied in an invalid response. API keys are independent.
+- Check the provider’s sign-in history before unlocking. A provider administrator clears a manual lock there after identity verification. There is no local password, SCIM feed, OIDC or local unlock command. Use [SAML sign-out](/getting-started/authentication) where configured.
+
 ## When somebody leaves, or loses a role
-NineLives asks Entra ID at sign-in only. A session keeps its roles until it ends, 8 hours after the sign-in unless you change `SECURITY_SESSION_TTL_MINUTES`, also when the account was disabled in the meantime.
 
-1. Disable the account in Entra ID, or take the group or app role away.
-2. In **Access control**, choose **End Sessions** next to the person and confirm. NineLives immediately:
-   - revokes all of their browser sessions across every tab and device;
-   - invalidates any chamber access tokens and cookies issued to them before that moment (persisted across restarts and backups);
-   - destroys every `Running` or `Provisioning` detonation chamber they launched or opened concurrently (`destroy_kasm` in Kasm or forced container removal in Neko), cutting off any browser tab that is still streaming immediately. Chambers already `Quarantined` for forensic review are left quarantined (still locked from access). If Kasm or Docker does not confirm a destruction, the chamber moves to `Terminating` (access blocked) and the reaper retries every 30 seconds. If a chamber was interrupted during provisioning before Kasm or Docker returned a session/container ID, NineLives marks it `Failed` (not retried) and returns manual cleanup instructions in the toast and response so you can check Kasm or Docker directly and delete any orphaned session. In either case, the `session.end` audit entry records `outcome: Degraded`.
-3. Give their open cases to somebody else.
+1. Record the start time and the exact sign-in address. The identity administrator disables the account or changes its groups, roles or credentials, revokes provider sessions and confirms the change. Keep both addresses if the account was renamed. NineLives has no directory notification feed. A later valid SAML sign-in with different roles ends earlier active sessions, but a disabled account may never sign in again.
+2. A `PlatformAdmin` with `admin:sessions` opens **Access control**. Choose **End Sessions** beside the person and confirm. If no row appears, enter the exact address under **Signed in**, choose **Review cutoff**, check the address and choose **End all sessions**. Repeat for any former address. **Cancel** leaves access unchanged. A confirmed cutoff cannot be undone. Someone cut off by mistake must sign in again. A destroyed workspace cannot be recovered.
+3. Verify `session.end` in the ledger, the actor, affected sessions and workspace counts. A zero count may indicate a typo. Use the exact address from the ledger, up to 320 characters. The cutoff still applies to that address. Check an old tab by refreshing, then check the old bearer session and display link with synthetic data during drills. Existing downloads and information already displayed cannot be recalled. For complete CEF exports discard partial files and check the final sequence.
+4. Verify the provider has actually stopped each workspace the person launched or opened, including shared workspaces. Quarantined workspaces remain held. **Terminating** blocks new access while the reaper retries known IDs every 30 seconds. A missing upstream ID requires manual reconciliation. A degraded result, timeout or missing audit entry requires escalation. Retry the cutoff, check storage and verify the upstream session list before declaring access closed.
+5. Reassign open cases and [rotate any known integration credentials](/getting-started/operations#rotating-secrets). **Keys and tokens** lists their scopes and last use. Ending a person's sessions has no effect on those credentials. Sign-in remains possible while the identity provider permits it.
 
-An API key belongs to nobody. If the person knew one, [replace it](/getting-started/operations#rotating-secrets). **Keys and tokens** in **Access control** lists them all, with their roles, their limits, and when each was used last.
+![Reviewing a cutoff for two browser sessions](/screenshots/34-session-cutoff.png)
+
+See [timed lab results](/getting-started/evidence#ending-access) for the measured paths and remaining tenant checks.
+
+## Emergency access
+
+The agency names one identity and controls its credentials. This requires a functioning SAML provider. It provides no offline bypass.
+
+1. Reserve the exact sign-in address in `SECURITY_EMERGENCY_ACCOUNT` (empty by default). Keep `SECURITY_EMERGENCY_ACCESS_ENABLED=false` and disable the account at the provider. An empty name reserves nobody. Assign only the required provider roles. Recreate the API service and verify **System** shows the named account disabled.
+2. With approval, set the switch to `true`, recreate the service and enable the identity at the provider. Sign in through SAML with MFA. Verify the expected permissions. Developer bootstrap refuses the reserved name. If refused, check both switches, the signed address and the role mapping. If another sign-in is completing, wait for it to finish and start a fresh sign-in.
+3. A second administrator checks **System** under **Settings to correct** and searches the ledger for `session.emergency`. Each admitted sign-in is recorded separately. The latest notice remains after restart. Disabled attempts use `session.emergency.denied`. Review other activity by that identity and retain the incident record.
+4. Disable the account at the provider, end sessions and check workspaces as above. Turn the switch off and recreate the service. Keep the name reserved. The agency rotates the password, checks custody, retests denial and schedules the next controlled drill.
+
+![Emergency access notice in System](/screenshots/35-emergency-sign-in.png)
 
 ## Who had access on a certain day?
 

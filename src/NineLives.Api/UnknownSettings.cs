@@ -14,7 +14,7 @@ public static class UnknownSettings
     {
         [NineLivesSecurityOptions.SectionName] =
         [
-            "SessionEncryptionKeyBase64", "SessionCookieName", "ChamberCookieName", "SessionTtlMinutes", "AdminSessionTtlMinutes", "RequireHttpsCookies", "RequireAuthForMetrics", "MetricsToken", "BlockListToken", "TrustedProxyCidrs",
+            "SessionEncryptionKeyBase64", "SessionCookieName", "ChamberCookieName", "SessionTtlMinutes", "AdminSessionTtlMinutes", "SessionIdleMinutes", "EmergencyAccount", "EmergencyAccessEnabled", "RequireHttpsCookies", "RequireAuthForMetrics", "MetricsToken", "BlockListToken", "TrustedProxyCidrs",
             "EnableDevBootstrapAuth", "ApiKeys", "RateLimitRequestsPerMinute", "MaxSampleSizeBytes", "AllowedOutboundWebPorts", "ExternalReportContact", "MutedReporters"
         ],
         [Saml2Options.SectionName] =

@@ -275,7 +275,7 @@ public sealed class ConnectionTests
         Assert.Equal("No token, HTTP 401.", system.Connections[0].Problem);
         Assert.Contains(system.Warnings, w => w.StartsWith("Storage__Typo is not a setting", StringComparison.Ordinal));
         var settings = system.Settings.ToDictionary(s => s.Name, s => s.Value);
-        Assert.Equal(("contoso.com", "Deleted 365 days after the last change", "End after 8 hours, those of administrators after 1 hour"), (settings["Your domains"], settings["Closed cases"], settings["Sessions"]));
+        Assert.Equal(("contoso.com", "Deleted 365 days after the last change", "End after 12 hours, those of administrators after 1 hour"), (settings["Your domains"], settings["Closed cases"], settings["Sessions"]));
         Assert.DoesNotContain("top-secret", text);
 
         // Who only reads brings no cases in, and an empty secret is no key

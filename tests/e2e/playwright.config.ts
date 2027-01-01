@@ -87,6 +87,8 @@ export default defineConfig({
       Security__SessionCookieName: 'ninelives_e2e_session',
       Security__ChamberCookieName: 'ninelives_e2e_chamber',
       Security__EnableDevBootstrapAuth: 'true',
+      Security__EmergencyAccount: 'rescue@shift.example',
+      Security__EmergencyAccessEnabled: 'true',
       Security__RequireAuthForMetrics: 'true',
       Security__RateLimitRequestsPerMinute: '1000',
       Neko__DryRunMode: 'true',

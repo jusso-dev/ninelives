@@ -129,6 +129,28 @@ public sealed class SandboxIsolationTests
     }
 
     [Fact]
+    public async Task EndSessionsByAddressDestroysTheWorkspaceAfterTheSessionDisappears()
+    {
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeOk };
+        await using var factory = new NekoFirewallApiFactory(docker);
+        using var lee = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
+        using var admin = await SignInAsync(factory, "admin@corp.local", NineLivesRoles.PlatformAdmin);
+        var chamber = await LaunchChamberAsync(lee);
+        var token = await IssueChamberTokenAsync(lee, chamber.ChamberId);
+        (await lee.PostAsync("/api/v1/auth/logout", null)).EnsureSuccessStatusCode();
+        Assert.DoesNotContain("ctr-1", docker.RemovedContainers);
+
+        using var end = await admin.PostAsJsonAsync("/api/v1/sessions/end",
+            new EndSessionsRequest("LEE@corp.local"), NineLivesJsonContext.Default.EndSessionsRequest);
+        var result = (await end.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult))!;
+        Assert.Equal((0, 1), (result.Ended, result.ChambersEnded));
+        Assert.Contains("ctr-1", docker.RemovedContainers);
+        using var link = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        link.DefaultRequestHeaders.Add("X-NineLives-Chamber-Token", token);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await link.GetAsync($"/api/v1/chambers/{chamber.ChamberId}/authorize")).StatusCode);
+    }
+
+    [Fact]
     public async Task EndSessions_WhenUpstreamDestroyFails_StillRevokesSessionsAndReportsChambersFailed()
     {
         var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeOk, FailDestroy = true };

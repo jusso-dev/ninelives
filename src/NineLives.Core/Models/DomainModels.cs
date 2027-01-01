@@ -1269,7 +1269,11 @@ public sealed record SignedInSession(
     string AuthMethod,
     string SourceIp,
     DateTimeOffset SignedInAtUtc,
-    DateTimeOffset ExpiresAtUtc);
+    DateTimeOffset ExpiresAtUtc)
+{
+    public DateTimeOffset? LastActivityUtc { get; init; }
+    public DateTimeOffset? IdleUntilUtc { get; init; }
+}
 
 public sealed record AuthenticatedPrincipal(
     string Subject,

@@ -34,6 +34,8 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             IOptions<Saml2Options> samlOptions,
             IOptions<NineLivesSecurityOptions> securityOptions,
+            ISessionRevocationStore sessions,
+            TimeProvider clock,
             StartupWarnings warnings,
             NekoFirewallChecker firewallChecker,
             IOptions<NekoOptions> nekoOptions) =>
@@ -66,7 +68,20 @@ public static partial class NineLivesEndpoints
                 Principal: principal with { IdpSessionIndex = null, NameIdFormat = null },
                 DevBootstrapEnabled: secOpts.EnableDevBootstrapAuth,
                 Permissions: principal.Permissions,
-                NekoFirewallWarning: NekoFirewallWarningFor(principal, warnings, firewallChecker, nekoOptions)));
+                NekoFirewallWarning: NekoFirewallWarningFor(principal, warnings, firewallChecker, nekoOptions),
+                IdleMinutes: secOpts.SessionIdleMinutes,
+                RemainingSeconds: principal.AuthMethod == "ApiKey" ? null :
+                    (int)Math.Clamp(Math.Ceiling((sessions.Deadline(principal) - clock.GetUtcNow()).TotalSeconds), 0, 86400)));
+        });
+
+        app.MapPost("/api/v1/auth/activity", async (HttpContext http, ISessionRevocationStore sessions, CancellationToken ct) =>
+        {
+            if (http.GetPrincipal() is not { AuthMethod: "SAML2" or "DevBootstrap" } principal ||
+                !await sessions.RecordActivityAsync(principal, ct))
+            {
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Sign in again."));
+            }
+            return Results.NoContent();
         });
 
         app.MapPost("/api/v1/auth/dev-login", async (
@@ -98,6 +113,10 @@ public static partial class NineLivesEndpoints
                 roles.Add(NineLivesRoles.SocViewer);
             }
 
+            if (secOpts.IsEmergencyAccount(request.Email))
+            {
+                return Refuse(StatusCodes.Status403Forbidden, new ErrorResponse("Forbidden", "Emergency access requires single sign-on."));
+            }
             var now = DateTimeOffset.UtcNow;
             var expiresAt = now + secOpts.SessionLifetime(roles);
             var principal = new AuthenticatedPrincipal(
@@ -297,6 +316,9 @@ public static partial class NineLivesEndpoints
         return Results.Redirect(authnRequest.RedirectUrl, permanent: false);
     }
 
+    // Do not let two concurrent, differently privileged assertions both observe an empty list.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> SigningIn = new(StringComparer.OrdinalIgnoreCase);
+
     private static async Task<IResult> HandleSamlAcs(
         HttpContext http,
         ISaml2ServiceProvider saml,
@@ -346,49 +368,84 @@ public static partial class NineLivesEndpoints
         }
 
         var secOpts = securityOptions.Value;
-        var now = DateTimeOffset.UtcNow;
-        // SAML Conditions/@NotOnOrAfter governs the short assertion validation window (typically 5 min in Authentik/Entra),
-        // NOT the authenticated application session lifetime. Use configured SessionTtlMinutes (default 8 hours).
-        var sessionExpiry = now + secOpts.SessionLifetime(validation.MappedRoles);
-
-        var principal = new AuthenticatedPrincipal(
-            Subject: validation.NameId,
-            DisplayName: validation.DisplayName ?? validation.NameId,
-            Email: validation.Email ?? validation.NameId,
-            Roles: validation.MappedRoles,
-            AuthMethod: "SAML2",
-            SessionId: $"sess-{Guid.NewGuid():N}"[..20],
-            IssuedAtUtc: now,
-            ExpiresAtUtc: sessionExpiry)
+        var person = validation.Email ?? validation.NameId;
+        var emergency = secOpts.IsEmergencyAccount(person);
+        if (emergency && !secOpts.EmergencyAccessEnabled)
         {
-            IdpSessionIndex = validation.SessionIndex,
-            NameIdFormat = validation.NameIdFormat
-        };
-
-        if (validation.SessionIndex is not null)
-        {
-            await revocations.RememberIdpSessionAsync(validation.SessionIndex, principal.SessionId, sessionExpiry, ct);
+            await AuditOpenEndpointAsync(http, store, "session.emergency.denied", "SAML2", "Person", person, "Emergency access is disabled.");
+            return SignInRefused(http, "Emergency access is disabled.");
         }
 
-        await revocations.RememberSessionAsync(principal, http.GetClientIp(), ct);
-        var token = sessionService.IssueSessionToken(principal);
-        AppendSessionCookie(http, secOpts, token, sessionExpiry);
+        if (!SigningIn.TryAdd(person, 0))
+        {
+            return SignInRefused(http, "A sign-in for this account is already completing. Try again.");
+        }
+        try
+        {
+            // Only a verified assertion can trigger a change to another session.
+            var active = await revocations.GetSessionsAsync(ct);
+            if (active.Any(s => s.Person.Equals(person, StringComparison.OrdinalIgnoreCase) &&
+                !s.Roles.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(validation.MappedRoles)))
+            {
+                await EndPersonAsync(person, AuditActor.System("role-change"), revocations, store,
+                    http.RequestServices.GetRequiredService<INekoChamberOrchestrator>(), TimeProvider.System);
+            }
 
-        await store.AppendAuditAsync(
-            actor: principal.Email,
-            actorRole: principal.RoleNames,
-            authMethod: "SAML2",
-            sourceIp: http.GetClientIp(),
-            action: "saml.acs.authenticated",
-            resourceType: "Session",
-            resourceId: principal.SessionId,
-            outcome: "Success",
-            // Some identity providers use the same number for the session, and whoever knows that can end it
-            detailsJson: SerializeDetails("assertionIdSha256", Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(validation.AssertionId ?? "unknown")))),
-            ct: ct);
+            var now = DateTimeOffset.UtcNow;
+            // SAML Conditions/@NotOnOrAfter governs the short assertion validation window (typically 5 min in Authentik/Entra),
+            // NOT the authenticated application session lifetime. Use configured SessionTtlMinutes.
+            var sessionExpiry = now + secOpts.SessionLifetime(validation.MappedRoles);
 
-        var redirectTarget = IsSafeRelativePath(relayState) ? relayState : "/";
-        return Results.Redirect(redirectTarget, permanent: false);
+            var principal = new AuthenticatedPrincipal(
+                Subject: validation.NameId,
+                DisplayName: validation.DisplayName ?? validation.NameId,
+                Email: validation.Email ?? validation.NameId,
+                Roles: validation.MappedRoles,
+                AuthMethod: "SAML2",
+                SessionId: $"sess-{Guid.NewGuid():N}"[..20],
+                IssuedAtUtc: now,
+                ExpiresAtUtc: sessionExpiry)
+            {
+                IdpSessionIndex = validation.SessionIndex,
+                NameIdFormat = validation.NameIdFormat
+            };
+
+            if (validation.SessionIndex is not null)
+            {
+                await revocations.RememberIdpSessionAsync(validation.SessionIndex, principal.SessionId, sessionExpiry, ct);
+            }
+
+            if (emergency)
+            {
+                await store.AppendAuditAsync(new LedgerEntry(AuditActor.From(principal, http.GetClientIp()), "session.emergency",
+                    "Session", principal.SessionId, "Success", new()));
+                http.RequestServices.GetRequiredService<StartupWarnings>().SetCheckWarning("emergency",
+                    $"Emergency sign-in by {person} at {now:u}. Check the ledger, end access and rotate credentials.", now.UtcTicks);
+            }
+
+            await revocations.RememberSessionAsync(principal, http.GetClientIp(), ct);
+
+            await store.AppendAuditAsync(
+                actor: principal.Email,
+                actorRole: principal.RoleNames,
+                authMethod: "SAML2",
+                sourceIp: http.GetClientIp(),
+                action: "saml.acs.authenticated",
+                resourceType: "Session",
+                resourceId: principal.SessionId,
+                outcome: "Success",
+                // Some identity providers use the same number for the session, and whoever knows that can end it
+                detailsJson: SerializeDetails("assertionIdSha256", Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(validation.AssertionId ?? "unknown")))),
+                ct: ct);
+
+            AppendSessionCookie(http, secOpts, sessionService.IssueSessionToken(principal), sessionExpiry);
+            var redirectTarget = IsSafeRelativePath(relayState) ? relayState : "/";
+            return Results.Redirect(redirectTarget, permanent: false);
+        }
+        finally
+        {
+            SigningIn.TryRemove(person, out _);
+        }
     }
 
     /// <summary>Anyone can send a form that is damaged or has thousands of fields.</summary>

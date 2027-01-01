@@ -36,6 +36,9 @@ public sealed class SettingsInForce(
         return new()
         {
             ["version"] = BuildInfo.Version,
+            ["sessionMinutes"] = Security.SessionLifetime([]).TotalMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["sessionIdleMinutes"] = Security.SessionIdleMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["emergencyAccess"] = Security.EmergencyAccessEnabled ? "enabled" : "disabled",
             ["commit"] = BuildInfo.Commit,
             ["isNativeAot"] = NineLivesEndpoints.IsNativeAot ? "true" : "false",
             ["runtime"] = Environment.Version.ToString(),

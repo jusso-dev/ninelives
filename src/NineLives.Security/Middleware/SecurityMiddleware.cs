@@ -448,7 +448,7 @@ public sealed class NineLivesAuthMiddleware
             return null;
         }
 
-        if (_revocations?.IsSessionRevoked(principal.SessionId) == true)
+        if (_revocations is not null && _revocations.Deadline(principal) <= _timeProvider.GetUtcNow())
         {
             return null;
         }

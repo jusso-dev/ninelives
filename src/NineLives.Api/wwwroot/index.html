@@ -64,7 +64,8 @@
             <div><dt>Signed in with</dt><dd id="popoverAuthMethod">—</dd></div>
             <div><dt>Session</dt><dd class="mono" id="popoverSessionId">—</dd></div>
             <div><dt>Roles</dt><dd id="popoverRoles">—</dd></div>
-            <div><dt>Expires (UTC)</dt><dd class="mono" id="popoverExpires">—</dd></div>
+            <div><dt>Idle lock</dt><dd id="popoverIdle">—</dd></div>
+            <div><dt>Latest end (UTC)</dt><dd class="mono" id="popoverExpires">—</dd></div>
           </dl>
           <details class="popover-perms-wrap">
             <summary class="popover-subhead">Permissions</summary>
@@ -792,6 +793,11 @@
             <header class="deck-title-bar">
               <h3 id="sessionsHeading" tabindex="-1">Signed in</h3>
             </header>
+            <form id="endByPerson" class="btn-group hidden">
+              <label for="endPerson">End access even if no session is listed</label>
+              <input id="endPerson" type="text" maxlength="320" required placeholder="Exact sign-in address" autocomplete="off">
+              <button class="btn btn-secondary btn-sm" type="submit">Review cutoff</button>
+            </form>
             <p class="response-notice response-notice-warn hidden" id="sessionsNotice" role="alert"></p>
             <div class="table-wrap" tabindex="0" role="region" aria-label="People who are signed in">
               <table class="sessions-table">
@@ -800,7 +806,7 @@
                     <th scope="col">Person</th>
                     <th scope="col">Role</th>
                     <th scope="col">Signed in (UTC)</th>
-                    <th scope="col">Ends (UTC)</th>
+                    <th scope="col">Latest end (UTC)</th>
                     <th scope="col"><span class="visually-hidden">Action</span></th>
                   </tr>
                 </thead>

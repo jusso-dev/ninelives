@@ -64,6 +64,11 @@ services:
       # Enterprise Security & Session Crypto
       Security__SessionEncryptionKeyBase64: "${SECURITY_SESSION_ENCRYPTION_KEY_BASE64:?Set 32-byte base64 key in .env}"
       Security__SessionCookieName: "__Host-ninelives_session"
+      Security__SessionTtlMinutes: ${SECURITY_SESSION_TTL_MINUTES:--1}
+      Security__SessionIdleMinutes: ${SECURITY_SESSION_IDLE_MINUTES:--1}
+      Security__EmergencyAccount: ${SECURITY_EMERGENCY_ACCOUNT:-}
+      Security__EmergencyAccessEnabled: ${SECURITY_EMERGENCY_ACCESS_ENABLED:-false}
+      Security__AdminSessionTtlMinutes: ${SECURITY_ADMIN_SESSION_TTL_MINUTES:-0}
       Security__RequireHttpsCookies: "true"
       Security__RequireAuthForMetrics: "true"
       Security__EnableDevBootstrapAuth: "false"

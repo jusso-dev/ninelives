@@ -253,6 +253,18 @@ var store = app.Services.GetRequiredService<IAuditAndCaseStore>();
 try
 {
     await store.InitializeAsync();
+    if (store is SqliteAuditAndCaseStore { LastEmergencySignInAtStart: { } lastUse })
+    {
+        app.Services.GetRequiredService<StartupWarnings>().SetCheckWarning("emergency",
+            $"Emergency sign-in by {lastUse}. Check the ledger, end access and rotate credentials.");
+    }
+    var security = app.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value;
+    if (!security.EmergencyAccessEnabled && !string.IsNullOrWhiteSpace(security.EmergencyAccount))
+    {
+        // A later activation must never bring an earlier emergency session back to life.
+        await app.Services.GetRequiredService<ISessionRevocationStore>()
+            .RecordSessionsEndedAsync(security.EmergencyAccount, DateTimeOffset.UtcNow);
+    }
     await store.AppendAuditAsync(new LedgerEntry(new AuditActor("system", "System", "Startup", "127.0.0.1"), "platform.startup", "Service", "ninelives-api", "Success", app.Services.GetRequiredService<SettingsInForce>().DescribeForLedger()));
 }
 catch (Microsoft.Data.Sqlite.SqliteException ex) when (StorageHealth.Describe(ex.SqliteErrorCode) is { } problem)

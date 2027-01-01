@@ -4,6 +4,10 @@ What changes for the people who run NineLives, use its API or act on its verdict
 
 ## Unreleased
 
+- New databases use a 15-minute idle limit and a 12-hour absolute session limit. Upgrades keep previous defaults and explicit overrides. Check **System** and reload console tabs. The API stores activity times in session records and adds a database defaults marker. No identity provider permissions change.
+- **Access control** can end access by sign-in address without a listed session. Changed roles on a verified sign-in end earlier sessions. Complete CEF exports check access between records. Human chamber links stop at the current session deadline. Verify workspace destruction with the provider.
+- A named emergency SAML account can be reserved and disabled until needed. It grants no extra permissions. Uses appear in the ledger and **System**. See the administrator guide for activation, shutdown and rollback.
+
 - Reports show the number of cases timed for each median, active cases without a recorded first look, unassigned active cases and closed reports awaiting replies. The last two link to individual cases by arrival date. The previous reply filter keeps its first-closing dates. Reload the console after upgrading. No new permissions, settings, migrations or CSV columns are needed for these figures.
 - Reports identify omitted groups in the console and printout, and name an oversized comparison period. HTML case reports distinguish permissions and excluded history from rows omitted at the selection and display limits.
 - Risk numbers in JSON retain their values and gain availability flags. Queue CSV leaves unavailable scores blank. Queue and audit CSV append **Risk score available**. Update imports before upgrading. An unknown verdict with zero shows as unavailable, including in recognised older generated findings. The ledger keeps that zero in old and new entries and labels its availability in the console and CSV.

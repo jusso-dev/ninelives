@@ -126,7 +126,7 @@ public static partial class NineLivesEndpoints
     {
         var (security, saml, defender, kasm, neko, storage) = (settings.Security, settings.Saml, settings.Defender, settings.Kasm, settings.Neko, settings.Storage);
         static string Count(double number, string one) => $"{number.ToString("0.#", CultureInfo.InvariantCulture)} {one}{(number is 1 ? string.Empty : "s")}";
-        static string Duration(TimeSpan time) => time.TotalHours >= 1 ? Count(time.TotalHours, "hour") : Count(time.TotalMinutes, "minute");
+        static string Duration(TimeSpan time) => time.TotalMinutes % 60 == 0 ? Count(time.TotalHours, "hour") : Count(time.TotalMinutes, "minute");
         var (everybody, admins) = (security.SessionLifetime([]), security.SessionLifetime([NineLivesRoles.PlatformAdmin]));
         var domains = defender.ProtectedDomains.Where(d => !string.IsNullOrWhiteSpace(d)).ToList();
         var (ttl, longest, places, hold, isSimulated) = kasm.Enabled
@@ -157,6 +157,12 @@ public static partial class NineLivesEndpoints
             new("Closed cases", storage.DeleteClosedCasesAfterDays > 0 ? $"Deleted {Count(storage.DeleteClosedCasesAfterDays, "day")} after the last change" : "Kept for ever"),
             new("Copy of the ledger in Sentinel", shipping),
             new("Sessions", admins == everybody ? $"End after {Duration(everybody)}" : $"End after {Duration(everybody)}, those of administrators after {Duration(admins)}"),
+            new("Session policy", $"{(security.SessionIdleMinutes == 0 ? "Idle lock off" : $"Idle lock after {security.SessionIdleMinutes} min")}. " +
+                (security.SessionIdleMinutes == 0 || security.SessionIdleMinutes > 15 || everybody.TotalHours > 12
+                    ? "Outside the 15 min idle / 12 hour limit."
+                    : everybody.TotalHours < 12 || security.SessionIdleMinutes < 15 ? "Shorter than 15 min idle / 12 hours total." : "15 min idle / 12 hours total.")),
+            new("Emergency access", string.IsNullOrWhiteSpace(security.EmergencyAccount) ? "No account set" :
+                $"{security.EmergencyAccount.Trim()} ({(security.EmergencyAccessEnabled ? "enabled" : "disabled")})"),
             new("Certificate of the identity provider", !saml.Enabled ? "Single sign-on is off" : IdpCertificates.LastExpiryUtc(saml.IdpSigningCertificatesPem) is { } expiry ? $"Ends on {expiry.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "None that can be read"),
             new("Removing emails", defender is { Enabled: true, AllowEmailRemoval: true } ? "Allowed for administrators" : "Off"),
             new("Messages to Teams", settings.Notifications.Address is null ? "Off" : $"{settings.Notifications.MinimumVerdict switch { ThreatVerdict.Malicious => "Malicious", ThreatVerdict.Suspicious => "Malicious and suspicious", _ => "All" }} cases from playbooks that nobody has, and reports with a message"),

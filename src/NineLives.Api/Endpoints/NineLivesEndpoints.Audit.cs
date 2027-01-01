@@ -235,7 +235,7 @@ public static partial class NineLivesEndpoints
 
     private static bool IsSessionEnded(AuthenticatedPrincipal principal, ISessionRevocationStore sessions) =>
         !principal.AuthMethod.Equals("ApiKey", StringComparison.OrdinalIgnoreCase) &&
-        ((!string.IsNullOrEmpty(principal.SessionId) && sessions.IsSessionRevoked(principal.SessionId)) ||
+        (sessions.Deadline(principal) == DateTimeOffset.MinValue ||
          (sessions.GetSessionsEndedBefore(principal.Email) is { } endedAt && principal.IssuedAtUtc <= endedAt));
 
     /// <summary>A file with every entry up to now, oldest first, which is written while it is read.</summary>
@@ -311,6 +311,11 @@ public static partial class NineLivesEndpoints
 
                         foreach (var entry in entries.Where(e => e.SequenceId <= end.SequenceId))
                         {
+                            if (IsSessionEnded(principal, sessions))
+                            {
+                                await AbortIncompleteAsync(entry.SequenceId - 1);
+                                return;
+                            }
                             await writer.WriteLineAsync(hashChain.FormatAsCef(entry));
                         }
 

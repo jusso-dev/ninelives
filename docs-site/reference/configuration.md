@@ -23,8 +23,11 @@ services:
 | `SessionEncryptionKeyBase64` | *(ephemeral in dev)* | **Required in production.** Base64-encoded 32-byte (256-bit) master key for AES-256-GCM session & chamber tokens (`openssl rand -base64 32`). |
 | `SessionCookieName` | `__Host-ninelives_session` | Encrypted session cookie name. `__Host-` enforces `Secure`, `Path=/`, and host-only scope. |
 | `ChamberCookieName` | `__Host-ninelives_chamber` | Encrypted short-lived chamber access cookie issued during `/token` and `/authorize`. |
-| `SessionTtlMinutes` | `480` | Authenticated user session lifetime in minutes (clamped `5–1440`, default 8 hours). |
-| `AdminSessionTtlMinutes` | `0` | The same for a `PlatformAdmin`, at most as long as `SessionTtlMinutes`. `0` means no difference. A session keeps its roles until it ends, so with Privileged Identity Management make this as long as an activation. |
+| `SessionTtlMinutes` | `-1` | Installation default of 720 minutes for new databases or 480 for upgrades. Other values clamp to 5–1440. Compose uses `SECURITY_SESSION_TTL_MINUTES`. |
+| `SessionIdleMinutes` | `-1` | Installation default of 15 minutes for new databases or off for upgrades. Set 1–1440 minutes or 0 to disable. Compose uses `SECURITY_SESSION_IDLE_MINUTES`. |
+| `EmergencyAccount` | Empty | Single exact SAML sign-in address, matched without regard to case. Grants no roles. Compose uses `SECURITY_EMERGENCY_ACCOUNT`. |
+| `EmergencyAccessEnabled` | `false` | Permit the named identity through normal SAML only. Set its name first. Compose uses `SECURITY_EMERGENCY_ACCESS_ENABLED`. See [emergency access](/roles/platform-admin#emergency-access). |
+| `AdminSessionTtlMinutes` | `0` | The same for a `PlatformAdmin`, at most as long as `SessionTtlMinutes`. `0` means no difference. Compose uses `SECURITY_ADMIN_SESSION_TTL_MINUTES`. Use a limit no longer than the privileged activation. |
 | `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |
 | `RequireAuthForMetrics` | `true` | `/metrics` requires `audit:read` authentication (`TM-06`). Set it to `false` only when nobody but the monitoring can reach the port. |
 | `MetricsToken` | `""` | Opens `/metrics` and nothing else, as `Authorization: Bearer <token>`. An API key with `audit:read` works too, but it can also read every case. |

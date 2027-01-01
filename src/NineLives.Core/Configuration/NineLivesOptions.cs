@@ -14,7 +14,21 @@ public sealed class NineLivesSecurityOptions
 
     public string SessionCookieName { get; set; } = "__Host-ninelives_session";
     public string ChamberCookieName { get; set; } = "__Host-ninelives_chamber";
-    public int SessionTtlMinutes { get; set; } = 480;
+    // -1 selects the original defaults of this installation, determined before the first request.
+    public int SessionTtlMinutes { get; set; } = -1;
+    public int SessionIdleMinutes { get; set; } = -1;
+    public string EmergencyAccount { get; set; } = string.Empty;
+    public bool EmergencyAccessEnabled { get; set; }
+
+    public bool IsEmergencyAccount(string person) => !string.IsNullOrWhiteSpace(EmergencyAccount) &&
+        person.Trim().Equals(EmergencyAccount.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    public void ApplySessionDefaults(bool upgraded)
+    {
+        if (SessionTtlMinutes == -1) SessionTtlMinutes = upgraded ? 480 : 720;
+        if (SessionIdleMinutes == -1) SessionIdleMinutes = upgraded ? 0 : 15;
+        SessionIdleMinutes = Math.Clamp(SessionIdleMinutes, 0, 1440);
+    }
 
     /// <summary>
     /// The same for a <c>PlatformAdmin</c>. Zero means no difference. A session keeps its roles until it ends, so with
@@ -26,7 +40,7 @@ public sealed class NineLivesSecurityOptions
     {
         const int shortest = 5;
         const int longest = 1440;
-        var minutes = Math.Clamp(SessionTtlMinutes, shortest, longest);
+        var minutes = Math.Clamp(SessionTtlMinutes == -1 ? 720 : SessionTtlMinutes, shortest, longest);
         return TimeSpan.FromMinutes(AdminSessionTtlMinutes > 0 && roles.Contains("PlatformAdmin", StringComparer.OrdinalIgnoreCase) ? Math.Clamp(AdminSessionTtlMinutes, shortest, minutes) : minutes);
     }
     public bool RequireHttpsCookies { get; set; } = true;

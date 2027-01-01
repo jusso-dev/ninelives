@@ -15,7 +15,7 @@ using NineLives.Orchestrator.Serialization;
 
 namespace NineLives.Orchestrator.Persistence;
 
-public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevocationStore, IAsyncDisposable, IDisposable
+public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevocationStore, IAsyncDisposable, IDisposable
 {
     // Terminating chambers still hold an upstream session, so they count as active until it is confirmed gone.
     private const string ActiveStatusSql =
@@ -82,6 +82,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
 
     // Set before anybody can add an entry, and never changed
     private long _ledgerEndAtStart;
+    public string? LastEmergencySignInAtStart { get; private set; }
 
     // Both guarded by _exportGate
     private readonly Lock _exportGate = new();
@@ -91,8 +92,12 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     public SqliteAuditAndCaseStore(
         IOptions<StorageOptions> options,
         IAuditHashChain hashChain,
-        ILogger<SqliteAuditAndCaseStore> logger)
+        ILogger<SqliteAuditAndCaseStore> logger,
+        IOptions<NineLivesSecurityOptions>? security = null,
+        TimeProvider? clock = null)
     {
+        _security = security?.Value ?? new();
+        _clock = clock ?? TimeProvider.System;
         _options = options.Value;
         _overwritesDeleted = _options.DeleteClosedCasesAfterDays > 0;
         _hashChain = hashChain;
@@ -160,6 +165,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 PRAGMA synchronous=FULL;
                 PRAGMA foreign_keys=ON;
 
+                CREATE TABLE IF NOT EXISTS session_defaults (id INTEGER PRIMARY KEY, upgraded INTEGER NOT NULL);
+                INSERT OR IGNORE INTO session_defaults VALUES (1, EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_ledger'));
+
                 CREATE TABLE IF NOT EXISTS audit_ledger (
                     sequence_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     entry_id TEXT NOT NULL UNIQUE,
@@ -176,6 +184,9 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                     previous_hash TEXT NOT NULL,
                     entry_hash TEXT NOT NULL
                 );
+
+                CREATE INDEX IF NOT EXISTS idx_emergency_sign_in ON audit_ledger(sequence_id)
+                    WHERE action = 'session.emergency';
 
                 CREATE INDEX IF NOT EXISTS idx_audit_ledger_timestamp
                     ON audit_ledger (timestamp_utc);
@@ -263,6 +274,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             await CaseIndex.EnsureUncheckedIcsIndexCreatedAsync(connection, _logger, ct).ConfigureAwait(false);
             await BackfillCampaignKeysAsync(connection, ct).ConfigureAwait(false);
             await LoadRevokedSessionsAsync(connection, ct).ConfigureAwait(false);
+            await LoadSessionPolicyAsync(connection, ct).ConfigureAwait(false);
             await LoadNewestTimeAsync(connection, ct).ConfigureAwait(false);
             await CleanFreeSpaceAsync(connection, ct).ConfigureAwait(false);
             if (_keeperConnection is null)
@@ -276,6 +288,8 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
                 await read.ExecuteScalarAsync(ct).ConfigureAwait(false);
             }
 
+            cmd.CommandText = "SELECT actor || ' at ' || timestamp_utc FROM audit_ledger WHERE action = 'session.emergency' ORDER BY sequence_id DESC LIMIT 1;";
+            LastEmergencySignInAtStart = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
             cmd.CommandText = "SELECT coalesce(max(sequence_id), 0) FROM audit_ledger;";
             _ledgerEndAtStart = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
             _initialized = true;
@@ -1159,41 +1173,16 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
     {
         ArgumentNullException.ThrowIfNull(principal);
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO sessions (session_id, session_json, expires_at_unix) VALUES ($session_id, $session_json, $expires_at_unix)
-            ON CONFLICT(session_id) DO UPDATE SET session_json = excluded.session_json, expires_at_unix = excluded.expires_at_unix;
-
-            DELETE FROM sessions WHERE expires_at_unix <= $now_unix;
-            """;
-        cmd.Parameters.AddWithValue("$session_id", principal.SessionId);
-        cmd.Parameters.AddWithValue("$session_json", JsonSerializer.Serialize(
-            new SignedInSession(principal.SessionId, principal.Email, principal.DisplayName, principal.Roles, principal.AuthMethod, sourceIp, principal.IssuedAtUtc, principal.ExpiresAtUtc),
-            OrchestratorJsonContext.Default.SignedInSession));
-        cmd.Parameters.AddWithValue("$expires_at_unix", principal.ExpiresAtUtc.ToUnixTimeSeconds() + 1);
-        cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        var session = new SignedInSession(principal.SessionId, principal.Email, principal.DisplayName, principal.Roles,
+            principal.AuthMethod, sourceIp, principal.IssuedAtUtc, principal.ExpiresAtUtc);
+        await SaveSessionAsync(WithActivity(session, principal.IssuedAtUtc), ct).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<SignedInSession>> GetSessionsAsync(CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT session_json FROM sessions WHERE expires_at_unix > $now_unix;";
-        cmd.Parameters.AddWithValue("$now_unix", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        var sessions = new List<SignedInSession>();
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            if (JsonSerializer.Deserialize(reader.GetString(0), OrchestratorJsonContext.Default.SignedInSession) is { } session && !IsSessionRevoked(session.SessionId))
-            {
-                sessions.Add(session);
-            }
-        }
-
-        return [.. sessions.OrderByDescending(s => s.SignedInAtUtc)];
+        var now = _clock.GetUtcNow();
+        return [.. _sessions.Values.Where(s => IsActive(s, now)).OrderByDescending(s => s.SignedInAtUtc)];
     }
 
     // Whoever knows an index can end the session, so a copy of the database must not give them away
@@ -3540,6 +3529,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         FlushExportAsync().GetAwaiter().GetResult();
         _keeperConnection?.Dispose();
         _initLock.Dispose();
+        _activityLock.Dispose();
         _auditWriteLock.Dispose();
         _exportLock.Dispose();
         _verificationLock.Dispose();
@@ -3555,6 +3545,7 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
         }
 
         _initLock.Dispose();
+        _activityLock.Dispose();
         _auditWriteLock.Dispose();
         _exportLock.Dispose();
         _verificationLock.Dispose();

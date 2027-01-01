@@ -412,6 +412,50 @@
     return json;
   }
 
+  let accessTimer;
+  let checkAt = Infinity;
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() >= checkAt) checkSession();
+  });
+  let lastInteraction = -Infinity;
+
+  // A second tab can move the idle deadline. Recheck without renewing it.
+  function armSessionCheck(status) {
+    clearTimeout(accessTimer);
+    if (Number.isFinite(status.remainingSeconds)) {
+      checkAt = Date.now() + status.remainingSeconds * 1000;
+      accessTimer = setTimeout(checkSession, Math.max(100, status.remainingSeconds * 1000));
+    }
+  }
+
+  async function checkSession() {
+    const person = currentPrincipal;
+    if (!person || isSigningOut) return;
+    try {
+      const status = await apiFetch("/api/v1/auth/status", { signal: AbortSignal.timeout(5000) });
+      if (currentPrincipal !== person) return;
+      if (status.authenticated && status.principal?.sessionId === person.sessionId) {
+        armSessionCheck(status);
+        return;
+      }
+    } catch { /* An expired view must close offline too. */ }
+    if (currentPrincipal === person) endExpiredSession();
+  }
+
+  function reportInteraction(event) {
+    if (!event.isTrusted || !currentPrincipal?.idleMinutes || isSigningOut || document.hidden) return;
+    const now = performance.now();
+    if (now - lastInteraction < 10000) return;
+    lastInteraction = now;
+    apiFetch("/api/v1/auth/activity", { method: "POST" }).catch(() => {
+      if (currentPrincipal) showToast("Activity could not be recorded. Your session may end early.", "warn");
+    });
+  }
+
+  for (const event of ["keydown", "pointerdown", "wheel"]) {
+    document.addEventListener(event, reportInteraction, { capture: true, passive: true });
+  }
+
   function endExpiredSession() {
     linkedCaseId = activeDrawerCase?.caseId ?? null;
     linkedCaseIdOwner = linkedCaseId && currentPrincipal?.email ? currentPrincipal.email.toLowerCase() : null;
@@ -557,6 +601,7 @@
       setText("popoverAuthMethod", "—");
       setText("popoverSessionId", "—");
       setText("popoverRoles", "—");
+      setText("popoverIdle", "—");
       setText("popoverExpires", "—");
       el("popoverPermissions")?.replaceChildren();
       return;
@@ -568,6 +613,7 @@
     setText("popoverAuthMethod", currentPrincipal.authMethod || "Session");
     setText("popoverSessionId", currentPrincipal.sessionId || "—");
     setText("popoverRoles", (currentPrincipal.roles || []).join(", ") || "None");
+    setText("popoverIdle", currentPrincipal.idleMinutes ? currentPrincipal.idleMinutes + " min" : "Off");
     setText("popoverExpires", formatMinute(currentPrincipal.expiresAtUtc).replace(" UTC", ""));
 
     const permContainer = el("popoverPermissions");
@@ -3967,6 +4013,8 @@
   // WORKSPACE STATE & AUTHENTICATION
   // =========================================================================
   function clearWorkspaceData() {
+    clearTimeout(accessTimer);
+    el("endPerson").value = "";
     currentPrincipal = null;
     cachedChambers = [];
     cachedCases = [];
@@ -4110,6 +4158,7 @@
     const canAnalyzeArtifacts = hasPerm("artifacts:analyze");
     const canExportAudit = hasPerm("audit:export");
     const canReadRbac = hasPerm("admin:rbac_read");
+    setVisible("endByPerson", hasPerm("admin:sessions"));
     const showForms = canCreateCases || canAnalyzeArtifacts;
 
     setVisible("cyberbroCard", canEnrich);
@@ -4216,7 +4265,9 @@
       const status = await apiFetch("/api/v1/auth/status");
       lastDevBootstrapEnabled = Boolean(status && status.devBootstrapEnabled);
       if (status && status.authenticated && status.principal) {
-        currentPrincipal = { ...status.principal, nekoFirewallWarning: status.nekoFirewallWarning || null };
+        lastInteraction = -Infinity;
+        armSessionCheck(status);
+        currentPrincipal = { ...status.principal, idleMinutes: status.idleMinutes, nekoFirewallWarning: status.nekoFirewallWarning || null };
         currentPermissions = new Set(status.permissions || []);
         showToast(window.sessionStorage.getItem("ninelives:notice"), "warn");
         window.sessionStorage.removeItem("ninelives:notice");
@@ -6507,9 +6558,11 @@
     const body = el("sessionsBody");
     // A question that somebody is about to answer stays
     if (body.querySelector("[data-confirm]")) return true;
+    const owner = currentPrincipal;
     let sessions;
     try {
       sessions = await apiFetch("/api/v1/sessions");
+      if (owner !== currentPrincipal || body.querySelector("[data-confirm]")) return true;
       noteListLoaded("sessions");
     } catch (err) {
       if (currentPrincipal) noteListProblem("sessions", "Active sessions", err);
@@ -6550,8 +6603,15 @@
     return tr;
   }
 
+  el("endByPerson").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const person = el("endPerson").value.trim();
+    if (person) confirmEndSessions(null, person, null);
+  });
+
   function confirmEndSessions(row, person, count) {
-    row.parentElement.querySelector("[data-confirm]")?.remove();
+    const body = el("sessionsBody");
+    body.querySelector("[data-confirm]")?.remove();
     const tr = document.createElement("tr");
     tr.dataset.confirm = "";
     const td = tr.insertCell();
@@ -6561,13 +6621,14 @@
     actions.className = "btn-group";
     const cancel = createButton("Cancel", "btn-secondary", () => {
       tr.remove();
-      row.querySelector("button")?.focus();
+      (row?.querySelector("button") || el("endPerson")).focus();
     });
-    actions.append(createButton(count === 1 ? "End the Session" : `End ${count} Sessions`, "btn-danger-solid", async () => {
+    actions.append(createButton(count === null ? "End all sessions" : count === 1 ? "End the Session" : `End ${count} Sessions`, "btn-danger-solid", async () => {
       try {
         const { ended, chambersEnded = 0, chambersFailed = 0, chambersNeedingManualCleanup = 0, manualCleanupInstructions = [] } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
         tr.remove();
-        const parts = [ended ? `${person} is signed out.` : `${person} was not signed in any more.`];
+        el("endPerson").value = "";
+        const parts = [ended ? `${person} is signed out.` : `${person} had no active session. Cutoff saved. Check the spelling.`];
         if (chambersEnded) parts.push(`${pluralise(chambersEnded, "active chamber")} destroyed.`);
         if (chambersFailed) parts.push(`${pluralise(chambersFailed, "chamber")} could not be confirmed destroyed upstream yet; access is blocked and NineLives will keep retrying.`);
         if (chambersNeedingManualCleanup) parts.push(`${pluralise(chambersNeedingManualCleanup, "interrupted chamber")} had no upstream ID to destroy automatically; check Kasm/Docker manually${manualCleanupInstructions?.length ? ` (${manualCleanupInstructions.join("; ")})` : ""}.`);
@@ -6578,8 +6639,9 @@
         showToast(`The sessions were not ended: ${err.message}`, "danger");
       }
     }), cancel);
-    td.append(createParagraph(`${isMe ? "You are" : `${person} is`} signed out everywhere at once, and any running chambers they launched or opened are destroyed immediately so open browser tabs stop streaming. They can sign in again as long as Entra ID allows it — for somebody who has left, disable the account there first.`, ""), actions);
-    row.after(tr);
+    td.append(createParagraph(`${isMe ? "You are" : `${person} is`} signed out everywhere at once, and NineLives asks the provider to destroy every running chamber they launched or opened. Verify that streaming has stopped. They can sign in again as long as Entra ID allows it — for somebody who has left, disable the account there first.`, ""), actions);
+    if (row) row.after(tr);
+    else body.prepend(tr);
     cancel.focus();
   }
 
@@ -6606,7 +6668,8 @@
     const isLow = typeof freeBytes === "number" && freeBytes < 1024 ** 3;
     setText("storageNotice", problem ? `NineLives cannot save anything. ${problem}` : `The disk with the database has only ${formatBytes(freeBytes)} left. When it is full, nobody can sign in.`);
     setVisible("storageNotice", Boolean(problem) || isLow);
-    const count = failing.length + system.sources.filter((source) => source.isQuiet).length + (problem || isLow ? 1 : 0);
+    const emergency = system.warnings.some(w => w.startsWith("Emergency sign-in by "));
+    const count = (emergency ? 1 : 0) + failing.length + system.sources.filter((source) => source.isQuiet).length + (problem || isLow ? 1 : 0);
     const words = Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: count === 1 ? " problem" : " problems" });
     el("navSystemCount").replaceChildren(String(count), words);
     setVisible("navSystemCount", count > 0);

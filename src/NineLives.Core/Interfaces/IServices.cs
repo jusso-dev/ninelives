@@ -239,6 +239,8 @@ public interface ISessionRevocationStore
     /// <returns>False when the session had already ended.</returns>
     Task<bool> RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default);
     bool IsSessionRevoked(string sessionId);
+    DateTimeOffset Deadline(AuthenticatedPrincipal principal);
+    Task<bool> RecordActivityAsync(AuthenticatedPrincipal principal, CancellationToken ct);
 
     /// <summary>Notes a sign-in, so that an administrator can see and end it. The token itself is in the browser only.</summary>
     Task RememberSessionAsync(AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default);

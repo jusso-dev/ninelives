@@ -116,6 +116,7 @@ public static partial class NineLivesEndpoints
             string chamberId,
             IAuditAndCaseStore store,
             ISessionTokenService sessionService,
+            ISessionRevocationStore sessions,
             INekoChamberOrchestrator orchestrator,
             IOptions<NineLivesSecurityOptions> securityOptions,
             CancellationToken ct) =>
@@ -166,7 +167,20 @@ public static partial class NineLivesEndpoints
                 tokenExpiry = chamber.ExpiresAtUtc;
             }
 
-            var token = sessionService.IssueChamberAccessToken(chamber.ChamberId, principal!.Email, tokenExpiry);
+            if (principal!.AuthMethod != "ApiKey")
+            {
+                var deadline = sessions.Deadline(principal);
+                if (deadline <= DateTimeOffset.UtcNow)
+                {
+                    return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Sign in again."));
+                }
+                if (deadline < tokenExpiry) tokenExpiry = deadline;
+            }
+            var token = sessionService.IssueChamberAccessToken(chamber.ChamberId, principal.Email, tokenExpiry);
+            if (IsSessionEnded(principal, sessions))
+            {
+                return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Sign in again."));
+            }
             AppendChamberCookie(http, securityOptions.Value, chamber.ChamberId, token, tokenExpiry);
 
             await store.AppendAuditAsync(

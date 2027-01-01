@@ -1437,6 +1437,8 @@ public sealed class OperationsTests : IDisposable
 
         public Task<bool> RevokeSessionAsync(string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw Full();
         public bool IsSessionRevoked(string sessionId) => false;
+        public DateTimeOffset Deadline(AuthenticatedPrincipal principal) => principal.ExpiresAtUtc;
+        public Task<bool> RecordActivityAsync(AuthenticatedPrincipal principal, CancellationToken ct) => throw Full();
         public Task RememberSessionAsync(AuthenticatedPrincipal principal, string sourceIp, CancellationToken ct = default) => throw Full();
         public Task<IReadOnlyList<SignedInSession>> GetSessionsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<SignedInSession>>([]);
         public Task RememberIdpSessionAsync(string sessionIndex, string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw Full();

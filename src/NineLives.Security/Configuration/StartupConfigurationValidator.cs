@@ -122,6 +122,15 @@ public static class StartupConfigurationValidator
 
     private static void ValidateSecurity(NineLivesSecurityOptions security, List<string> errors, List<string> warnings)
     {
+        if (security.SessionIdleMinutes is < -1 or > 1440)
+        {
+            errors.Add("Security:SessionIdleMinutes must be -1 (installation default), 0 (off), or 1 to 1440.");
+        }
+        if (security.EmergencyAccessEnabled && string.IsNullOrWhiteSpace(security.EmergencyAccount))
+        {
+            errors.Add("Set Security:EmergencyAccount before enabling emergency access.");
+        }
+
         // Base64 decoding ignores whitespace, so compare without it.
         var sessionKey = string.Concat((security.SessionEncryptionKeyBase64 ?? string.Empty).Where(c => !char.IsWhiteSpace(c)));
         if (string.IsNullOrEmpty(sessionKey))

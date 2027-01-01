@@ -44,6 +44,18 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
     }
 
     [Fact]
+    public async Task DisabledEmergencySessionIsRefusedEvenWithValidAssertion()
+    {
+        await using var disabled = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Security:EmergencyAccount"] = "ANA@contoso.example" })));
+        using var browser = disabled.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(Portal), AllowAutoRedirect = false });
+        using var response = await PostResponseAsync(browser, await StartAsync(browser));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("\"authenticated\":false", await browser.GetStringAsync("/api/v1/auth/status"));
+        Assert.Equal("session.emergency.denied", (await disabled.Services.GetRequiredService<IAuditAndCaseStore>().GetAuditEntriesAsync(1))[0].Action);
+    }
+
+    [Fact]
     public async Task SignIn_StartedByAnAttacker_DoesNotSignTheVictimIn()
     {
         using var attacker = Browser();

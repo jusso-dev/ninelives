@@ -28,13 +28,17 @@ NineLives refuses to start in production when the form for developers is switche
    - it is signed with a certificate that you have configured (`Saml2:IdpSigningCertificatesPem`), and not with one that it brings along,
    - it is meant for this address, belongs to a sign-in that this browser has started, is in time, and was not used before,
    - it gives the person [a role](/roles/#how-somebody-gets-a-role).
-3. NineLives sets an encrypted cookie that scripts cannot read. The session ends after 8 hours (`Security:SessionTtlMinutes`), whatever the identity provider says. For [PlatformAdmin](/roles/platform-admin) it can be shorter (`Security:AdminSessionTtlMinutes`).
+3. NineLives sets an encrypted cookie that scripts cannot read. On a new database it ends after 15 minutes without reported activity or 12 hours from sign-in, whichever comes first. Existing databases retain the previous 8-hour default with idle lock off unless configured. For [PlatformAdmin](/roles/platform-admin) it can be shorter (`Security:AdminSessionTtlMinutes`).
 
 Successful SAML sign-ins are recorded as `saml.acs.authenticated`. Assertion refusals use `saml.acs.rejected` with a reason. NineLives samples repeated refusals per action over one-hour windows. For unauthenticated requests the counter uses the source network. For authenticated permission denials it uses the actor and required permission. Each counter records attempts 1–20, then 100, 1,000 and subsequent powers of ten. Once 10,000 groups are active, new groups share an overflow counter per action. Even the first refusal from a new source can go unrecorded. Use proxy logs to count all requests. [Entra ID and SAML](/integrations/saml-entra-id) explains the setup and what to do when it does not work.
 
 ## See your own session
 
-Choose your address at the top right. It shows how you have signed in, your roles, when the session ends, and what you may do.
+Choose your address at the top right. **Idle lock** is the maximum gap between recorded interactions. **Latest end (UTC)** is the absolute end set at sign-in. An administrator can end access earlier.
+
+Typing, pressing a pointer or touch control, and scrolling with the wheel in a visible console report activity at most once every ten seconds. No keystrokes or pointer positions are sent. Reading, background refresh, exports and working only in a separate workspace do not count. Tabs sharing a cookie share that deadline. Another browser has its own. Allow for up to ten seconds of unreported activity. If you see a recording warning, save your work and check the connection.
+
+The server checks access on requests. The console rechecks at the deadline, including when returning to a suspended tab. A suspended or offline screen may retain already displayed information. Lock the device when you step away. After expiry sign in again. If the limit looks wrong, ask an administrator to check [System and session policy](/roles/platform-admin#session-policy).
 
 <ScreenshotFigure
   src="/screenshots/12-account-popover.png"
@@ -46,7 +50,7 @@ Choose your address at the top right. It shows how you have signed in, your role
 
 ## Signing out
 
-**Sign Out** ends the session on the server, and clears what the browser has loaded and any text that you have not saved. When a session ends by itself, for example after 8 hours, that text stays in the tab until you have signed in again.
+**Sign Out** ends the session on the server, and clears what the browser has loaded and any text that you have not saved. When a session ends by itself, for example after an idle period, that text stays in the tab until you have signed in again.
 
 ### At the identity provider, too
 
