@@ -253,11 +253,6 @@ var store = app.Services.GetRequiredService<IAuditAndCaseStore>();
 try
 {
     await store.InitializeAsync();
-    if (store is SqliteAuditAndCaseStore { LastEmergencySignInAtStart: { } lastUse })
-    {
-        app.Services.GetRequiredService<StartupWarnings>().SetCheckWarning("emergency",
-            $"Emergency sign-in by {lastUse}. Check the ledger, end access and rotate credentials.");
-    }
     var security = app.Services.GetRequiredService<IOptions<NineLivesSecurityOptions>>().Value;
     if (!security.EmergencyAccessEnabled && !string.IsNullOrWhiteSpace(security.EmergencyAccount))
     {

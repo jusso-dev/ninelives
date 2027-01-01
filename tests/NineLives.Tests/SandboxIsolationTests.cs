@@ -151,6 +151,38 @@ public sealed class SandboxIsolationTests
     }
 
     [Fact]
+    public async Task CutoffBeforeWorkspaceIsStoredNeverStartsTheProvider()
+    {
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeOk };
+        await using var factory = new NekoFirewallApiFactory(docker);
+        var sessions = factory.Services.GetRequiredService<ISessionRevocationStore>();
+        var user = new AuthenticatedPrincipal("lee", "Lee", "lee@corp.local", [NineLivesRoles.DetonationOperator],
+            "SAML2", "during-launch", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(1));
+        await sessions.RememberSessionAsync(user, "127.0.0.1");
+        await sessions.RecordSessionsEndedAsync(user.Email, DateTimeOffset.UtcNow);
+        var chambers = factory.Services.GetRequiredService<INekoChamberOrchestrator>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => chambers.LaunchChamberAsync(DetonationChamber.WithoutCase,
+            null, null, NekoBrowserProfile.Firefox, 15, AuditActor.ForLaunch(user, "127.0.0.1")));
+        Assert.Equal(0, docker.ChamberContainersCreated);
+        Assert.Empty(await factory.Services.GetRequiredService<IAuditAndCaseStore>().ListChambersAsync(true));
+    }
+
+    [Fact]
+    public async Task CutoffWhileTheProviderStartsAWorkspaceDestroysItBeforeReturning()
+    {
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeOk };
+        await using var factory = new NekoFirewallApiFactory(docker);
+        using var lee = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
+        var sessions = factory.Services.GetRequiredService<ISessionRevocationStore>();
+        docker.DuringStart = () => sessions.RecordSessionsEndedAsync("lee@corp.local", DateTimeOffset.UtcNow).GetAwaiter().GetResult();
+        using var launch = await lee.PostAsJsonAsync("/api/v1/chambers/launch",
+            new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
+        Assert.False(launch.IsSuccessStatusCode);
+        Assert.Contains("ctr-1", docker.RemovedContainers);
+        Assert.Empty(await factory.Services.GetRequiredService<IAuditAndCaseStore>().ListChambersAsync(true));
+    }
+
+    [Fact]
     public async Task EndSessions_WhenUpstreamDestroyFails_StillRevokesSessionsAndReportsChambersFailed()
     {
         var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeOk, FailDestroy = true };
@@ -175,6 +207,18 @@ public sealed class SandboxIsolationTests
         var sessionEnd = Assert.Single(await store.GetAuditEntriesAsync(10), e => e.Action == "session.end");
         Assert.Equal("Degraded", sessionEnd.Outcome);
         Assert.Contains("\"chambersFailed\":\"1\"", sessionEnd.DetailsJson, StringComparison.Ordinal);
+
+        await store.SaveChamberAsync(chamber with
+        {
+            ChamberId = "held", Status = ChamberStatus.Quarantined, QuarantineWarning = "Provider did not confirm hold", UpstreamTerminated = false
+        });
+        using var retry = await admin.PostAsJsonAsync("/api/v1/sessions/end",
+            new EndSessionsRequest("lee@corp.local"), NineLivesJsonContext.Default.EndSessionsRequest);
+        var repeated = (await retry.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult))!;
+        Assert.Equal((0, 2), (repeated.Ended, repeated.ChambersFailed));
+        Assert.Contains("held", repeated.Unconfirmed);
+        Assert.Contains(chamber.ChamberId, repeated.Unconfirmed);
+        Assert.Equal("Degraded", (await store.GetAuditEntriesAsync(10)).First(e => e.Action == "session.end").Outcome);
     }
 
     [Theory]
@@ -864,6 +908,7 @@ public sealed class SandboxIsolationTests
     private sealed class FakeDockerFirewallHost
     {
         public int ProbeExitCode { get; set; }
+        public Action? DuringStart { get; set; }
         public bool FailDestroy { get; set; }
         public bool OmitGateway { get; set; }
         public bool DualStackIpv6First { get; set; }
@@ -921,6 +966,7 @@ public sealed class SandboxIsolationTests
 
             if (request.Method == HttpMethod.Post && path.EndsWith("/start", StringComparison.Ordinal))
             {
+                if (path.Contains("/containers/ctr-", StringComparison.Ordinal)) DuringStart?.Invoke();
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
 

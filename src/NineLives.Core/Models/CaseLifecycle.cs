@@ -493,6 +493,13 @@ public sealed record AuditActor(string Name, string Role, string AuthMethod, str
     /// <summary>A background task of NineLives itself rather than a person or an API client.</summary>
     public static AuditActor System(string component) => new(SystemPrefix + component, "System", "Internal", "127.0.0.1");
 
+    // Only the launch path needs to recheck the requesting session after awaiting the provider.
+    [JsonIgnore]
+    public AuthenticatedPrincipal? LaunchSession { get; init; }
+
+    public static AuditActor ForLaunch(AuthenticatedPrincipal principal, string? sourceIp) =>
+        From(principal, sourceIp) with { LaunchSession = principal.AuthMethod is "SAML2" or "DevBootstrap" ? principal : null };
+
     public static AuditActor From(AuthenticatedPrincipal principal, string? sourceIp) => new(
         string.IsNullOrWhiteSpace(principal.Email) ? principal.Subject : principal.Email,
         principal.RoleNames,

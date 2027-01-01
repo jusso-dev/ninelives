@@ -74,13 +74,16 @@ public static partial class NineLivesEndpoints
                     (int)Math.Clamp(Math.Ceiling((sessions.Deadline(principal) - clock.GetUtcNow()).TotalSeconds), 0, 86400)));
         });
 
-        app.MapPost("/api/v1/auth/activity", async (HttpContext http, ISessionRevocationStore sessions, CancellationToken ct) =>
+        app.MapPost("/api/v1/auth/activity", async (HttpContext http, ISessionRevocationStore sessions, TimeProvider clock, CancellationToken ct) =>
         {
             if (http.GetPrincipal() is not { AuthMethod: "SAML2" or "DevBootstrap" } principal ||
                 !await sessions.RecordActivityAsync(principal, ct))
             {
                 return Refuse(StatusCodes.Status401Unauthorized, new ErrorResponse("SessionEnded", "Sign in again."));
             }
+            var left = sessions.Deadline(principal) - clock.GetUtcNow();
+            http.Response.Headers["X-NineLives-Session-Seconds"] = Math.Max(0, Math.Floor(left.TotalSeconds))
+                .ToString(System.Globalization.CultureInfo.InvariantCulture);
             return Results.NoContent();
         });
 
@@ -368,8 +371,9 @@ public static partial class NineLivesEndpoints
         }
 
         var secOpts = securityOptions.Value;
-        var person = validation.Email ?? validation.NameId;
-        var emergency = secOpts.IsEmergencyAccount(person);
+        var emergency = validation.SignInNames.Any(secOpts.IsEmergencyAccount);
+        // Use the reserved address for the whole session, including cutoff and acknowledgement.
+        var person = emergency ? secOpts.EmergencyAccount.Trim() : validation.Email ?? validation.NameId;
         if (emergency && !secOpts.EmergencyAccessEnabled)
         {
             await AuditOpenEndpointAsync(http, store, "session.emergency.denied", "SAML2", "Person", person, "Emergency access is disabled.");
@@ -382,16 +386,36 @@ public static partial class NineLivesEndpoints
         }
         try
         {
+            var now = DateTimeOffset.UtcNow;
+            var cutoff = validation.SignInNames.Select(revocations.GetSessionsEndedBefore).Max();
+            // A slow POST cannot resurrect an assertion created before the cutoff. Allow one
+            // second of clock uncertainty on the side of refusing a near-simultaneous sign-in.
+            if (cutoff is { } ended && (validation.IssuedAtUtc is not { } issued ||
+                issued <= ended.AddSeconds(1) || issued > now.AddSeconds(1)))
+            {
+                const string reason = "Access changed during sign-in. Check the identity provider clock and start a new sign-in.";
+                await AuditOpenEndpointAsync(http, store, "saml.acs.rejected", "SAML2", "Person", person, reason);
+                return SignInRefused(http, reason);
+            }
+
             // Only a verified assertion can trigger a change to another session.
             var active = await revocations.GetSessionsAsync(ct);
             if (active.Any(s => s.Person.Equals(person, StringComparison.OrdinalIgnoreCase) &&
                 !s.Roles.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(validation.MappedRoles)))
             {
-                await EndPersonAsync(person, AuditActor.System("role-change"), revocations, store,
-                    http.RequestServices.GetRequiredService<INekoChamberOrchestrator>(), TimeProvider.System);
+                var lostAccess = !NineLivesRbacPolicy.ResolvePermissions(validation.MappedRoles).Contains(NineLivesPermissions.ChambersAccess);
+                // Keep the sign-in instant fixed. An administrator cutting access while this
+                // request is awaiting storage must still be able to stop the new session.
+                var endedIds = await CutOffAsync(person, revocations, now.AddTicks(-1), active, lostAccess);
+                await store.AppendAuditAsync(new LedgerEntry(AuditActor.System("role-change"), "session.end", "Person", person,
+                    "Success", new()
+                    {
+                        ["ended"] = endedIds.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        ["sessions"] = string.Join(", ", endedIds),
+                        ["ownedWorkspaceCleanupRequested"] = lostAccess ? "true" : "false"
+                    }));
             }
 
-            var now = DateTimeOffset.UtcNow;
             // SAML Conditions/@NotOnOrAfter governs the short assertion validation window (typically 5 min in Authentik/Entra),
             // NOT the authenticated application session lifetime. Use configured SessionTtlMinutes.
             var sessionExpiry = now + secOpts.SessionLifetime(validation.MappedRoles);
@@ -399,7 +423,7 @@ public static partial class NineLivesEndpoints
             var principal = new AuthenticatedPrincipal(
                 Subject: validation.NameId,
                 DisplayName: validation.DisplayName ?? validation.NameId,
-                Email: validation.Email ?? validation.NameId,
+                Email: person,
                 Roles: validation.MappedRoles,
                 AuthMethod: "SAML2",
                 SessionId: $"sess-{Guid.NewGuid():N}"[..20],
@@ -419,8 +443,6 @@ public static partial class NineLivesEndpoints
             {
                 await store.AppendAuditAsync(new LedgerEntry(AuditActor.From(principal, http.GetClientIp()), "session.emergency",
                     "Session", principal.SessionId, "Success", new()));
-                http.RequestServices.GetRequiredService<StartupWarnings>().SetCheckWarning("emergency",
-                    $"Emergency sign-in by {person} at {now:u}. Check the ledger, end access and rotate credentials.", now.UtcTicks);
             }
 
             await revocations.RememberSessionAsync(principal, http.GetClientIp(), ct);

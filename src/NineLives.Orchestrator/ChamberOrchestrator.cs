@@ -137,6 +137,10 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
 
         await EnsureSafeToLaunchAsync(caseId, actor, ct).ConfigureAwait(false);
 
+        bool Ended() => actor.LaunchSession is { } user &&
+            (store is not ISessionRevocationStore sessions || sessions.Deadline(user) <= DateTimeOffset.UtcNow);
+        const string stopped = "The session ended during workspace launch. Sign in again.";
+
         var isDryRun = IsDryRun;
         var image = isDryRun ? string.Empty : await OrRecordAsync(() => ResolveImageAsync(profile, ct), caseId, targetUrl, actor).ConfigureAwait(false);
         var maxMinutes = Math.Max(1, Limits.MaxMinutes);
@@ -170,6 +174,7 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             try
             {
                 ct.ThrowIfCancellationRequested();
+                if (Ended()) throw new InvalidOperationException(stopped);
                 chamber = isDryRun ? Simulate(chamber) : await StartAsync(chamber, image, actor).ConfigureAwait(false);
                 isStarted = true;
                 await store.SaveChamberAsync(chamber, CancellationToken.None).ConfigureAwait(false);
@@ -189,6 +194,13 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         if (chamber.Status == ChamberStatus.Provisioning)
         {
             chamber = await FinishLaunchAsync(chamber, actor, ct).ConfigureAwait(false);
+        }
+
+        if (Ended())
+        {
+            await BurnActiveChamberAsync(chamber.ChamberId, stopped, actor, CancellationToken.None).ConfigureAwait(false);
+            await AuditAsync(actor, "chamber.launch", chamber, "Failed", new() { ["reason"] = stopped }).ConfigureAwait(false);
+            throw new InvalidOperationException(stopped);
         }
 
         try
@@ -680,10 +692,14 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
     {
         var active = (await store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false)).Where(Owns).ToList();
         var now = DateTimeOffset.UtcNow;
-        var due = active.Where(chamber => ReasonToEnd(chamber, now) is not null).ToList();
+        var pending = await store.WorkspacesToEndAsync(ct).ConfigureAwait(false);
+        string? Reason(DetonationChamber chamber, DateTimeOffset at) =>
+            chamber.Status is ChamberStatus.Running or ChamberStatus.Provisioning && pending.Contains(chamber.ChamberId)
+                ? "Owner lost workspace access" : ReasonToEnd(chamber, at);
+        var due = active.Where(chamber => Reason(chamber, now) is not null).ToList();
 
         // While others take their time to end, an administrator can quarantine one that is on the list
-        var count = await EndAllAsync(due, chamber => ReasonToEnd(chamber, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
+        var count = await EndAllAsync(due, chamber => Reason(chamber, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
 
         // Somebody who is connected to one of these may still be able to go on
         await Parallel.ForEachAsync(

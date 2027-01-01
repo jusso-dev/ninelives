@@ -280,6 +280,12 @@ public sealed record SamlAssertionValidationResult(
 
     public string? SessionIndex { get; init; }
 
+    [JsonIgnore]
+    public DateTimeOffset? IssuedAtUtc { get; init; }
+
+    [JsonIgnore]
+    public IReadOnlyList<string> SignInNames { get; init; } = [];
+
     /// <summary>What an administrator needs to know in addition to <see cref="Error"/>. Not for the person who signs in.</summary>
     public string? Detail { get; init; }
 }
@@ -305,7 +311,12 @@ public sealed record EndSessionsResult(
     int ChambersEnded = 0,
     int ChambersFailed = 0,
     int ChambersNeedingManualCleanup = 0,
-    IReadOnlyList<string>? ManualCleanupInstructions = null);
+    IReadOnlyList<string>? ManualCleanupInstructions = null)
+{
+    public IReadOnlyList<string> Unconfirmed { get; init; } = [];
+}
+
+public sealed record EmergencyUse(string EntryId, string Person, DateTimeOffset AtUtc, int Pending);
 
 /// <summary>What an administrator wants to know about the service itself.</summary>
 /// <param name="Warnings">What NineLives said about its settings when it started.</param>
@@ -323,6 +334,7 @@ public sealed record SystemStatusResponse(
     IReadOnlyList<SystemSetting>? Secrets = null)
 {
     public DateTimeOffset MeasuredAtUtc { get; init; } = DateTimeOffset.UtcNow;
+    public EmergencyUse? EmergencyUse { get; init; }
     public bool AuditShippingEnabled { get; init; }
     public AuditBacklog? AuditBacklog { get; init; }
 }

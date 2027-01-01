@@ -56,6 +56,8 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
         "emailAddress"
     ];
 
+    private static readonly string[] AdditionalSignInNames = ["upn", "userPrincipalName"];
+
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly IOptions<Saml2Options> _options;
@@ -606,7 +608,8 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
 
         var format = subjectEl?.Element(SamlNamespace + "NameID")?.Attribute("Format")?.Value.Trim();
         var sessionIndex = assertionEl.Element(SamlNamespace + "AuthnStatement")?.Attribute("SessionIndex")?.Value.Trim();
-        var (displayName, email, rawGroups) = ExtractAttributes(assertionEl, opts.RoleAttributeNames);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { nameId };
+        var (displayName, email, rawGroups) = ExtractAttributes(assertionEl, opts.RoleAttributeNames, names);
         var mappedRoles = MapGroupsToRoles(rawGroups, opts.GroupToRoleMap, opts.AppRolePrefix);
         if (mappedRoles.Count == 0)
         {
@@ -655,6 +658,8 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
             MappedRoles: mappedRoles,
             NotOnOrAfterUtc: effectiveNotOnOrAfter)
         {
+            SignInNames = [.. names],
+            IssuedAtUtc = TryParseSamlTimestamp(assertionEl.Attribute("IssueInstant")?.Value ?? "", out var issued) ? issued : null,
             NameIdFormat = format?.Length is > 0 and <= 256 ? format : null,
             SessionIndex = IsUsableIndex(sessionIndex) && sessionIndex != nameId && sessionIndex != email ? sessionIndex : null
         };
@@ -717,7 +722,7 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
 
     private static (string? DisplayName, string? Email, List<string> RawGroups) ExtractAttributes(
         XElement assertionEl,
-        IReadOnlyList<string> roleAttributeNames)
+        IReadOnlyList<string> roleAttributeNames, HashSet<string> names)
     {
         string? displayName = null;
         string? email = null;
@@ -748,9 +753,15 @@ public sealed class Saml2ServiceProvider : ISaml2ServiceProvider
                     displayName = values[0];
                 }
 
-                if (email is null && MatchesAnyCandidate(attrName, friendlyName, EmailAttributeCandidates))
+                if (MatchesAnyCandidate(attrName, friendlyName, EmailAttributeCandidates))
                 {
-                    email = values[0];
+                    names.UnionWith(values);
+                    email ??= values[0];
+                }
+                else if (MatchesAnyCandidate(attrName, friendlyName, AdditionalSignInNames))
+                {
+                    // Check aliases without changing the primary account used for existing sessions.
+                    names.UnionWith(values);
                 }
 
                 if (roleAttrSet.Contains(attrName) || (!string.IsNullOrEmpty(friendlyName) && roleAttrSet.Contains(friendlyName)))

@@ -25,7 +25,7 @@ services:
 | `ChamberCookieName` | `__Host-ninelives_chamber` | Encrypted short-lived chamber access cookie issued during `/token` and `/authorize`. |
 | `SessionTtlMinutes` | `-1` | Installation default of 720 minutes for new databases or 480 for upgrades. Other values clamp to 5–1440. Compose uses `SECURITY_SESSION_TTL_MINUTES`. |
 | `SessionIdleMinutes` | `-1` | Installation default of 15 minutes for new databases or off for upgrades. Set 1–1440 minutes or 0 to disable. Compose uses `SECURITY_SESSION_IDLE_MINUTES`. |
-| `EmergencyAccount` | Empty | Single exact SAML sign-in address, matched without regard to case. Grants no roles. Compose uses `SECURITY_EMERGENCY_ACCOUNT`. |
+| `EmergencyAccount` | Empty | Single exact address matched against signed NameID and all recognised email and UPN values without regard to case. Grants no roles. Compose uses `SECURITY_EMERGENCY_ACCOUNT`. |
 | `EmergencyAccessEnabled` | `false` | Permit the named identity through normal SAML only. Set its name first. Compose uses `SECURITY_EMERGENCY_ACCESS_ENABLED`. See [emergency access](/roles/platform-admin#emergency-access). |
 | `AdminSessionTtlMinutes` | `0` | The same for a `PlatformAdmin`, at most as long as `SessionTtlMinutes`. `0` means no difference. Compose uses `SECURITY_ADMIN_SESSION_TTL_MINUTES`. Use a limit no longer than the privileged activation. |
 | `RequireHttpsCookies` | `true` | Marks session and chamber cookies `Secure`. Set `false` only on local `http://localhost`. |

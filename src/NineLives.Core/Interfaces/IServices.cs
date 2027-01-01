@@ -84,6 +84,9 @@ public interface IAuditAndCaseStore
 {
     Task InitializeAsync(CancellationToken ct = default);
 
+    Task<HashSet<string>> WorkspacesToEndAsync(CancellationToken ct);
+    Task<EmergencyUse?> PendingEmergencyUseAsync(CancellationToken ct);
+
     Task<AuditEntry> AppendAuditAsync(
         string actor,
         string actorRole,
@@ -255,7 +258,7 @@ public interface ISessionRevocationStore
     Task<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>> FindIdpSessionsAsync(string sessionIndex, CancellationToken ct = default);
 
     /// <summary>Records when an administrator ended all sessions of a person, so chamber access tokens issued before then are rejected too.</summary>
-    Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default);
+    Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default, bool endOwned = false);
 
     /// <summary>When an administrator last ended all sessions of this person, or null if never.</summary>
     DateTimeOffset? GetSessionsEndedBefore(string person);

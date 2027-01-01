@@ -82,12 +82,57 @@ test('Ending access on changed signed roles, explicit activity and emergency not
     if (process.env.NL_CAPTURE) await page.locator('#accountPopover').screenshot({ path: process.env.NL_CAPTURE + '/12-account-popover.png' });
     await signIn(page, 'rescue@shift.example', ENTRA_GROUPS.SOC_VIEWER);
     expect((await page.request.get('/api/v1/system')).status()).toBe(403);
+    await signIn(page, 'rescue@shift.example', ENTRA_GROUPS.PLATFORM_ADMIN);
+    const first = (await (await page.request.get('/api/v1/system')).json()).emergencyUse;
+    expect(first.pending).toBe(2);
+    const acknowledge = () => page.request.post(`/api/v1/system/emergency/${first.entryId}/acknowledge`, { headers });
+    expect((await acknowledge()).status()).toBe(403);
     await signIn(page, 'lead@shift.example', ENTRA_GROUPS.PLATFORM_ADMIN);
     await page.locator('[data-nav-target="systemCard"]').first().click();
     await expect(page.locator('#warningsList')).toContainText('Emergency sign-in by rescue@shift.example');
     await expect(page.locator('#settingsBody')).toContainText('Idle lock after 15 min');
     if (process.env.NL_CAPTURE) await page.locator('#warningsList li').filter({ hasText: 'Emergency sign-in by' }).screenshot({ path: process.env.NL_CAPTURE + '/35-emergency-sign-in.png' });
+    const warnings = page.locator('#warningsList');
+    const button = warnings.getByRole('button', { name: 'Acknowledge sign-in' });
+    await expect(warnings).toContainText('Awaiting review: 2');
+    await button.click();
+    await expect(warnings).toContainText('Awaiting review: 1');
+    expect((await acknowledge()).status()).toBe(409);
+    await button.click();
+    await expect(warnings).not.toContainText('Emergency sign-in by');
+    const ledger = await (await page.request.get('/api/v1/audit?q=session.emergency.acknowledged')).json();
+    expect(ledger.entries).toHaveLength(2);
+    expect(ledger.entries).toContainEqual(expect.objectContaining({ actor: 'lead@shift.example', resourceId: first.entryId }));
+    await page.reload();
+    await expect(page.locator('#settingsBody')).toContainText('Idle lock after 15 min');
+    await expect(warnings).not.toContainText('Emergency sign-in by');
   } finally {
     await original.close();
   }
+});
+
+test('Ending access moves the deadline after activity and retries a failed status check', async ({ page }) => {
+  await page.clock.install();
+  let checks = 0;
+  await page.route('**/api/v1/auth/status', async route => {
+    checks++;
+    if (checks === 2) return route.abort();
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({ response, json: { ...status, remainingSeconds: checks === 1 ? 30 : 900 } });
+  });
+  await page.route('**/api/v1/auth/activity', async route => {
+    const response = await route.fetch();
+    expect(response.headers()['x-ninelives-session-seconds']).toBeTruthy();
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-ninelives-session-seconds': '90' } });
+  });
+  await signIn(page, 'active@shift.example', ENTRA_GROUPS.SOC_ANALYST);
+  const recorded = page.waitForResponse(r => r.url().endsWith('/auth/activity'));
+  await page.click('#authPill');
+  expect((await recorded).status()).toBe(204);
+  await page.clock.fastForward(35000);
+  expect(checks).toBe(1);
+  await page.clock.fastForward(60000);
+  await expect.poll(() => checks).toBe(3);
+  await expect(page.locator('#socWorkspace')).toBeVisible();
 });

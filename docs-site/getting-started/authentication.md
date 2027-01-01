@@ -38,7 +38,11 @@ Choose your address at the top right. **Idle lock** is the maximum gap between r
 
 Typing, pressing a pointer or touch control, and scrolling with the wheel in a visible console report activity at most once every ten seconds. No keystrokes or pointer positions are sent. Reading, background refresh, exports and working only in a separate workspace do not count. Tabs sharing a cookie share that deadline. Another browser has its own. Allow for up to ten seconds of unreported activity. If you see a recording warning, save your work and check the connection.
 
-The server checks access on requests. The console rechecks at the deadline, including when returning to a suspended tab. A suspended or offline screen may retain already displayed information. Lock the device when you step away. After expiry sign in again. If the limit looks wrong, ask an administrator to check [System and session policy](/roles/platform-admin#session-policy).
+The server checks access on requests. The console updates its timer when the server accepts activity. It rechecks at the deadline, including when returning to a suspended tab. If the status request fails, it tries once more after one second. If the console closes, check connectivity and sign in again. A suspended or offline screen may retain already displayed information. Lock the device when you step away. After expiry sign in again. If the limit looks wrong, ask an administrator to check [System and session policy](/roles/platform-admin#session-policy).
+
+Session expiry stops new NineLives requests and limits the lifetime of NineLives chamber tokens used by the Neko proxy. Expiry leaves the workspace running. Kasm issues its own direct link. That link and existing display streams can outlive the console session. Follow your team's procedure for ending a workspace and confirm termination with the provider.
+
+If access changed during sign-in, wait a few seconds and start a new sign-in. An old response from a tab left open before a cutoff cannot restore access. Ask your administrator to check the identity provider clock if this repeats.
 
 <ScreenshotFigure
   src="/screenshots/12-account-popover.png"

@@ -13,6 +13,8 @@ namespace NineLives.Api.Endpoints;
 /// <summary>For the administrator: does it work, and what is set?</summary>
 public static partial class NineLivesEndpoints
 {
+    private static readonly SemaphoreSlim EmergencyAcknowledgement = new(1, 1);
+
     private static void MapSystemEndpoints(WebApplication app)
     {
         app.MapGet("/api/v1/system", async (HttpContext http, IAuditAndCaseStore store, ConnectionMonitor monitor, StartupWarnings warnings, SettingsInForce settings, ISentinelSoarClient shipper, CancellationToken ct) =>
@@ -27,13 +29,52 @@ public static partial class NineLivesEndpoints
                 ? [.. warnings.All, $"{uncheckedCalendarInvites.ToString(CultureInfo.InvariantCulture)} calendar invitation{(uncheckedCalendarInvites == 1 ? string.Empty : "s")} from before v1.2.4 {(uncheckedCalendarInvites == 1 ? "was" : "were")} judged Benign without opening {(uncheckedCalendarInvites == 1 ? "its" : "their")} links. Open Cases to review and re-check them."]
                 : warnings.All;
 
+            var emergency = await store.PendingEmergencyUseAsync(ct);
+            if (emergency is not null)
+            {
+                allWarnings = [.. allWarnings, $"Emergency sign-in by {emergency.Person} at {emergency.AtUtc:u}. Awaiting review: {emergency.Pending}. Check the ledger, end access and rotate credentials."];
+            }
             var backlog = shipper.CanShipAudit ? await store.GetAuditBacklogAsync(ct) : null;
             return Results.Ok(new SystemStatusResponse(
                 BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor, warnings), allWarnings, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), DescribeSettings(settings, shipper, backlog), await SourcesOfAsync(settings, store, ct), DescribeJobs(settings, shipper), DescribeSecrets(settings))
             {
+                EmergencyUse = emergency,
                 AuditShippingEnabled = shipper.CanShipAudit,
                 AuditBacklog = backlog
             });
+        }).RequirePermission(NineLivesPermissions.AdminSystem);
+
+        app.MapPost("/api/v1/system/emergency/{entryId}/acknowledge", async (HttpContext http, string entryId,
+            IAuditAndCaseStore store, SettingsInForce settings, CancellationToken ct) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.AdminSystem))
+            {
+                return errorResult!;
+            }
+            if (principal!.AuthMethod == "ApiKey" || settings.Security.IsEmergencyAccount(principal.Email))
+            {
+                return Refuse(403, new ErrorResponse("Forbidden", "Another administrator must review the emergency sign-in."));
+            }
+            await EmergencyAcknowledgement.WaitAsync(ct);
+            try
+            {
+                var pending = await store.PendingEmergencyUseAsync(ct);
+                if (pending is null || pending.EntryId != entryId)
+                {
+                    return Refuse(409, new ErrorResponse("ReviewChanged", "Refresh System and check the next emergency sign-in."));
+                }
+                if (pending.Person.Equals(principal.Email, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Refuse(403, new ErrorResponse("Forbidden", "A different administrator must acknowledge this sign-in."));
+                }
+                await store.AppendAuditAsync(new LedgerEntry(AuditActor.From(principal, http.GetClientIp()),
+                    "session.emergency.acknowledged", "AuditEntry", entryId, "Success", new()));
+                return Results.NoContent();
+            }
+            finally
+            {
+                EmergencyAcknowledgement.Release();
+            }
         }).RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Asks each service once, and only reads (plus re-runs the Neko firewall probe in parallel when legacy Neko is active)

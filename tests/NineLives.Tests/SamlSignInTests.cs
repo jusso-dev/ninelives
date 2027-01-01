@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -13,6 +14,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
+using NineLives.Core.Serialization;
 using NineLives.Security.Saml;
 using Xunit;
 
@@ -43,16 +45,115 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         Assert.All(response.Headers.GetValues("Set-Cookie"), c => Assert.Contains("secure; ", c + " ", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Fact]
-    public async Task DisabledEmergencySessionIsRefusedEvenWithValidAssertion()
+    [Theory]
+    [InlineData("ana@contoso.example", null)]
+    [InlineData("ana@contoso.example", "alias@contoso.example")]
+    [InlineData("alternate", "alias@contoso.example")]
+    public async Task DisabledEmergencySessionIsRefusedEvenWithValidAssertion(string name, string? mail)
     {
         await using var disabled = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
             config.AddInMemoryCollection(new Dictionary<string, string?> { ["Security:EmergencyAccount"] = "ANA@contoso.example" })));
         using var browser = disabled.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(Portal), AllowAutoRedirect = false });
-        using var response = await PostResponseAsync(browser, await StartAsync(browser));
+        using var response = await PostResponseAsync(browser, await StartAsync(browser), name: name, mail: mail,
+            upns: name == "alternate" ? ["first@contoso.example", "ana@contoso.example"] : null);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Contains("\"authenticated\":false", await browser.GetStringAsync("/api/v1/auth/status"));
         Assert.Equal("session.emergency.denied", (await disabled.Services.GetRequiredService<IAuditAndCaseStore>().GetAuditEntriesAsync(1))[0].Action);
+    }
+
+    [Fact]
+    public async Task SignedPostHeldUntilAfterCutoffCannotStartANewSession()
+    {
+        using var browser = Browser();
+        const string name = "delayed@contoso.example";
+        var request = await StartAsync(browser);
+        var sessions = _factory.Services.GetRequiredService<ISessionRevocationStore>();
+        using var response = await PostResponseAsync(browser, request, name: name,
+            beforePost: () => sessions.RecordSessionsEndedAsync(name, DateTimeOffset.UtcNow));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("Access changed during sign-in", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangedRolesEndOldAccessAndOnlyQueueOwnedChambersAfterPermissionLoss(bool elevated)
+    {
+        var name = $"operator-{elevated}@contoso.example";
+        using var owner = Browser();
+        using var colleague = Browser();
+        using var next = Browser();
+        async Task<string> Launch(HttpClient client, string person)
+        {
+            client.DefaultRequestHeaders.Add("X-Requested-With", "NineLives");
+            using var login = await PostResponseAsync(client, await StartAsync(client), name: person, roles: [NineLivesRoles.DetonationOperator]);
+            Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
+            using var launch = await client.PostAsJsonAsync("/api/v1/chambers/launch",
+                new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
+            launch.EnsureSuccessStatusCode();
+            return (await launch.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.DetonationChamber))!.ChamberId;
+        }
+        var owned = await Launch(owner, name);
+        var shared = await Launch(colleague, $"other-{elevated}@contoso.example");
+        using var issued = await owner.PostAsync($"/api/v1/chambers/{shared}/token", null);
+        issued.EnsureSuccessStatusCode();
+        var link = (await issued.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.ChamberAccessTokenResponse))!;
+        using var isolated = Browser();
+        isolated.DefaultRequestHeaders.Add("X-NineLives-Chamber-Token", link.EphemeralToken);
+        var access = $"/api/v1/chambers/{shared}/authorize";
+        Assert.Equal(HttpStatusCode.OK, (await isolated.GetAsync(access)).StatusCode);
+
+        using var changed = await PostResponseAsync(next, await StartAsync(next), name: name,
+            roles: elevated ? [NineLivesRoles.DetonationOperator, NineLivesRoles.PlatformAdmin] : [NineLivesRoles.SocViewer]);
+        Assert.Equal(HttpStatusCode.Redirect, changed.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await owner.GetAsync("/api/v1/cases/queue")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await isolated.GetAsync(access)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await next.GetAsync("/api/v1/cases/queue")).StatusCode);
+        var store = _factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        Assert.Equal(ChamberStatus.Running, (await store.GetChamberAsync(owned))!.Status);
+        Assert.Equal(!elevated, (await store.WorkspacesToEndAsync(default)).Contains(owned));
+        await _factory.Services.GetRequiredService<INekoChamberOrchestrator>().ReapExpiredChambersAsync();
+        Assert.Equal(elevated ? ChamberStatus.Running : ChamberStatus.Burned, (await store.GetChamberAsync(owned))!.Status);
+        Assert.Equal(ChamberStatus.Running, (await store.GetChamberAsync(shared))!.Status);
+        Assert.Empty(await store.WorkspacesToEndAsync(default));
+    }
+
+    [Fact]
+    public async Task DisablingEmergencyAccessAtRestartEndsExistingAliasSessionPermanently()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            WebApplicationFactory<Program> Open(bool enabled) => _factory.WithWebHostBuilder(builder =>
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Security:EmergencyAccount"] = "rescue@contoso.example",
+                    ["Security:EmergencyAccessEnabled"] = enabled.ToString(),
+                    ["Security:SessionEncryptionKeyBase64"] = key,
+                    ["Storage:SqliteConnectionString"] = $"Data Source={directory.FullName}/auth.db;Pooling=False"
+                })));
+            var options = new WebApplicationFactoryClientOptions { BaseAddress = new Uri(Portal), AllowAutoRedirect = false };
+            string cookie;
+            await using (var first = Open(true))
+            {
+                using var browser = first.CreateClient(options);
+                using var response = await PostResponseAsync(browser, await StartAsync(browser), name: "alternate",
+                    mail: "alias@contoso.example", upns: ["rescue@contoso.example"]);
+                Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync("/api/v1/cases/queue")).StatusCode);
+                cookie = response.Headers.GetValues("Set-Cookie").Single(h => h.StartsWith("__Host-ninelives_session=", StringComparison.Ordinal)).Split(';')[0];
+            }
+            foreach (var enabled in new[] { false, true })
+            {
+                await using var restarted = Open(enabled);
+                using var browser = restarted.CreateClient(options);
+                browser.DefaultRequestHeaders.Add("Cookie", cookie);
+                Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync("/api/v1/cases/queue")).StatusCode);
+                Assert.Equal(1, (await restarted.Services.GetRequiredService<IAuditAndCaseStore>().PendingEmergencyUseAsync(default))!.Pending);
+            }
+        }
+        finally { directory.Delete(true); }
     }
 
     [Fact]
@@ -352,7 +453,7 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         return XElement.Load(inflated).Attribute("ID")!.Value;
     }
 
-    private Task<HttpResponseMessage> PostResponseAsync(
+    private async Task<HttpResponseMessage> PostResponseAsync(
         HttpClient browser,
         string requestId,
         string relayState = "/",
@@ -361,7 +462,12 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         bool assertionNamesRequest = true,
         bool likeKeycloak = false,
         string? sessionIndex = null,
-        string? assertionId = null)
+        string? assertionId = null,
+        string name = "ana@contoso.example",
+        string[]? roles = null,
+        string? mail = null,
+        string[]? upns = null,
+        Func<Task>? beforePost = null)
     {
         var saml = Saml2ServiceProvider.SamlNamespace;
         var samlp = Saml2ServiceProvider.SamlpNamespace;
@@ -387,7 +493,7 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
             new XElement(saml + "Issuer", IdentityProvider),
             new XElement(
                 saml + "Subject",
-                new XElement(saml + "NameID", "ana@contoso.example"),
+                new XElement(saml + "NameID", name),
                 new XElement(saml + "SubjectConfirmation", new XAttribute("Method", method), confirmation)),
             new XElement(
                 saml + "Conditions",
@@ -400,7 +506,10 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
                 new XElement(
                     saml + "Attribute",
                     new XAttribute("Name", "roles"),
-                    new XElement(saml + "AttributeValue", $"NineLives.{NineLivesRoles.SocAnalyst}"))));
+                    (roles ?? [NineLivesRoles.SocAnalyst]).Select(role => new XElement(saml + "AttributeValue", $"NineLives.{role}"))),
+                mail is null ? null : new XElement(saml + "Attribute", new XAttribute("Name", "mail"), new XElement(saml + "AttributeValue", mail)),
+                upns is null ? null : new XElement(saml + "Attribute", new XAttribute("Name", "upn"),
+                    upns.Select(value => new XElement(saml + "AttributeValue", value)))));
         XmlDsigVerifier.SignElement(assertion, _factory.Certificate);
 
         var response = new XElement(
@@ -410,7 +519,8 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
             new XAttribute("Destination", $"{Portal}/saml/acs"),
             new XElement(samlp + "Status", new XElement(samlp + "StatusCode", new XAttribute("Value", "urn:oasis:names:tc:SAML:2.0:status:Success"))),
             assertion);
-        return browser.PostAsync("/saml/acs", new FormUrlEncodedContent(
+        if (beforePost is not null) await beforePost();
+        return await browser.PostAsync("/saml/acs", new FormUrlEncodedContent(
             [new("SAMLResponse", likeKeycloak ? EncodeLikeKeycloak(response) : Encode(response)), new("RelayState", relayState)]));
     }
 

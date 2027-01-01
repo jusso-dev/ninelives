@@ -86,7 +86,7 @@ public static partial class NineLivesEndpoints
                     sampleSha256: request.SampleSha256,
                     profile: request.BrowserProfile,
                     ttlMinutes: request.TtlMinutes,
-                    actor: AuditActor.From(principal!, http.GetClientIp()),
+                    actor: AuditActor.ForLaunch(principal!, http.GetClientIp()),
                     ct: ct);
 
                 return Results.Created($"/api/v1/chambers/{chamber.ChamberId}", chamber.WithoutAccessUrl());

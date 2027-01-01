@@ -376,7 +376,7 @@
   const fetchOrExplain = (url, options) => fetch(url, options).catch(() => { throw new Error("NineLives does not answer. Check your connection and try again."); });
 
   async function apiFetch(url, options = {}) {
-    const { headers: customHeaders, ...restOptions } = options;
+    const { headers: customHeaders, onSuccess, ...restOptions } = options;
     const response = await fetchOrExplain(url, {
       credentials: "same-origin",
       ...restOptions,
@@ -409,6 +409,7 @@
       error.caseId = json?.caseId;
       throw error;
     }
+    onSuccess?.(response);
     return json;
   }
 
@@ -428,17 +429,25 @@
     }
   }
 
-  async function checkSession() {
+  async function checkSession(retry = true) {
+    const due = checkAt;
     const person = currentPrincipal;
     if (!person || isSigningOut) return;
     try {
       const status = await apiFetch("/api/v1/auth/status", { signal: AbortSignal.timeout(5000) });
-      if (currentPrincipal !== person) return;
+      if (currentPrincipal !== person || due !== checkAt) return;
       if (status.authenticated && status.principal?.sessionId === person.sessionId) {
         armSessionCheck(status);
         return;
       }
-    } catch { /* An expired view must close offline too. */ }
+    } catch {
+      if (currentPrincipal !== person || due !== checkAt) return;
+      if (retry) {
+        clearTimeout(accessTimer);
+        accessTimer = setTimeout(() => checkSession(false), 1000);
+        return;
+      }
+    }
     if (currentPrincipal === person) endExpiredSession();
   }
 
@@ -447,7 +456,17 @@
     const now = performance.now();
     if (now - lastInteraction < 10000) return;
     lastInteraction = now;
-    apiFetch("/api/v1/auth/activity", { method: "POST" }).catch(() => {
+    const person = currentPrincipal;
+    const sent = Date.now();
+    apiFetch("/api/v1/auth/activity", {
+      method: "POST",
+      onSuccess: response => {
+        const seconds = response.headers.get("X-NineLives-Session-Seconds");
+        if (currentPrincipal === person && seconds !== null) {
+          armSessionCheck({ remainingSeconds: Number(seconds) - (Date.now() - sent) / 1000 });
+        }
+      }
+    }).catch(() => {
       if (currentPrincipal) showToast("Activity could not be recorded. Your session may end early.", "warn");
     });
   }
@@ -6625,12 +6644,12 @@
     });
     actions.append(createButton(count === null ? "End all sessions" : count === 1 ? "End the Session" : `End ${count} Sessions`, "btn-danger-solid", async () => {
       try {
-        const { ended, chambersEnded = 0, chambersFailed = 0, chambersNeedingManualCleanup = 0, manualCleanupInstructions = [] } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
+        const { ended, chambersEnded = 0, chambersFailed = 0, unconfirmed = [], chambersNeedingManualCleanup = 0, manualCleanupInstructions = [] } = await apiFetch("/api/v1/sessions/end", { method: "POST", body: JSON.stringify({ person }) });
         tr.remove();
         el("endPerson").value = "";
         const parts = [ended ? `${person} is signed out.` : `${person} had no active session. Cutoff saved. Check the spelling.`];
         if (chambersEnded) parts.push(`${pluralise(chambersEnded, "active chamber")} destroyed.`);
-        if (chambersFailed) parts.push(`${pluralise(chambersFailed, "chamber")} could not be confirmed destroyed upstream yet; access is blocked and NineLives will keep retrying.`);
+        if (chambersFailed) parts.push(`${pluralise(chambersFailed, "chamber")} still unconfirmed. Check termination or quarantine with the provider. ${unconfirmed.join(", ")}`);
         if (chambersNeedingManualCleanup) parts.push(`${pluralise(chambersNeedingManualCleanup, "interrupted chamber")} had no upstream ID to destroy automatically; check Kasm/Docker manually${manualCleanupInstructions?.length ? ` (${manualCleanupInstructions.join("; ")})` : ""}.`);
         showToast(parts.join(" "), chambersFailed || chambersNeedingManualCleanup ? "warn" : "ok");
         await Promise.all([loadSessions(), loadChambers(), loadAudit()]);
@@ -6668,8 +6687,8 @@
     const isLow = typeof freeBytes === "number" && freeBytes < 1024 ** 3;
     setText("storageNotice", problem ? `NineLives cannot save anything. ${problem}` : `The disk with the database has only ${formatBytes(freeBytes)} left. When it is full, nobody can sign in.`);
     setVisible("storageNotice", Boolean(problem) || isLow);
-    const emergency = system.warnings.some(w => w.startsWith("Emergency sign-in by "));
-    const count = (emergency ? 1 : 0) + failing.length + system.sources.filter((source) => source.isQuiet).length + (problem || isLow ? 1 : 0);
+    const emergency = system.emergencyUse;
+    const count = (emergency?.pending || 0) + failing.length + system.sources.filter((source) => source.isQuiet).length + (problem || isLow ? 1 : 0);
     const words = Object.assign(document.createElement("span"), { className: "visually-hidden", textContent: count === 1 ? " problem" : " problems" });
     el("navSystemCount").replaceChildren(String(count), words);
     setVisible("navSystemCount", count > 0);
@@ -6679,6 +6698,21 @@
     el("sourcesBody").replaceChildren(...system.sources.map(createSourceRow));
     setVisible("sourcesDeck", system.sources.length > 0);
     el("warningsList").replaceChildren(...system.warnings.map((warning) => Object.assign(document.createElement("li"), { textContent: warning })));
+    if (emergency && currentPrincipal && emergency.person.toLowerCase() !== currentPrincipal.email.toLowerCase()) {
+      const acknowledge = createButton("Acknowledge sign-in", "btn-secondary", async () => {
+        acknowledge.disabled = true;
+        try {
+          await apiFetch("/api/v1/system/emergency/" + encodeURIComponent(emergency.entryId) + "/acknowledge", { method: "POST" });
+          showToast("Emergency sign-in acknowledged in the ledger.", "ok");
+        } catch (err) {
+          showToast(err.message, "danger");
+        } finally {
+          acknowledge.disabled = false;
+          await loadSystem();
+        }
+      });
+      el("warningsList").lastElementChild?.append(" ", acknowledge);
+    }
     setVisible("warningsDeck", system.warnings.length > 0);
     const facts = [
       ["Version", system.commit ? `${system.version}, commit ${system.commit}` : system.version], ["Running since", formatMinute(system.startedAtUtc)],

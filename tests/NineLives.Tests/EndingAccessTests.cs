@@ -116,9 +116,15 @@ public sealed class EndingAccessTests(Xunit.Abstractions.ITestOutputHelper outpu
         for (int minute = 1; minute < 5; minute++)
         {
             _clock.Offset = TimeSpan.FromMinutes(minute);
-            Assert.Equal(HttpStatusCode.NoContent, (await browser.PostAsync("/api/v1/auth/activity", null)).StatusCode);
+            using var activity = await browser.PostAsync("/api/v1/auth/activity", null);
+            Assert.Equal(HttpStatusCode.NoContent, activity.StatusCode);
+            var remaining = int.Parse(activity.Headers.GetValues("X-NineLives-Session-Seconds").Single(), System.Globalization.CultureInfo.InvariantCulture);
+            var expected = 60 * Math.Min(2, 5 - minute);
+            Assert.InRange(remaining, expected - 5, expected);
         }
         _clock.Offset = TimeSpan.FromMinutes(5);
+        var store = app.Services.GetRequiredService<IAuditAndCaseStore>();
+        Assert.Equal(ChamberStatus.Running, (await store.GetChamberAsync(chamber.ChamberId))!.Status);
         Assert.Equal(HttpStatusCode.Unauthorized, (await browser.PostAsync("/api/v1/auth/activity", null)).StatusCode);
     }
 

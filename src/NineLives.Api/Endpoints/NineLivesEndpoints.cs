@@ -299,15 +299,12 @@ public static partial class NineLivesEndpoints
         }).RequirePermission(NineLivesPermissions.AdminSessions);
     }
 
-    private static async Task<EndSessionsResult> EndPersonAsync(string person, AuditActor actor, ISessionRevocationStore sessions,
-        IAuditAndCaseStore store, INekoChamberOrchestrator orchestrator, TimeProvider clock)
+    private static async Task<List<string>> CutOffAsync(string person, ISessionRevocationStore sessions, DateTimeOffset endedAt,
+        IReadOnlyList<SignedInSession> signedIn, bool endOwned)
     {
-        // Once validated, finish revoking sessions, destroying active chambers, and writing the audit entry even if the caller disconnects.
-        var endedAt = clock.GetUtcNow();
         var ended = new List<string>();
-        var signedIn = await sessions.GetSessionsAsync(CancellationToken.None);
         // Block every entry point before any individual writes or slow provider calls.
-        await sessions.RecordSessionsEndedAsync(person, endedAt, CancellationToken.None);
+        await sessions.RecordSessionsEndedAsync(person, endedAt, CancellationToken.None, endOwned);
         foreach (var session in signedIn.Where(s => s.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))
         {
             if (await sessions.RevokeSessionAsync(session.SessionId, session.ExpiresAtUtc, CancellationToken.None))
@@ -316,13 +313,23 @@ public static partial class NineLivesEndpoints
             }
         }
 
+        return ended;
+    }
+
+    private static async Task<EndSessionsResult> EndPersonAsync(string person, AuditActor actor, ISessionRevocationStore sessions,
+        IAuditAndCaseStore store, INekoChamberOrchestrator orchestrator, TimeProvider clock)
+    {
+        // Once validated, finish revoking sessions, destroying active chambers, and writing the audit entry even if the caller disconnects.
+        var endedAt = clock.GetUtcNow();
+        var signedIn = await sessions.GetSessionsAsync(CancellationToken.None);
+        var ended = await CutOffAsync(person, sessions, endedAt, signedIn, false);
+
         // Destroy running or starting chambers launched or opened by this person concurrently so a slow upstream deletion cannot delay other chambers.
         var chambersEnded = new System.Collections.Concurrent.ConcurrentBag<string>();
         var chambersFailed = new System.Collections.Concurrent.ConcurrentBag<string>();
         var chambersManual = new System.Collections.Concurrent.ConcurrentBag<(string ChamberId, string Instruction)>();
         var activeChambers = await store.ListChambersAsync(activeOnly: true, CancellationToken.None);
         var targets = activeChambers.Where(c =>
-            c.Status is ChamberStatus.Running or ChamberStatus.Provisioning &&
             (c.CreatedBy.Equals(person, StringComparison.OrdinalIgnoreCase) ||
              (c.OpenedBy ?? []).Any(o => o.Person.Equals(person, StringComparison.OrdinalIgnoreCase)))).ToList();
 
@@ -333,7 +340,14 @@ public static partial class NineLivesEndpoints
             {
                 try
                 {
-                    var result = await orchestrator.BurnActiveChamberAsync(chamber.ChamberId, $"Sessions ended for {person}", actor, CancellationToken.None);
+                    var result = chamber.Status is ChamberStatus.Running or ChamberStatus.Provisioning
+                        ? await orchestrator.BurnActiveChamberAsync(chamber.ChamberId, $"Sessions ended for {person}", actor, CancellationToken.None)
+                        : chamber;
+                    if (result is { Status: ChamberStatus.Terminating } or
+                        { Status: ChamberStatus.Quarantined, UpstreamTerminated: false, QuarantineWarning: not null })
+                    {
+                        chambersFailed.Add(chamber.ChamberId);
+                    }
                     if (result is { Status: ChamberStatus.Burned })
                     {
                         chambersEnded.Add(chamber.ChamberId);
@@ -370,7 +384,7 @@ public static partial class NineLivesEndpoints
                 ["chambersNeedingManualCleanup"] = manualChambers.Count.ToString(CultureInfo.InvariantCulture),
                 ["chambers"] = string.Join(", ", endedChambers.Concat(failedChambers).Concat(manualChambers.Select(x => x.ChamberId)))
             }));
-        return new EndSessionsResult(person, ended.Count, endedChambers.Count, failedChambers.Count, manualChambers.Count, manualInstructions);
+        return new EndSessionsResult(person, ended.Count, endedChambers.Count, failedChambers.Count, manualChambers.Count, manualInstructions) { Unconfirmed = failedChambers };
     }
 
     /// <summary>

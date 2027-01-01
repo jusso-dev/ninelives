@@ -21,6 +21,13 @@ These are individual observations on loopback. They include client scheduling an
 - **Console.** Set the idle limit to one minute in a separate local Chromium run. Left the console untouched with its normal refreshes. The workspace was hidden and the next queue request returned HTTP 401 after 59.617 seconds measured from workspace visibility. Sign-in preceded visibility.
 - **Deadlines.** With a controlled clock, checked polling, a deliberate activity report, two sessions of one person, restart, refusal of late activity, short administrator limits and a workspace token capped by idle expiry. Tested a database without the defaults marker on two starts. No directory lockout, password rotation, remote device wipe or real provider shutdown was tested.
 
+### Review follow-up on 2 January
+
+- On a local Release build we signed in twice as the emergency identity and opened **System** as another administrator. The emergency identity could not approve its own use. Each click reduced the pending count by one, a stale acknowledgement returned 409 and the ledger contained two separate acknowledgements. The notice stayed clear after reload. Chromium also kept the console open after a successful activity report and one failed status request using a controlled browser clock.
+- In the signed SAML test host we added PlatformAdmin to a running operator session. The original session and NineLives link failed. Both the owned workspace and a colleague's shared workspace survived the sweep. With access removed, only the owned workspace was queued and removed. A signed POST held over a cutoff was refused.
+- Provider stand-ins verified a cutoff before startup and during startup, plus repeat cutoffs with a pending termination and an unconfirmed hold. The repeat named both IDs and remained degraded. Session expiry alone left an existing dry-run workspace running. No direct Kasm link or established stream was timed.
+- Tested the reserved identity as NameID and as a secondary UPN, disabled it across restart and confirmed the old session stayed invalid after re-enabling. Restored a fixture without the defaults marker or activity fields to an empty installation. The case survived, sessions were empty and the previous eight-hour default with idle lock off applied.
+
 ## Monthly handover checks
 
 On 1 January 2027 we followed [Hand over a shift](/actions/reports#hand-over-a-shift) on local Release builds, signed test identities, synthetic reports and dry-run chambers. The screenshot shows one active unassigned report and one unanswered closed report. No mail was sent.

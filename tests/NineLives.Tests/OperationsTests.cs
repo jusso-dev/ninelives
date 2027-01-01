@@ -666,6 +666,47 @@ public sealed class OperationsTests : IDisposable
 
     /// <summary>The tokens in the browsers know nothing of a restore, so somebody who was signed out must not be signed in again by it.</summary>
     [Fact]
+    public async Task Restore_OlderBackupOnNewHostDropsSessionsAndRetainsLegacyLimits()
+    {
+        var first = Database("old-install");
+        var backup = Database("old-backup");
+        var fresh = Database("new-install");
+        using (UseLiveDatabase(first))
+        using (var store = OpenStore(first))
+        {
+            await store.SaveCaseAsync(NewCase("CASE-EXISTING"));
+            await store.RememberSessionAsync(new AuthenticatedPrincipal("ana", "Ana", "ana@contoso.example",
+                [NineLivesRoles.SocAnalyst], "SAML2", "old", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(8)), "203.0.113.7");
+            Assert.Single(await store.GetSessionsAsync());
+            Assert.Equal(0, await DatabaseMaintenance.BackupAsync(backup));
+        }
+
+        using (var db = new SqliteConnection(ConnectionString(backup)))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                DROP TABLE session_defaults;
+                DROP TRIGGER clear_role_cleanup;
+                DROP TABLE role_cleanup;
+                UPDATE sessions SET session_json = json_remove(session_json, '$.lastActivityUtc', '$.idleUntilUtc');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        using (UseLiveDatabase(fresh))
+        {
+            Assert.Equal(0, await DatabaseMaintenance.RestoreAsync(backup));
+        }
+        var policy = new NineLivesSecurityOptions();
+        using var restored = new SqliteAuditAndCaseStore(
+            Options.Create(new StorageOptions { SqliteConnectionString = ConnectionString(fresh), AuditLogExportPath = string.Empty }),
+            new AuditHashChain(), NullLogger<SqliteAuditAndCaseStore>.Instance, Options.Create(policy));
+        Assert.NotNull(await restored.GetCaseAsync("CASE-EXISTING"));
+        Assert.Empty(await restored.GetSessionsAsync());
+        Assert.Equal((480, 0), (policy.SessionTtlMinutes, policy.SessionIdleMinutes));
+    }
+
+    [Fact]
     public async Task Restore_KeepsEndedSessionsEnded()
     {
         var (live, backup) = (Database("sessions"), Database("sessions-backup"));
@@ -1444,7 +1485,7 @@ public sealed class OperationsTests : IDisposable
         public Task RememberIdpSessionAsync(string sessionIndex, string sessionId, DateTimeOffset expiresAtUtc, CancellationToken ct = default) => throw Full();
         public Task<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>> FindIdpSessionsAsync(string sessionIndex, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<(string SessionId, DateTimeOffset ExpiresAtUtc)>>([]);
-        public Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default) => throw Full();
+        public Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default, bool endOwned = false) => throw Full();
         public DateTimeOffset? GetSessionsEndedBefore(string person) => null;
     }
 

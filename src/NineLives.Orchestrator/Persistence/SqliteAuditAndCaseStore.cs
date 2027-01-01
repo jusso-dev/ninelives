@@ -82,7 +82,6 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
 
     // Set before anybody can add an entry, and never changed
     private long _ledgerEndAtStart;
-    public string? LastEmergencySignInAtStart { get; private set; }
 
     // Both guarded by _exportGate
     private readonly Lock _exportGate = new();
@@ -187,6 +186,8 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
 
                 CREATE INDEX IF NOT EXISTS idx_emergency_sign_in ON audit_ledger(sequence_id)
                     WHERE action = 'session.emergency';
+                CREATE INDEX IF NOT EXISTS idx_emergency_ack ON audit_ledger(resource_id)
+                    WHERE action = 'session.emergency.acknowledged';
 
                 CREATE INDEX IF NOT EXISTS idx_audit_ledger_timestamp
                     ON audit_ledger (timestamp_utc);
@@ -258,6 +259,11 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
                     expires_at_unix INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS role_cleanup (chamber_id TEXT PRIMARY KEY);
+                CREATE TRIGGER IF NOT EXISTS clear_role_cleanup AFTER UPDATE OF status ON chambers
+                WHEN NEW.status NOT IN ('Running','Provisioning')
+                BEGIN DELETE FROM role_cleanup WHERE chamber_id = NEW.chamber_id; END;
+
                 CREATE TABLE IF NOT EXISTS ended_people (
                     person TEXT PRIMARY KEY COLLATE NOCASE,
                     ended_at_utc TEXT NOT NULL
@@ -288,8 +294,6 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
                 await read.ExecuteScalarAsync(ct).ConfigureAwait(false);
             }
 
-            cmd.CommandText = "SELECT actor || ' at ' || timestamp_utc FROM audit_ledger WHERE action = 'session.emergency' ORDER BY sequence_id DESC LIMIT 1;";
-            LastEmergencySignInAtStart = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
             cmd.CommandText = "SELECT coalesce(max(sequence_id), 0) FROM audit_ledger;";
             _ledgerEndAtStart = (long)(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) ?? 0L);
             _initialized = true;
@@ -1190,7 +1194,7 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
 
     public bool IsSessionRevoked(string sessionId) => _revokedSessions.ContainsKey(sessionId);
 
-    public async Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default)
+    public async Task RecordSessionsEndedAsync(string person, DateTimeOffset endedAtUtc, CancellationToken ct = default, bool endOwned = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(person);
         ct = CancellationToken.None;
@@ -1206,9 +1210,52 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
             """;
         cmd.Parameters.AddWithValue("$person", normalized);
         cmd.Parameters.AddWithValue("$ended_at_utc", utc.ToString("O", CultureInfo.InvariantCulture));
+        // Commit the cutoff and work for the reaper together. Never wait for a provider at sign-in.
+        using var transaction = connection.BeginTransaction();
+        cmd.Transaction = transaction;
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        if (endOwned)
+        {
+            cmd.CommandText = """
+                INSERT OR IGNORE INTO role_cleanup(chamber_id)
+                SELECT chamber_id FROM chambers WHERE status IN ('Running','Provisioning')
+                    AND json_extract(payload_json, '$.createdBy') = $person COLLATE NOCASE;
+                """;
+            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        transaction.Commit();
 
         _endedPeople.AddOrUpdate(normalized, utc, (_, existing) => utc > existing ? utc : existing);
+    }
+
+    public async Task<EmergencyUse?> PendingEmergencyUseAsync(CancellationToken ct)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT e.entry_id, e.actor, e.timestamp_utc, count(*) OVER ()
+            FROM audit_ledger e WHERE e.action = 'session.emergency'
+                AND NOT EXISTS (SELECT 1 FROM audit_ledger a WHERE a.action = 'session.emergency.acknowledged'
+                    AND a.resource_id = e.entry_id)
+            ORDER BY e.sequence_id LIMIT 1;
+            """;
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false)
+            ? new EmergencyUse(reader.GetString(0), reader.GetString(1), reader.GetDateTimeOffset(2), reader.GetInt32(3))
+            : null;
+    }
+
+    public async Task<HashSet<string>> WorkspacesToEndAsync(CancellationToken ct)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT chamber_id FROM role_cleanup;";
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false)) ids.Add(reader.GetString(0));
+        return ids;
     }
 
     public DateTimeOffset? GetSessionsEndedBefore(string person) =>

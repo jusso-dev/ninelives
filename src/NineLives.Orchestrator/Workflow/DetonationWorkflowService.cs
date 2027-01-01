@@ -200,7 +200,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     sampleSha256: null,
                     profile: request.BrowserProfile,
                     ttlMinutes: request.ChamberTtlMinutes,
-                    actor: AuditActor.From(principal, sourceIp),
+                    actor: AuditActor.ForLaunch(principal, sourceIp),
                     ct: ct).ConfigureAwait(false);
 
                 investigationCase = await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false);
@@ -406,7 +406,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 sampleSha256: null,
                 profile: payload.BrowserProfile,
                 ttlMinutes: null,
-                actor: AuditActor.From(principal, sourceIp),
+                actor: AuditActor.ForLaunch(principal, sourceIp),
                 ct: CancellationToken.None).ConfigureAwait(false);
             return (await WithLaunchedChamberAsync(investigationCase, chamber).ConfigureAwait(false), null);
         }
