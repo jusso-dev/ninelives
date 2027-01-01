@@ -5158,9 +5158,10 @@
 
     syncVerdictFacetUi(el("caseVerdictFilter")?.value || "all");
     const isClosed = el("caseStatusFilter").value.startsWith("Closed") || isReplyQueue();
+    const showClosedTime = isClosed && !repliesByArrival();
     const isUrgent = (el("caseSort").value || (queueIsActive() ? "urgent" : "recent")) === "urgent";
     const order = isUrgent ? "unassigned and highest risk first" : el("caseSort").value === "created" ? "oldest first" : el("caseStatusFilter").value === "changed" ? "those with a note first" : "latest change first";
-    setText("caseTimeHeading", isClosed ? "Closed (UTC)" : "Created (UTC)");
+    setText("caseTimeHeading", showClosedTime ? "Closed (UTC)" : "Created (UTC)");
     const totalRows = caseQueue.groupedTotal ?? caseQueue.total;
     const isGroupedMode = caseQueue.groupedTotal != null && caseQueue.groupedTotal < caseQueue.total;
     const more = totalRows > MAX_CASES_SHOWN && cachedCases.length >= MAX_CASES_SHOWN ? " Narrow the filters to see the rest." : "";
@@ -5363,11 +5364,11 @@
 
       const timeTd = document.createElement("td");
       timeTd.className = "col-time";
-      const time = isClosed ? c.closedAtUtc : c.createdAtUtc;
+      const time = showClosedTime ? c.closedAtUtc : c.createdAtUtc;
       timeTd.title = time || "";
       // The heading says that it is UTC, and nobody works through a queue by the second
       const date = Object.assign(document.createElement("span"), { textContent: formatUtcTimestamp(time).replace(/:\d\d UTC$/, "") });
-      const note = createCellNote(isClosed ? `by ${c.closedBy}${c.firstClosedBy && c.reopenCount ? `, first by ${c.firstClosedBy}` : ""}` : "");
+      const note = createCellNote(showClosedTime ? `by ${c.closedBy}${c.firstClosedBy && c.reopenCount ? `, first by ${c.firstClosedBy}` : ""}` : "");
       if (!isClosed && c.status !== "Closed") note.appendChild(createAge(c.createdAtUtc));
       // A phone has room for one of them: the age while somebody has to act, then the date
       (isClosed || !note.textContent ? note : date).classList.add("wide-only");
@@ -5419,7 +5420,8 @@
       !el("caseFrom").value && !el("caseTo").value;
   }
 
-  const isReplyQueue = () => ["FollowUp/reply", "FollowUp/replyReceived"].includes(el("caseStatusFilter").value);
+  const repliesByArrival = () => el("caseStatusFilter").value === "FollowUp/replyReceived";
+  const isReplyQueue = () => el("caseStatusFilter").value === "FollowUp/reply" || repliesByArrival();
 
   const queueIsActive = () => ["active", "Open", "InProgress"].includes(el("caseStatusFilter").value);
 
@@ -5436,7 +5438,7 @@
   function caseQuery() {
     syncGroupCampaignsToggle();
     const [status, filter] = el("caseStatusFilter").value.split("/");
-    const byArrival = status === "FollowUp" && filter === "replyReceived";
+    const byArrival = repliesByArrival();
     const detail = byArrival ? "reply" : filter;
     const effectiveStatus = status === "changed" ? "all"
       : status === "FollowUp" ? (detail === "reply" ? "Closed" : "all")

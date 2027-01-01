@@ -2414,7 +2414,9 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       if (id === pending) {
         await page.reload();
         await expect(link).toHaveAttribute('href', href);
+        await expect(page.locator('#caseTimeHeading')).toHaveText('Created (UTC)');
         await page.selectOption('#caseStatusFilter', 'FollowUp/reply');
+        await expect(page.locator('#caseTimeHeading')).toHaveText('Closed (UTC)');
         await expect(link).toHaveAttribute('href', new RegExp(`closedFrom=${from}.*closedBefore=${before}`));
       }
       await page.goto(period);
