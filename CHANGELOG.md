@@ -4,6 +4,8 @@ What changes for the people who run NineLives, use its API or act on its verdict
 
 ## Unreleased
 
+- **End Sessions** stays degraded for outstanding launches without a provider ID, including on repeat calls. Failed rows and linked cases show who verified removal, when and under which incident ID. The original warning remains available. A Sentinel retry can launch a replacement once every failed attempt is resolved.
+
 - **Overview** counts unconfirmed workspaces across retained history. **Detonation chambers** shows owner, age, expiry and the next check. Signed-in administrators can record an incident reference after independently verifying a missing-ID launch. Case deletion and retention wait for that check. Existing failures with a chamber search hint appear on upgrade. A new ledger index is created automatically. Reload console tabs. No new settings or permissions.
 
 - New databases use a 15-minute idle limit and a 12-hour absolute session limit. Upgrades keep previous defaults and explicit overrides. Check **System** and reload console tabs. The API stores activity times in session records and adds a database defaults marker. No identity provider permissions change.

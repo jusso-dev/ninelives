@@ -522,6 +522,9 @@ public static class Automation
 /// <summary>Somebody got the access to a chamber.</summary>
 public sealed record ChamberOpening(string Person, DateTimeOffset AtUtc);
 
+/// <summary>Evidence that a launch without a provider ID has ended. A successful automatic cleanup has no incident reference.</summary>
+public sealed record ChamberEndConfirmation(string Actor, DateTimeOffset AtUtc, string? Reference);
+
 public sealed record DetonationChamber(
     string ChamberId,
     string CaseId,
@@ -560,6 +563,8 @@ public sealed record DetonationChamber(
 
     /// <summary>For older launches, the stored provider search hint identifies an ambiguous failure.</summary>
     public bool? NeedsProviderCheck { get; init; }
+
+    public ChamberEndConfirmation? EndConfirmation { get; init; }
 
     /// <summary>Stands for a case when somebody only wants to look at a page.</summary>
     public const string WithoutCase = "CASE-ADHOC";

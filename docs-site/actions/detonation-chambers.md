@@ -105,9 +105,16 @@ Only a signed-in `PlatformAdmin` with `chambers:quarantine` can record this chec
 2. On the missing-ID row choose **Record check**. Verify the chamber ID again. Enter only the incident ID, such as `INC-1042`. Use 1–80 ASCII letters or digits, with dots, hyphens or underscores allowed after the first character. Never paste a URL, secret or personal details.
 3. **Cancel** discards the entry. **Confirm session absent** records your statement and removes the row. It makes no provider call and leaves the original launch marked **Failed**. Verify `chamber.end_confirmed` in the [ledger](/actions/audit-and-compliance). If a colleague already resolved it, refresh and check the ledger before taking further action. There is no undo. Report an incorrect confirmation immediately and check the provider again.
 
-![Three outstanding workspaces and a provider check for a launch without an ID](/screenshots/37-unconfirmed-workspaces.png)
+   ![Three outstanding workspaces and a provider check for a launch without an ID](/screenshots/37-unconfirmed-workspaces.png)
 
-No new settings or permissions are required. On upgrade, reload the console. Existing uncertain failures are identified by the recorded chamber search hint. Earlier terminations may lack a failure count or start time. In that case the list labels age since launch and shows unknown counts. A successful recorded cleanup of a leftover session also clears its missing-ID entry. Retention and case deletion wait for outstanding manual checks. A case already old enough for deletion can become eligible at the next sweep, so keep the provider evidence separately.
+4. In **Detonation chambers**, find the failed row. Check the administrator, UTC time and incident ID. Expand **Original launch report** to see the warning as it appeared before the check. For a linked case, open its ID and select **Evidence** for the same record or **Activity** for the history entry. Standalone chambers have no case history. If the row has left recent history, use the ledger.
+5. After a cutoff, repeat **End Sessions** for the exact sign-in address. Each unresolved launch by that person counts once even if it failed before the first cutoff. The count falls when you record the check or automatic cleanup succeeds. Check for other outstanding workspaces before closing the incident.
+
+![Failed chamber with the recorded provider check, UTC time, incident ID and original report](/screenshots/38-provider-check.png)
+
+Recording a check makes no provider request. A [Sentinel retry](/integrations/sentinel-soar#retries) with automatic launch enabled can now start a replacement if every earlier attempt failed and none remains uncertain.
+
+No new settings or permissions are required. On upgrade, reload the console. Existing uncertain failures are identified by the recorded chamber search hint. Earlier terminations may lack a failure count or start time. In that case the list labels age since launch and shows unknown counts. A successful recorded cleanup of a leftover session also clears its missing-ID entry. Retention and case deletion wait for outstanding manual checks. Recording the check updates the linked case’s last-change time, including for closed cases. Normal retention applies again. Keep provider evidence separately.
 
 ## End it
 

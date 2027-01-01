@@ -84,9 +84,10 @@ public sealed class ChamberLifecycleTests
 
     /// <summary>The playbook asks again. Kasm runs the session of a request that it did not answer, so that one is not repeated.</summary>
     [Theory]
-    [InlineData(HttpStatusCode.Forbidden, 1)]
-    [InlineData(HttpStatusCode.GatewayTimeout, 0)]
-    public async Task IncidentWhoseChamberFailed_GetsOneWithTheRetryUnlessItMayRun(HttpStatusCode failure, int running)
+    [InlineData(HttpStatusCode.Forbidden, 1, false)]
+    [InlineData(HttpStatusCode.GatewayTimeout, 0, false)]
+    [InlineData(HttpStatusCode.GatewayTimeout, 0, true)]
+    public async Task IncidentWhoseChamberFailed_GetsOneWithTheRetryUnlessItMayRun(HttpStatusCode failure, int running, bool reaped)
     {
         var fails = true;
         var kasm = new FakeKasm();
@@ -108,6 +109,39 @@ public sealed class ChamberLifecycleTests
         Assert.NotNull(first.DetonationError);
         Assert.Equal((true, running), (second.Existing, second.Case.Chambers.Count(c => c.Status == ChamberStatus.Running)));
         Assert.Equal(running == 0, second.DetonationError?.Contains("NINELIVES_CHAMBER_ID", StringComparison.Ordinal) ?? false);
+        if (running != 0) return;
+
+        var lost = Assert.Single(second.Case.Chambers);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        if (reaped)
+        {
+            await store.AppendAuditAsync(new LedgerEntry(AuditActor.System("chamber-reaper"), "chamber.burn",
+                "DetonationChamber", lost.ChamberId, "Success", new()));
+        }
+        else
+        {
+            using var check = await admin.PostAsJsonAsync($"/api/v1/chambers/{lost.ChamberId}/confirm-end",
+                new ConfirmChamberEndRequest("INC-42"), NineLivesJsonContext.Default.ConfirmChamberEndRequest);
+            Assert.Equal(HttpStatusCode.NoContent, check.StatusCode);
+        }
+
+        var third = await IngestAsync();
+        Assert.Null(third.DetonationError);
+        var replacement = Assert.Single(third.Case.Chambers, c => c.Status == ChamberStatus.Running);
+        Assert.Equal(replacement.ChamberId, Assert.Single((await IngestAsync()).Case.Chambers, c => c.Status == ChamberStatus.Running).ChamberId);
+        var history = (await store.GetCaseAsync(lost.CaseId))!;
+        var original = Assert.Single(history.Chambers, c => c.ChamberId == lost.ChamberId);
+        Assert.Equal(lost.BurnReason, original.BurnReason);
+        Assert.NotNull(original.EndConfirmation);
+        Assert.Equal(original.EndConfirmation, (await store.GetChamberAsync(lost.ChamberId))!.EndConfirmation);
+        Assert.Equal(reaped ? null : "INC-42", original.EndConfirmation.Reference);
+        if (!reaped)
+        {
+            var check = Assert.Single(history.Activity!, a => a.Comment?.Contains("INC-42", StringComparison.Ordinal) == true);
+            Assert.True(check.IsAboutChamber);
+            Assert.Equal((check.Actor, check.AtUtc), (original.EndConfirmation.Actor, original.EndConfirmation.AtUtc));
+            Assert.Contains(lost.ChamberId, check.Summary);
+        }
     }
 
     /// <summary>A new Kasm has signed its own certificate, so this is the first thing that everybody meets.</summary>

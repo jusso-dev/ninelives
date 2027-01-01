@@ -346,7 +346,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
             else if (payload.AutoLaunchDetonation && duplicate.Chambers.All(c => c.Status == ChamberStatus.Failed))
             {
                 // Kasm may run the session of a launch that it did not answer, and must not run two
-                (duplicate, stillNotStarted) = duplicate.Chambers.FirstOrDefault(c => !c.HasNeverRun) is { } unclear
+                (duplicate, stillNotStarted) = duplicate.Chambers.FirstOrDefault(c => !c.HasNeverRun && c.EndConfirmation is null) is { } unclear
                     ? (duplicate, unclear.BurnReason)
                     : await LaunchForIncidentAsync(duplicate, payload, link, principal, sourceIp).ConfigureAwait(false);
             }

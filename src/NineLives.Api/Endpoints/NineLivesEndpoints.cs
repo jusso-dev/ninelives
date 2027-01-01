@@ -327,7 +327,6 @@ public static partial class NineLivesEndpoints
         // Destroy running or starting chambers launched or opened by this person concurrently so a slow upstream deletion cannot delay other chambers.
         var chambersEnded = new System.Collections.Concurrent.ConcurrentBag<string>();
         var chambersFailed = new System.Collections.Concurrent.ConcurrentBag<string>();
-        var chambersManual = new System.Collections.Concurrent.ConcurrentBag<(string ChamberId, string Instruction)>();
         var activeChambers = await store.ListChambersAsync(activeOnly: true, CancellationToken.None);
         var targets = activeChambers.Where(c =>
             (c.CreatedBy.Equals(person, StringComparison.OrdinalIgnoreCase) ||
@@ -352,13 +351,6 @@ public static partial class NineLivesEndpoints
                     {
                         chambersEnded.Add(chamber.ChamberId);
                     }
-                    else if (result is { Status: ChamberStatus.Failed })
-                    {
-                        var instruction = string.IsNullOrWhiteSpace(result.BurnReason)
-                            ? $"Check Kasm/Docker manually for chamber {chamber.ChamberId} and remove any running session."
-                            : result.BurnReason;
-                        chambersManual.Add((chamber.ChamberId, instruction));
-                    }
                 }
                 catch (UpstreamServiceException)
                 {
@@ -369,8 +361,15 @@ public static partial class NineLivesEndpoints
 
         var endedChambers = chambersEnded.Order(StringComparer.Ordinal).ToList();
         var failedChambers = chambersFailed.Order(StringComparer.Ordinal).ToList();
-        var manualChambers = chambersManual.OrderBy(x => x.ChamberId, StringComparer.Ordinal).ToList();
-        var manualInstructions = manualChambers.Count > 0 ? manualChambers.Select(x => $"{x.ChamberId}: {x.Instruction}").ToList() : null;
+        // A missing-ID launch is already Failed. Re-read after the burns to include both earlier and newly interrupted launches.
+        var manualChambers = (await store.UnconfirmedChambersAsync(CancellationToken.None)).Items
+            .Where(c => c.Status == nameof(ChamberStatus.Failed) && c.Owner.Equals(person, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(c => c.ChamberId, StringComparer.Ordinal).ToList();
+        var manualInstructions = manualChambers.Count == 0 ? null : manualChambers.Select(c =>
+        {
+            var label = c.Provider == "Docker" ? "ninelives.chamber_id=" : DetonationChamber.SearchHint;
+            return $"{c.ChamberId}: Check {c.Provider} for {label}{c.ChamberId} and remove any running session. Record the provider check.";
+        }).ToList();
         var outcome = failedChambers.Count == 0 && manualChambers.Count == 0 ? "Success" : "Degraded";
 
         await store.AppendAuditAsync(new LedgerEntry(

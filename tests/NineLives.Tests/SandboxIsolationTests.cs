@@ -664,8 +664,10 @@ public sealed class SandboxIsolationTests
         Assert.Equal(1, docker.ChamberContainersCreated);
     }
 
-    [Fact]
-    public async Task EndSessions_InterruptedProvisioningChamberWithoutUpstreamId_ReportedAsManualCleanupAndDegraded()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EndSessions_MissingProviderIdStaysDegradedUntilConfirmed(bool alreadyLost)
     {
         var docker = new FakeDockerFirewallHost();
         await using var factory = new NekoFirewallApiFactory(docker);
@@ -684,29 +686,42 @@ public sealed class SandboxIsolationTests
             InternalEndpoint: string.Empty,
             AccessUrl: string.Empty,
             RoomPasswordHash: string.Empty,
-            Status: ChamberStatus.Provisioning,
-            CreatedBy: "lee@corp.local",
+            Status: alreadyLost ? ChamberStatus.Failed : ChamberStatus.Provisioning,
+            CreatedBy: "Äsa@corp.local",
             CreatedAtUtc: DateTimeOffset.UtcNow.AddMinutes(-2),
-            ExpiresAtUtc: DateTimeOffset.UtcNow.AddMinutes(13));
+            ExpiresAtUtc: DateTimeOffset.UtcNow.AddMinutes(13))
+        {
+            BurnReason = alreadyLost ? "Check NINELIVES_CHAMBER_ID=chm-orphaned01" : null
+        };
         await store.SaveChamberAsync(orphaned);
 
-        using var end = await admin.PostAsJsonAsync(
-            "/api/v1/sessions/end",
-            new EndSessionsRequest("lee@corp.local"),
-            NineLivesJsonContext.Default.EndSessionsRequest);
-        end.EnsureSuccessStatusCode();
-        var result = await end.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult);
+        async Task<EndSessionsResult> CutOff()
+        {
+            using var end = await admin.PostAsJsonAsync(
+                "/api/v1/sessions/end",
+                new EndSessionsRequest("äsa@corp.local"),
+                NineLivesJsonContext.Default.EndSessionsRequest);
+            end.EnsureSuccessStatusCode();
+            return (await end.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult))!;
+        }
+
+        var result = await CutOff();
 
         Assert.NotNull(result);
         Assert.Equal(0, result.ChambersEnded);
         Assert.Equal(0, result.ChambersFailed);
         Assert.Equal(1, result.ChambersNeedingManualCleanup);
         Assert.NotNull(result.ManualCleanupInstructions);
-        Assert.Contains(result.ManualCleanupInstructions, line => line.Contains("chm-orphaned01", StringComparison.Ordinal));
+        Assert.Contains("NINELIVES_CHAMBER_ID=chm-orphaned01", Assert.Single(result.ManualCleanupInstructions));
 
         var entries = await store.GetAuditEntriesAsync(limit: 10);
-        var endEntry = Assert.Single(entries, e => e.Action == "session.end" && e.ResourceId == "lee@corp.local");
+        var endEntry = Assert.Single(entries, e => e.Action == "session.end" && e.ResourceId == "äsa@corp.local");
         Assert.Equal("Degraded", endEntry.Outcome);
+
+        var repeated = await CutOff();
+        Assert.Equal(1, repeated.ChambersNeedingManualCleanup);
+        Assert.Equal(result.ManualCleanupInstructions, repeated.ManualCleanupInstructions);
+        Assert.Equal("Degraded", (await store.GetAuditEntriesAsync(1)).Single().Outcome);
 
         const string path = "/api/v1/chambers/chm-orphaned01/confirm-end";
         const string list = "/api/v1/chambers/unconfirmed";
@@ -726,6 +741,12 @@ public sealed class SandboxIsolationTests
         Assert.Equal(("admin@corp.local", orphaned.ChamberId), (entry.Actor, entry.ResourceId));
         Assert.Contains("INC-42", entry.DetailsJson);
         Assert.Equal(ChamberStatus.Failed, (await store.GetChamberAsync(item.ChamberId))!.Status);
+        await store.SaveChamberAsync(orphaned with
+        {
+            ChamberId = "chm-other", CreatedBy = "other@corp.local", Status = ChamberStatus.Failed, NeedsProviderCheck = true
+        });
+        Assert.Equal(0, (await CutOff()).ChambersNeedingManualCleanup);
+        Assert.Equal("Success", (await store.GetAuditEntriesAsync(1)).Single().Outcome);
     }
 
     [Fact]

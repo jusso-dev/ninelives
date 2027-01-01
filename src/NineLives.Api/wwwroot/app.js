@@ -3807,6 +3807,7 @@
             createCellNote(`${browserName(ch.browserProfile)}, ${ch.chamberId}. Started by ${ch.createdBy} on ${formatMinute(ch.createdAtUtc)}.`)
           );
           if (ch.openedBy) text.appendChild(createCellNote(ch.openedBy.length ? `Opened by ${ch.openedBy.map((o) => `${o.person} on ${formatMinute(o.atUtc)}`).join(", ")}.` : "Nobody has opened it."));
+          if (ch.endConfirmation) appendEndConfirmation(text, ch);
           if (ch.status === "Burned") text.appendChild(createCellNote(`Ended on ${time} UTC ${note}: ${ch.burnReason?.replace(/\.$/, "")}.`));
           const left = document.createElement("div");
           left.className = "ioc-row-left";
@@ -4581,6 +4582,17 @@
     return undefined;
   }
 
+  function appendEndConfirmation(parent, ch) {
+    const check = ch.endConfirmation;
+    const action = check.reference ? "Provider check recorded" : "Leftover session ended";
+    parent.appendChild(createCellNote(`${action} by ${check.actor} on ${formatMinute(check.atUtc)}${check.reference ? " · " + check.reference : ""}`));
+    if (ch.burnReason) {
+      const original = document.createElement("details");
+      original.append(Object.assign(document.createElement("summary"), { textContent: "Original launch report" }), createCellNote(ch.burnReason));
+      parent.appendChild(original);
+    }
+  }
+
   function describeLife(ch) {
     const minutes = (from, to) => Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 60_000));
     if (ch.status === "Burned" && ch.burnedAtUtc) return [formatMinute(ch.burnedAtUtc).replace(" UTC", ""), `after ${minutes(ch.createdAtUtc, ch.burnedAtUtc)} min`];
@@ -4662,7 +4674,8 @@
         warning.textContent = ch.quarantineWarning;
         statusTd.appendChild(warning);
       }
-      if (["Burned", "Failed"].includes(ch.status)) statusTd.appendChild(createCellNote([ch.burnReason?.replace(/\.$/, ""), ch.status === "Burned" && ch.burnedBy && `by ${ch.burnedBy}`].filter(Boolean).join(ch.burnReason === "Ended by hand" ? " " : ", ")));
+      if (ch.endConfirmation) appendEndConfirmation(statusTd, ch);
+      else if (["Burned", "Failed"].includes(ch.status)) statusTd.appendChild(createCellNote([ch.burnReason?.replace(/\.$/, ""), ch.status === "Burned" && ch.burnedBy && `by ${ch.burnedBy}`].filter(Boolean).join(ch.burnReason === "Ended by hand" ? " " : ", ")));
 
       const actionTd = document.createElement("td");
       const actions = buildChamberActions(ch);
@@ -4804,7 +4817,7 @@
       if (person !== currentPrincipal) return;
       if (el("confirmEnd").dataset.chamber === id) resetEndCheck();
       showToast("Provider check recorded for " + id + ".", "ok");
-      await Promise.all([loadChambers(), loadAudit()]);
+      await Promise.all([loadChambers(), loadAudit(), loadCases()]);
     } catch (err) {
       if (person === currentPrincipal) showToast(err.message, "danger");
     } finally {

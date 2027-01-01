@@ -63,7 +63,7 @@ public sealed record CaseActivity(
     string Summary,
     string? Comment = null)
 {
-    private static readonly string[] ChamberVerbs = ["Started ", "Opened ", "Quarantined ", "Released ", "Burned "];
+    private static readonly string[] ChamberVerbs = ["Started ", "Opened ", "Quarantined ", "Released ", "Burned ", "Verified "];
 
     /// <summary>Somebody did something with an isolated browser of the case, which changes nothing in the case itself.</summary>
     [JsonIgnore]

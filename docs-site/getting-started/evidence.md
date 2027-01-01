@@ -4,7 +4,12 @@
 
 On 2 January 2027 AEDT we followed the [provider check procedure](/actions/detonation-chambers#unconfirmed-workspaces) in a local Chromium session against a managed Release build and a disposable SQLite database. We seeded a missing-ID launch, a pending removal and a quarantine warning. Overview showed three and the oldest age. We cancelled the first entry, recorded a synthetic incident reference on the second attempt, saw two rows remain and verified the administrator in `chamber.end_confirmed`. The screenshots use these synthetic records.
 
+We also created a case in the running console’s API and seeded a lost launch against it. Two successive cutoffs for its owner each returned one manual instruction. We recorded `INC-1042`, checked the administrator and UTC time in the failed row, expanded the original warning and opened **Evidence** and **Activity** on the case. The case recorded one check. A third cutoff returned zero manual instructions. All identities, incidents and provider records were synthetic.
+
 Separate tests covered the following paths.
+
+- A missing-ID launch before or during cutoff kept `session.end` degraded across repeats, including a non-ASCII case variant of the owner. A different owner’s pending check did not keep this person’s cutoff degraded.
+- A simulated Kasm timeout blocked a duplicate Sentinel launch. After either an administrator check or a successful leftover burn, the next delivery started one replacement. A further delivery reused it.
 
 - A provider stand-in refused removal twice, then accepted it. The first request time stayed fixed, the failure count increased and the row cleared. A definite launch rejection stayed out of the list. A lost response and an interrupted launch appeared.
 - With the recent list limited to one newer item, two older unresolved failures remained visible and survived retention. Case deletion was blocked until reconciliation. Concurrent confirmations wrote one ledger entry. The second request returned 409. A viewer could read the list but could not record a check.

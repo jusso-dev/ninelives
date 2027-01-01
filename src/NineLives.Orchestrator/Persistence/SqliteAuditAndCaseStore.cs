@@ -401,6 +401,11 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
             var nextSequenceId = lastSequenceId + 1;
             var entryId = $"aud_{Guid.NewGuid():N}";
             var timestampUtc = DateTimeOffset.UtcNow;
+            // A reaper can find the missing provider ID later. Record that resolution with the same transaction as its burn.
+            if (action == "chamber.burn" && resourceType == "DetonationChamber" && outcome == "Success")
+            {
+                await RecordChamberEndAsync(connection, transaction, resourceId, new(actor, timestampUtc, null)).ConfigureAwait(false);
+            }
             var safeDetailsJson = string.IsNullOrWhiteSpace(detailsJson) ? "{}" : detailsJson;
 
             var entryHash = _hashChain.ComputeEntryHash(
@@ -3087,14 +3092,38 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
     public async Task<bool> ConfirmChamberEndAsync(string chamberId, string reference, AuditActor actor) =>
         await AppendAuditAsync(async (connection, transaction) =>
         {
-            await using var cmd = connection.CreateCommand();
-            cmd.Transaction = transaction;
-            cmd.CommandText = $"SELECT case_id FROM chambers c WHERE c.chamber_id = $id AND {ManualEndSql}";
-            cmd.Parameters.AddWithValue("$id", chamberId);
-            if (await cmd.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) is not string caseId) return null;
+            var check = new ChamberEndConfirmation(actor.Name, DateTimeOffset.UtcNow, reference);
+            var caseId = await RecordChamberEndAsync(connection, transaction, chamberId, check).ConfigureAwait(false);
+            if (caseId is null) return null;
             return EntryText.From(new LedgerEntry(actor, "chamber.end_confirmed", "DetonationChamber", chamberId,
                 "Success", new() { ["caseId"] = caseId, ["reference"] = reference }));
         }).ConfigureAwait(false) is not null;
+
+    private async Task<string?> RecordChamberEndAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string chamberId, ChamberEndConfirmation check)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = $"SELECT c.payload_json FROM chambers c WHERE c.chamber_id = $id AND {ManualEndSql}";
+        cmd.Parameters.AddWithValue("$id", chamberId);
+        if (await cmd.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) is not string json) return null;
+
+        var chamber = JsonSerializer.Deserialize(json, NineLivesJsonContext.Default.DetonationChamber)! with { EndConfirmation = check };
+        cmd.CommandText = "UPDATE chambers SET payload_json = $payload WHERE chamber_id = $id";
+        cmd.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(chamber, NineLivesJsonContext.Default.DetonationChamber));
+        await cmd.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+
+        if (chamber.CaseId != DetonationChamber.WithoutCase &&
+            await ReadCaseAsync(connection, transaction, chamber.CaseId, CancellationToken.None).ConfigureAwait(false) is { } current)
+        {
+            var summary = check.Reference is null
+                ? $"Burned a leftover session of an isolated browser ({chamberId})"
+                : $"Verified absence of an isolated browser ({chamberId})";
+            var updated = current.WithChamber(chamber).WithActivity(check.Actor, summary, check.Reference, check.AtUtc);
+            await WriteCaseAsync(connection, transaction, updated with { UpdatedAtUtc = NextTime() }, CancellationToken.None).ConfigureAwait(false);
+        }
+        return chamber.CaseId;
+    }
 
     public async Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default)
     {
