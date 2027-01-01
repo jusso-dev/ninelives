@@ -210,7 +210,10 @@ public sealed class SandboxIsolationTests
 
         await store.SaveChamberAsync(chamber with
         {
-            ChamberId = "held", Status = ChamberStatus.Quarantined, QuarantineWarning = "Provider did not confirm hold", UpstreamTerminated = false
+            ChamberId = "held",
+            Status = ChamberStatus.Quarantined,
+            QuarantineWarning = "Provider did not confirm hold",
+            UpstreamTerminated = false
         });
         using var retry = await admin.PostAsJsonAsync("/api/v1/sessions/end",
             new EndSessionsRequest("lee@corp.local"), NineLivesJsonContext.Default.EndSessionsRequest);
