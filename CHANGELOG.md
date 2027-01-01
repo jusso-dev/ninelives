@@ -8,10 +8,10 @@ What changes for the people who run NineLives, use its API or act on its verdict
 - Reports identify omitted groups in the console and printout, and name an oversized comparison period. HTML case reports distinguish permissions and excluded history from rows omitted at the selection and display limits.
 - Risk numbers in JSON retain their values and gain availability flags. Queue CSV leaves unavailable scores blank. Queue and audit CSV append **Risk score available**. Update imports before upgrading. An unknown verdict with zero shows as unavailable, including in recognised older generated findings. The ledger keeps that zero in old and new entries and labels its availability in the console and CSV.
 - Defender results distinguish search limits from truncated rows. Rerun older mailbox searches to record omitted terms and unreadable rows. Absent counts mean unrecorded. Connections show dated evidence, failed refreshes warn about stale data and the chamber count uses the health response.
-- Failed connection checks stay visible through successful requests until a check passes or the API restarts. Recheck after upgrading. The console uses server time.
+- Failed connection checks stay visible through successful requests until a check passes or the API restarts. Recheck after upgrading. The console discards superseded status responses. Check results follow publication order even if the server clock moves backward.
 - Block lists still return HTTP 200 when limited. Check `truncated` in JSON or `X-NineLives-Truncated` before replacing a firewall feed. Either the case query or the indicator count can limit the result.
 - Sentinel backlog gauges use one current local read. Shipping retries on an invalid cursor instead of silently restarting or reporting success. Check `ninelives_audit_backlog_available` before using pending counts. Verify delivery separately. No new settings or schema migration. Refresh console tabs after upgrading.
-- Clarified the scope of audit, browser, accessibility and component evidence. GitHub private reporting is disabled.
+- Clarified audit sampling groups, shared overflow counters, the CEF pagination exception and the scope of browser, accessibility and component evidence. GitHub private reporting is disabled.
 
 ## 1.2.18 (2026-12-31)
 

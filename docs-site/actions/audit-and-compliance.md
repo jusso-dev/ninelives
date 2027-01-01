@@ -8,7 +8,7 @@
 
 The ledger records successful SAML sign-ins, case changes, chamber launches, access issuance, block requests and server preparation of exports. Each entry includes the previous hash so you can detect later changes.
 
-Opening a case and reading its JSON leave no case-read event. An export entry cannot prove delivery, saving or printing. For sampled events such as refused sign-ins, the ledger keeps the first 20 per action and source network each hour, then the 100th, 1,000th and subsequent powers of ten. Keep independent access logs if you need every request.
+Opening a case and reading its JSON leave no case-read event. An export entry cannot prove delivery, saving or printing. A paginated CEF request adds no `audit.export` entry if the page is empty or contains only the requesting actor’s own `audit.export` entries. See [sampling limits](#sampling-limits) for repeated refusals. Keep independent access logs if you need every request.
 
 <ScreenshotFigure
   src="/screenshots/06-audit-and-rbac.png"
@@ -115,18 +115,18 @@ The role in an entry has all roles that the person had at that moment, for examp
 | **Auth / Session** | `auth.api_key.rejected` | `Denied` | A request came with an API key that is not known. |
 | **Cases & Triage** | `case.create` | `Success` | A case was created by hand or from an incident of Sentinel, with the address that was entered. |
 | **Cases & Triage** | `case.update` | `Success` | A case was assigned, annotated, closed or reopened, or its severity changed, with the values from before. Closing also records the verdict at that time. |
-| **Cases & Triage** | `case.export.stix` | `Success` | A case was saved as a STIX bundle. |
-| **Cases & Triage** | `case.export.report` | `Success` | A case was saved as a report. The report has the number and the hash of this entry. |
+| **Cases & Triage** | `case.export.stix` | `Success` | The server prepared a STIX bundle for the case. |
+| **Cases & Triage** | `case.export.report` | `Success` | The server prepared a case report. The report has the number and the hash of this entry. |
 | **Phishing** | `phishing.inspect` | `Success` | A single URL was inspected with `POST /api/v1/inspect/url`. The links of a case are part of `case.create`. |
 | **Phishing / SSRF** | `phishing.inspect.blocked_ssrf` | `Denied` | URL or redirect hop blocked by `ISsrfGuard` (RFC1918/IMDS/loopback), up to 10 for each case. For links that arrive in an email or a Sentinel incident, only attacks count: a link to your own intranet is no entry. |
-| **Cases & Triage** | `case.export` | `Success` | Somebody downloaded the cases of the queue as a table, how many, and with which filters. |
+| **Cases & Triage** | `case.export` | `Success` | The server prepared a queue CSV and recorded the case count and filters. |
 | **Cases & Triage** | `case.delete` | `Success` | An administrator deleted a case, with the reason, where it came from, and whether it was closed. Not what it was about. Or old closed cases were deleted, with their IDs, because `Storage__DeleteClosedCasesAfterDays` is set. |
 | **Cases & Triage** | `case.personal_data.redacted` | `Success` | An administrator removed personal details from an open or closed case (`POST /api/v1/cases/{caseId}/redact-personal-data`), with the reason, status, verdict, and how many actively removed mailbox references were retained for Defender return. |
 | **Cases & Triage** | `case.links.rechecked` | `Success` | An analyst or automation re-checked HTTP/HTTPS links on an existing case (`POST /api/v1/cases/{caseId}/recheck-links`), recording how many links were checked, the previous and new verdict, the new risk score, and the case status. |
 | **Threat Intel** | `cyberbro.enrich` | `Success` / `Degraded` | Indicators were looked up with `POST /api/v1/enrich/cyberbro`. The first 50 are named, because services outside know them now. The lookup of a new case is part of `case.create`. |
 | **Threat Intel** | `cyberbro.live_ui.open` | `Success` / `Degraded` | Analyst opened the start page of the RBAC-gated `/cyberbro` live workbench. |
 | **Threat Intel** | `cyberbro.live_ui.analyze` | `Success` / `Failed` / `Degraded` | Analyst submitted indicators through the Cyberbro pass-through route `POST /analyze`, recording the upstream outcome, body size, and up to 50 sanitized/defanged indicators across the submitted payload (including form-encoded fields). |
-| **Threat Intel** | `cyberbro.live_ui.export` | `Success` / `Failed` / `Degraded` | Analyst exported or downloaded threat-intelligence results through the Cyberbro pass-through routes `GET /export/{analysisId}` or `GET /api/results/{analysisId}`, recording the upstream outcome. |
+| **Threat Intel** | `cyberbro.live_ui.export` | `Success` / `Failed` / `Degraded` | An analyst requested threat-intelligence results through the Cyberbro pass-through routes `GET /export/{analysisId}` or `GET /api/results/{analysisId}`, recording the upstream outcome. |
 | **Static Malware** | `sample.analyze` | `Success` | In-memory static artefact scan completed. |
 | **Static Malware** | `sample.reporter_muted` | `Refused` | An email upload was refused (`400 ReporterMuted`) because its reporter or sender address is currently listed in `Security:MutedReporters`. |
 | **Chambers** | `chamber.launch` | `Success` / `Failed` | An isolated browser was started, with the address that it opened, or could not be started, with the reason. |
@@ -139,7 +139,7 @@ The role in an entry has all roles that the person had at that moment, for examp
 | **Quarantine** | `chamber.quarantine.released` | `Success` | `PlatformAdmin` released a quarantined workspace back to `Running`. |
 | **Chambers** | `chamber.extend` | `Success` | Somebody gave a chamber more time, with the time before and after. |
 | **Chambers** | `chamber.burn` | `Success` / `Failed` | Chamber destroyed via `Burn Life` or automatic TTL reaper. `launchedBy` names who started it, and `requestedBy` who asked for the end, also when the reaper had to finish it. When it was quarantined, `quarantinedBy` and `quarantineReason` say who wanted to keep it and why. |
-| **Audit** | `audit.export` | `Success` | The ledger was exported as CEF or CSV. |
+| **Audit** | `audit.export` | `Success` | The server prepared a CSV or CEF export. Some CEF pages add no entry. |
 | **Audit** | `audit.chain.broken` | `Failed` | NineLives noticed that the ledger was changed by something else, with the reason. Recorded once for each reason until the next start. |
 | **Defender** | `defender.hunt` | `Success` / `Failed` | A case's indicators were searched for in the tenant. |
 | **Defender** | `defender.email.search` | `Success` / `Failed` | The mailboxes of the organisation were searched for the emails of a case, with the number of copies and mailboxes. |
@@ -153,13 +153,17 @@ The role in an entry has all roles that the person had at that moment, for examp
 | **Sentinel SOAR** | `sentinel.ingest.rejected` | `Denied` | An incident was refused. `reason` says why: a signature that does not belong to the body, a clock that is more than five minutes off, one that has arrived before (`TM-05`), or neither a signature nor a key. |
 | **Sentinel SOAR** | `sentinel.writeback` | `Success` / `Partial` / `Failed` | Case comment & STIX 2.1 Threat Intelligence written back to Sentinel. |
 
-Some actions can be caused by anyone who reaches the server: `saml.authn_request.issued`, `saml.acs.rejected`, `auth.api_key.rejected`, `sentinel.ingest.rejected` and `chamber.authorize.denied`. The same goes for `auth.permission.denied`, which a script can repeat. The ledger is never emptied, so a flood of them is recorded in part. The first 20 of a kind from one network or user in an hour are recorded, then number 100, 1,000 and so on, and the entry names its number. The access log of the reverse proxy has every request.
+### Sampling limits
+
+Requests that can trigger sampling include `saml.authn_request.issued`, `saml.acs.rejected`, `auth.api_key.rejected`, `sentinel.ingest.rejected` and `chamber.authorize.denied`. This also applies to `auth.permission.denied`.
+
+NineLives samples repeated refusals per action over one-hour windows. For unauthenticated requests the counter uses the source network. For authenticated permission denials it uses the actor and required permission. Each counter records attempts 1–20, then 100, 1,000 and subsequent powers of ten. Once 10,000 groups are active, new groups share an overflow counter per action. Even the first refusal from a new source can go unrecorded. Keep reverse proxy access logs for a complete request count.
 
 A change of a case and its entry are stored together, so a crash cannot leave one without the other. For everything that happens elsewhere, such as a block in Defender or a session in Kasm, the entry follows when the answer has arrived.
 
 **Nobody has to agree when an administrator deletes a case, restores a backup or lifts a block.** The ledger says who did it and why, but somebody has to read it. [Query 7 for Sentinel](/integrations/sentinel-soar#_6-kql-analytics-hunting-pack-deploy-sentinel-kql-ninelives-hunting-kql) reports it, and also a start with a new API key. Send its alerts to people who are not administrators of NineLives.
 
-**Reading leaves no entry,** except for the exports above and for opening a chamber. Everybody with a role can read all cases and the whole ledger. The access log of the reverse proxy has the address of every request, but not who made it.
+**Case and ledger reads** do not create individual read events. The standard roles include read access to cases and the ledger. An API key can have a narrower scope. A source address in a proxy log cannot identify the reader on its own.
 
 **The ledger is never shortened,** also not when old cases are deleted. It then still has their notes and closing comments, the names of files, links and people. Say so in your records of personal data.
 
@@ -203,7 +207,7 @@ while :; do
 done
 ```
 
-Reading the ledger in this way adds no entry to it. An export as CSV or CEF does.
+Reading the ledger in this way adds no entry to it. CSV and complete CEF exports add an entry. A paginated CEF request adds no `audit.export` entry if the page is empty or contains only the requesting actor’s own `audit.export` entries. This lets a collector reach the end. Advance using `X-NineLives-Last-Sequence-Id` and record polls independently if every request must be accounted for.
 
 ## Continuous Shipping to Microsoft Sentinel
 

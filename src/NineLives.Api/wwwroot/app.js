@@ -78,6 +78,7 @@
   let caseRequest = 0;
   let drawnCaseTable = "";
   let chamberRequest = 0;
+  let systemRequest = 0;
   /** What somebody was asked about a chamber: { id, kind: "burn" or "quarantine", reason }. */
   let chamberQuestion = null;
   let chambersMovedAt = -Infinity;
@@ -3975,6 +3976,7 @@
     caseRequest++;
     drawnCaseTable = "";
     chamberRequest++;
+    systemRequest++;
     loadedAt = {};
     for (const id of ["systemNotice", "sessionsNotice", "casesNotice", "uncheckedIcsNotice", "chambersNotice", "nekoFirewallNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
     reportRequest++;
@@ -6586,11 +6588,15 @@
   // =========================================================================
   async function loadSystem() {
     if (!hasPerm("admin:system")) return true;
+    const request = ++systemRequest;
     let system;
     try {
       system = await apiFetch("/api/v1/system");
+      // A manual check can refresh the status while a previous poll is still in flight.
+      if (request !== systemRequest) return true;
       noteListLoaded("system");
     } catch (err) {
+      if (request !== systemRequest) return true;
       if (currentPrincipal) noteListProblem("system", "System status", err);
       return false;
     }

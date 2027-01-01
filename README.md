@@ -20,7 +20,7 @@ When someone reports a suspicious email, NineLives inspects the message, support
 | **Triage** | Reported emails, files, links and text become cases, with a verdict, the reasons for it, and the MITRE ATT&CK techniques behind it. Incidents from Sentinel arrive on their own. |
 | **Isolation** | Firefox, Chromium or Tor Browser in [Kasm Workspaces](https://www.kasmweb.com/), with a time limit and quarantine. NineLives requests teardown and retries known failures with a workspace ID. Confirm uncertain outcomes on the Kasm host. |
 | **Response** | Configured integrations can send findings to Sentinel, search licensed Defender data for selected indicators and email copies, and request blocks on managed devices. Check the search limits and the response from Microsoft. |
-| **Evidence** | A verifiable hash chain records successful sign-ins, case changes, chamber operations and server-side export requests. Repeated refusals are sampled. Case reads, local printing and receipt of a download are outside that record. Cases can be exported as HTML, STIX 2.1 or JSON. |
+| **Evidence** | A verifiable hash chain records successful sign-ins, case changes, chamber operations and server-side export requests. Empty CEF pages and pages containing only the requester’s own `audit.export` entries add no entry. Repeated refusals are sampled. Case reads, local printing and receipt of a download are outside that record. Cases can be exported as HTML, STIX 2.1 or JSON. |
 
 **What it is not:** NineLives reads files and never runs them, so it does not replace a sandbox that shows what a program does. A chamber is a browser for links. There is one server with one database, and no cluster. For a company, the browsers need a [paid licence of Kasm](#status-and-help).
 

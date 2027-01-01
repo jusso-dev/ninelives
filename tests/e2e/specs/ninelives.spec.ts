@@ -2242,9 +2242,28 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(rows.nth(0)).toContainText('Last failure');
     await expect(rows.nth(1)).toContainText('Off');
     await expect(rows.nth(2)).toContainText('Unknown');
-    await page.click('#checkConnectionsBtn');
-    await expect(rows.nth(2)).toContainText('Needs action');
-    await expect(rows.nth(2)).toContainText(problem);
+
+    // Hold the pre-check snapshot until the failed check has already been rendered.
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/v1/system', async route => {
+      const snapshot = await (await route.fetch()).json();
+      await held;
+      await route.fulfill({ json: { ...snapshot, measuredAtUtc: '2027-01-01T04:10:00Z', connections: [
+        { name: 'Microsoft Defender', isEnabled: true, lastSuccessUtc: recent }
+      ] } });
+    }, { times: 1 });
+    const started = page.waitForRequest('**/api/v1/system');
+    await page.click('#refreshAllBtn');
+    await started;
+    try {
+      await page.click('#checkConnectionsBtn');
+      await expect(rows.nth(2)).toContainText('Needs action');
+    } finally {
+      release();
+    }
+    await expect(page.locator('#toastRegion')).toContainText('Everything is up to date.');
+    await expect(rows.filter({ hasText: 'Microsoft Defender' })).toContainText(problem);
     await expect(rows.nth(2)).toContainText('Checked 2027-01-01 02:00');
     await expect(rows.nth(2)).toContainText('2027-01-01 04:05');
     await page.click('#checkConnectionsBtn');

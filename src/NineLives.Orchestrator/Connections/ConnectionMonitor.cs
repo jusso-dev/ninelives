@@ -29,8 +29,8 @@ public sealed class ConnectionMonitor(TimeProvider clock)
     public void RecordCheck(ConnectionCheck check)
     {
         ArgumentNullException.ThrowIfNull(check);
-        var at = clock.GetUtcNow();
-        _checks.AddOrUpdate(check.Name, (at, check.Problem), (_, last) => last.At > at ? last : (at, check.Problem));
+        // Publish each result atomically. UTC is for display and may move backwards between checks.
+        _checks[check.Name] = (clock.GetUtcNow(), check.Problem);
     }
 
     private sealed record HostState(DateTimeOffset? LastSuccessUtc, DateTimeOffset? LastFailureUtc, string? Problem, bool IsOutage);

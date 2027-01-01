@@ -103,6 +103,20 @@ public sealed class ConnectionTests
     }
 
     [Fact]
+    public void SuccessfulRecheck_ClearsFailureAfterClockMovesBack()
+    {
+        var clock = new Clock { Now = DateTimeOffset.UnixEpoch.AddHours(12) };
+        var monitor = new ConnectionMonitor(clock);
+        monitor.RecordCheck(new(ConnectionMonitor.Defender, "Missing permission"));
+        clock.Now -= TimeSpan.FromMinutes(30);
+        monitor.RecordCheck(new(ConnectionMonitor.Defender, null));
+
+        var state = monitor.Get(ConnectionMonitor.Defender);
+        Assert.Null(state.CheckProblem);
+        Assert.Equal(clock.Now, state.LastCheckUtc);
+    }
+
+    [Fact]
     public void PermissionCheckFailure_OutlivesSuccessfulTrafficAndClearsOnlyOnRecheck()
     {
         var clock = new Clock();
