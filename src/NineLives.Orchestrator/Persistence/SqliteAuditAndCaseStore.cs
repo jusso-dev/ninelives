@@ -22,6 +22,16 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
         $"'{nameof(ChamberStatus.Provisioning)}', '{nameof(ChamberStatus.Running)}', " +
         $"'{nameof(ChamberStatus.Quarantined)}', '{nameof(ChamberStatus.Terminating)}'";
 
+    // A launch without an ID may still be running. Existing records carry the provider search
+    // hint only on uncertain failures. A successful leftover burn also reconciles such a row.
+    private const string ManualEndSql = $"""
+        c.status = 'Failed' AND coalesce(json_extract(c.payload_json, '$.containerId'), '') = ''
+        AND coalesce(json_extract(c.payload_json, '$.needsProviderCheck'),
+            instr(coalesce(json_extract(c.payload_json, '$.burnReason'), ''), '{DetonationChamber.SearchHint}' || c.chamber_id) > 0)
+        AND NOT EXISTS (SELECT 1 FROM audit_ledger a WHERE a.resource_id = c.chamber_id
+            AND a.action IN ('chamber.end_confirmed', 'chamber.burn') AND a.outcome = 'Success')
+        """;
+
     // Tampering with old entries is found within this time; new entries are verified on every check.
     private static readonly TimeSpan FullVerificationInterval = TimeSpan.FromMinutes(15);
     private const int VerificationBatchSize = 1000;
@@ -183,6 +193,9 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
                     previous_hash TEXT NOT NULL,
                     entry_hash TEXT NOT NULL
                 );
+
+                CREATE INDEX IF NOT EXISTS idx_chamber_end ON audit_ledger(resource_id)
+                    WHERE action IN ('chamber.end_confirmed', 'chamber.burn') AND outcome = 'Success';
 
                 CREATE INDEX IF NOT EXISTS idx_emergency_sign_in ON audit_ledger(sequence_id)
                     WHERE action = 'session.emergency';
@@ -1448,7 +1461,8 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
                     command.CommandText = $"""
                         SELECT EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND c.status IN ({ActiveStatusSql})),
                                EXISTS (SELECT 1 FROM {ActiveBlockSql("cases", "'now'")}),
-                               EXISTS (SELECT 1 FROM {RemovedEmailSql("cases")})
+                               EXISTS (SELECT 1 FROM {RemovedEmailSql("cases")}),
+                               EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND {ManualEndSql})
                         FROM cases WHERE case_id = $case_id;
                         """;
                     await using (var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false))
@@ -1460,6 +1474,7 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
 
                         // Nobody could undo these any more without the case
                         obstacle = reader.GetBoolean(0) ? "A chamber of this case is still running. Burn it first."
+                            : reader.GetBoolean(3) ? "A workspace launch needs a provider check. Review Unconfirmed workspaces in Detonation chambers first."
                             : reader.GetBoolean(1) ? "Defender still blocks indicators of this case. Remove the blocks first, or wait until they expire."
                             : reader.GetBoolean(2) ? "Emails were removed from mailboxes, and only this case knows how to put them back. That is possible for 30 days."
                             : null;
@@ -1549,7 +1564,7 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
                         DELETE FROM cases WHERE case_id IN (
                             SELECT case_id FROM cases
                             WHERE updated_at_utc < $before AND json_extract(payload_json, '$.status') = '{nameof(CaseStatus.Closed)}'
-                              AND NOT EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND c.status IN ({ActiveStatusSql}))
+                              AND NOT EXISTS (SELECT 1 FROM chambers c WHERE c.case_id = cases.case_id AND (c.status IN ({ActiveStatusSql}) OR ({ManualEndSql})))
                               AND NOT EXISTS (SELECT 1 FROM {ActiveBlockSql("cases", "'now'")})
                               AND NOT EXISTS (SELECT 1 FROM {RemovedEmailSql("cases")})
                             ORDER BY updated_at_utc LIMIT $limit)
@@ -1559,8 +1574,9 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
                     // Also those that were launched without a case
                     var chambers = await RunAsync($"""
                         DELETE FROM chambers WHERE chamber_id IN (
-                            SELECT chamber_id FROM chambers
-                            WHERE created_at_utc < $before AND status NOT IN ({ActiveStatusSql}) AND NOT EXISTS (SELECT 1 FROM cases WHERE cases.case_id = chambers.case_id)
+                            SELECT chamber_id FROM chambers c
+                            WHERE created_at_utc < $before AND status NOT IN ({ActiveStatusSql}) AND NOT ({ManualEndSql})
+                              AND NOT EXISTS (SELECT 1 FROM cases WHERE cases.case_id = c.case_id)
                             LIMIT $limit)
                         RETURNING chamber_id;
                         """).ConfigureAwait(false);
@@ -3038,6 +3054,47 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
 
         return people;
     }
+
+    public async Task<UnconfirmedChambers> UnconfirmedChambersAsync(CancellationToken ct)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"""
+            SELECT c.payload_json FROM chambers c
+            WHERE c.status = 'Terminating' OR ({ManualEndSql})
+                OR (c.status = 'Quarantined' AND json_extract(c.payload_json, '$.quarantineWarning') IS NOT NULL
+                    AND NOT coalesce(json_extract(c.payload_json, '$.upstreamTerminated'), 0))
+            """;
+        var items = new List<UnconfirmedChamber>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var chamber = JsonSerializer.Deserialize(reader.GetString(0), NineLivesJsonContext.Default.DetonationChamber)!;
+            var since = chamber.Status switch
+            {
+                ChamberStatus.Terminating => chamber.EndRequestedAtUtc,
+                ChamberStatus.Quarantined => chamber.QuarantinedAtUtc,
+                _ => chamber.BurnedAtUtc
+            };
+            items.Add(new UnconfirmedChamber(chamber.ChamberId, chamber.CaseId, chamber.CreatedBy,
+                chamber.AllocatedUdpStart > 0 ? "Docker" : "Kasm", chamber.Status.ToString(),
+                chamber.CreatedAtUtc, chamber.ExpiresAtUtc, since, chamber.EndFailures));
+        }
+        return new UnconfirmedChambers(_clock.GetUtcNow(), [.. items.OrderBy(c => c.SinceUtc ?? c.CreatedAtUtc).ThenBy(c => c.ChamberId, StringComparer.Ordinal)]);
+    }
+
+    public async Task<bool> ConfirmChamberEndAsync(string chamberId, string reference, AuditActor actor) =>
+        await AppendAuditAsync(async (connection, transaction) =>
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = $"SELECT case_id FROM chambers c WHERE c.chamber_id = $id AND {ManualEndSql}";
+            cmd.Parameters.AddWithValue("$id", chamberId);
+            if (await cmd.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) is not string caseId) return null;
+            return EntryText.From(new LedgerEntry(actor, "chamber.end_confirmed", "DetonationChamber", chamberId,
+                "Success", new() { ["caseId"] = caseId, ["reference"] = reference }));
+        }).ConfigureAwait(false) is not null;
 
     public async Task SaveChamberAsync(DetonationChamber chamber, CancellationToken ct = default)
     {

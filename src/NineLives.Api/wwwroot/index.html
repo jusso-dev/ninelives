@@ -290,6 +290,13 @@
             </section>
           </div>
           <div class="overview-main">
+            <section class="deck deck-flush hidden" aria-labelledby="pendingSummary" id="pendingCard">
+              <header class="deck-title-bar">
+                <h3 id="pendingSummary">Unconfirmed workspaces <span class="count" id="pendingCount"></span></h3>
+                <button class="btn btn-ghost btn-sm" type="button" data-leads-to="chambers">Review</button>
+              </header>
+              <p class="deck-note" id="pendingOldest"></p>
+            </section>
             <section class="deck deck-flush hidden" aria-labelledby="runningHeading" id="runningCard">
               <header class="deck-title-bar">
                 <h3 id="runningHeading">Running chambers <span class="count" id="runningCount"></span></h3>
@@ -477,6 +484,32 @@
           <p class="muted hidden" id="chamberRoleHint" data-testid="chamber-role-hint">Your role can see chambers, but not launch them. Ask a colleague with the role DetonationOperator to open a link in one.</p>
           <p class="response-notice response-notice-warn hidden" id="nekoFirewallNotice" data-testid="neko-firewall-notice" role="alert"></p>
 
+          <section class="deck-flush hidden" id="pendingPanel" aria-labelledby="pendingHeading">
+            <header class="deck-title-bar">
+              <h3 id="pendingHeading">Unconfirmed workspaces <span class="count" id="pendingTotal"></span></h3>
+              <span class="muted" id="pendingMeasured"></span>
+            </header>
+            <p class="deck-note" id="pendingNote">Treat these sessions as open until the provider confirms containment or removal.</p>
+            <p class="response-notice response-notice-warn hidden" id="pendingNotice" role="alert"></p>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="Unconfirmed workspaces">
+              <table class="chambers-table">
+                <thead><tr><th>Workspace and case</th><th>Owner</th><th>Age</th><th>Next step</th></tr></thead>
+                <tbody id="pendingBody"></tbody>
+              </table>
+            </div>
+            <form class="inline-form-drawer hidden" id="confirmEnd">
+              <p id="confirmEndQuestion"></p>
+              <label class="field">
+                <span class="field-label">Incident ID from the provider check</span>
+                <input id="endReference" required maxlength="80" autocomplete="off" placeholder="INC-1042">
+              </label>
+              <div class="btn-group">
+                <button class="btn btn-secondary btn-sm" id="cancelEnd" type="button">Cancel</button>
+                <button class="btn btn-primary btn-sm" id="saveEnd" type="submit">Confirm session absent</button>
+              </div>
+            </form>
+          </section>
+
           <!-- KASM-INSPIRED ONE-CLICK WORKSPACE PROFILE LAUNCHER -->
           <div class="deck-bar">
             <div class="toolbar-controls">
@@ -485,6 +518,7 @@
                 <option value="Provisioning">Provisioning</option>
                 <option value="Running">Running</option>
                 <option value="Quarantined">Quarantined</option>
+                <option value="Terminating">Terminating</option>
                 <option value="Burned">Burned</option>
                 <option value="Failed">Failed</option>
               </select>

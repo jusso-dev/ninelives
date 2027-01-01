@@ -1434,6 +1434,44 @@ public sealed class OperationsTests : IDisposable
         public void Dispose() => action();
     }
 
+    [Fact]
+    public async Task UnconfirmedWorkspaceSurvivesRetentionAndTheRecentListLimitUntilReconciled()
+    {
+        using var store = OpenStore(Database("pending"));
+        var now = DateTimeOffset.UtcNow;
+        var old = now.AddDays(-60);
+        var closed = NewCase("CASE-HOLD") with { Status = CaseStatus.Closed, CreatedAtUtc = old, UpdatedAtUtc = old };
+        await store.SaveCaseAsync(closed);
+        var missing = new DetonationChamber("chm-lost", closed.CaseId, "", "", NekoBrowserProfile.Firefox, "https://example.test/", null,
+            0, 0, "", "", "", ChamberStatus.Failed, "ana@corp.local", old, old.AddMinutes(15), old, "Check NINELIVES_CHAMBER_ID=chm-lost");
+        await store.SaveChamberAsync(missing);
+        await store.SaveChamberAsync(missing with
+        {
+            ChamberId = "chm-adhoc",
+            CaseId = DetonationChamber.WithoutCase,
+            BurnReason = "Check NINELIVES_CHAMBER_ID=chm-adhoc",
+            BurnedAtUtc = old.AddMinutes(10)
+        });
+        await store.SaveChamberAsync(missing with
+        {
+            ChamberId = "chm-new",
+            Status = ChamberStatus.Burned,
+            BurnReason = "Finished",
+            CreatedAtUtc = now
+        });
+        Assert.Equal("chm-new", Assert.Single(await store.ListChambersAsync(limit: 1)).ChamberId);
+        var actor = new AuditActor("admin@corp.local", "PlatformAdmin", "SAML2", "203.0.113.7");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.DeleteCaseAsync(closed.CaseId, "test", actor));
+        Assert.Equal(0, await store.DeleteClosedCasesAsync(now.AddDays(-30), 10));
+        Assert.Equal(["chm-lost", "chm-adhoc"], (await store.UnconfirmedChambersAsync(default)).Items.Select(x => x.ChamberId));
+        Assert.True(await store.ConfirmChamberEndAsync("chm-lost", "INC-42", actor));
+        await store.AppendAuditAsync(new LedgerEntry(AuditActor.System("chamber-reaper"), "chamber.burn",
+            "DetonationChamber", "chm-adhoc", "Success", new()));
+        Assert.Empty((await store.UnconfirmedChambersAsync(default)).Items);
+        Assert.True(await store.DeleteCaseAsync(closed.CaseId, "done", actor));
+        Assert.Equal(1, await store.DeleteClosedCasesAsync(now.AddDays(-30), 10));
+    }
+
     private static InvestigationCase NewCase(string id) => new(
         id, "t", "Manual", null, null, null, null, null, "High", CaseStatus.Open, "seed", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
         10, ThreatVerdict.Benign, "raw", [], [], [], null, []);

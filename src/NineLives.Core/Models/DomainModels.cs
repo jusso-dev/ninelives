@@ -556,7 +556,10 @@ public sealed record DetonationChamber(
 
     /// <summary>A launch that failed for certain, so that another one cannot lead to two sessions.</summary>
     [JsonIgnore]
-    public bool HasNeverRun => Status == ChamberStatus.Failed && BurnReason?.Contains(SearchHint, StringComparison.Ordinal) != true;
+    public bool HasNeverRun => Status == ChamberStatus.Failed && !(NeedsProviderCheck ?? (BurnReason?.Contains(SearchHint, StringComparison.Ordinal) == true));
+
+    /// <summary>For older launches, the stored provider search hint identifies an ambiguous failure.</summary>
+    public bool? NeedsProviderCheck { get; init; }
 
     /// <summary>Stands for a case when somebody only wants to look at a page.</summary>
     public const string WithoutCase = "CASE-ADHOC";
@@ -566,6 +569,10 @@ public sealed record DetonationChamber(
     /// a version of NineLives started it that did not store this.
     /// </summary>
     public IReadOnlyList<ChamberOpening>? OpenedBy { get; init; }
+
+    /// <summary>The first request to end a provider session and the number of unsuccessful attempts, when recorded.</summary>
+    public DateTimeOffset? EndRequestedAtUtc { get; init; }
+    public int? EndFailures { get; init; }
 
     /// <summary>Who has asked for the end. The session can end later, and somebody else can have finished it.</summary>
     public string? BurnedBy { get; init; }

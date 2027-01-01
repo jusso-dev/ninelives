@@ -79,25 +79,53 @@ Each row names the link and the case, who has started the chamber and who has op
 | **Quarantined** | An administrator keeps it as evidence. The row says why and until when. Nobody can open it. |
 | **Terminating** | It is being ended, or Kasm has not confirmed that yet. Nobody can open it, and NineLives asks again every 30 seconds. |
 | **Burned** | It is destroyed. The row says when, how long it ran, why, and by whom. |
-| **Failed** | It did not start, and the row says why. Kasm can still have started a session, see [below](#a-session-that-only-kasm-knows). |
+| **Failed** | NineLives could not finish the launch. Check [Unconfirmed workspaces](#unconfirmed-workspaces) if the provider may have started a session. |
+
+## Unconfirmed workspaces
+
+Use this list at shift handover, after **End Sessions** and after a provider outage. All five roles can read it with `chambers:read`. Count each workspace once, even when several people opened it. The owner is the person or integration that started it.
+
+1. Open **Overview**. Read **Unconfirmed workspaces** and the oldest listed age. Choose **Review** to open **Detonation chambers**. The count covers all stored chambers, including cases outside the most recent 200. The chamber status filter below the list does not affect it.
+2. Read the UTC check time, owner, case, expiry and age. The console refreshes every 30 seconds while visible. Choose **Refresh** after a change. A dash and a warning mean a refresh failed. Any rows still displayed are from the previous check. Escalate if you cannot contact the provider.
+3. Compare each chamber ID with the provider's own records. Treat a session as potentially open while its status is uncertain. Preserve evidence and follow your incident procedure. The list cannot detect a provider session that NineLives never recorded.
+
+![Overview showing three outstanding workspaces and the oldest age](/screenshots/36-unconfirmed-overview.png)
+
+| Next step | What to check |
+| --- | --- |
+| **Verify termination** | NineLives blocks access and requests destruction. Age starts at the first end request. The failure count tracks unsuccessful attempts. The worker retries known IDs on its 30-second sweep. Choose **Terminating** in the status filter to find recent rows. Check provider availability, permissions and actual removal. A successful provider response clears the row. |
+| **Verify containment** | Age starts when the chamber was quarantined. Read the warning in the chamber history. A failed hold is retried. A session may instead be held after an unsuccessful termination request. Follow [quarantine recovery](/actions/workspace-quarantine) and confirm containment before any release. |
+| **No provider ID** | Age starts when the launch was recorded as failed. The provider may have started a session. Search for the exact identifier shown, including `NINELIVES_CHAMBER_ID=` in Kasm. Do not launch a replacement until you have reconciled the first attempt. |
+
+### Record a provider check
+
+Only a signed-in `PlatformAdmin` with `chambers:quarantine` can record this check. API keys cannot do it. There is no manual override for a pending termination or hold.
+
+1. Ask the provider administrator to verify the matching session has ended or never started. Check the provider event history as well as the live session list. If the provider is still processing the launch or your view is incomplete, leave the row open. Save the evidence in an incident.
+2. On the missing-ID row choose **Record check**. Verify the chamber ID again. Enter only the incident ID, such as `INC-1042`. Use 1–80 ASCII letters or digits, with dots, hyphens or underscores allowed after the first character. Never paste a URL, secret or personal details.
+3. **Cancel** discards the entry. **Confirm session absent** records your statement and removes the row. It makes no provider call and leaves the original launch marked **Failed**. Verify `chamber.end_confirmed` in the [ledger](/actions/audit-and-compliance). If a colleague already resolved it, refresh and check the ledger before taking further action. There is no undo. Report an incorrect confirmation immediately and check the provider again.
+
+![Three outstanding workspaces and a provider check for a launch without an ID](/screenshots/37-unconfirmed-workspaces.png)
+
+No new settings or permissions are required. On upgrade, reload the console. Existing uncertain failures are identified by the recorded chamber search hint. Earlier terminations may lack a failure count or start time. In that case the list labels age since launch and shows unknown counts. A successful recorded cleanup of a leftover session also clears its missing-ID entry. Retention and case deletion wait for outstanding manual checks. A case already old enough for deletion can become eligible at the next sweep, so keep the provider evidence separately.
 
 ## End it
 
 **Burn Life** destroys the browser with its memory, cookies and downloads, and wipes the stored session access URL from NineLives' database. For the chamber of a colleague, or one that is quarantined, it asks first, because nothing can be brought back.
 
-When a `PlatformAdmin` uses **End Sessions** for a person in **Access control**, NineLives also destroys every `Running` or `Provisioning` chamber that person launched or opened and invalidates all of their previously issued chamber access tokens, cutting off any browser tab that is still streaming immediately. Chambers already `Quarantined` stay locked under quarantine.
+When a `PlatformAdmin` uses **End Sessions** for a person in **Access control**, NineLives requests destruction of each `Running` or `Provisioning` chamber that person launched or opened and invalidates their earlier NineLives chamber tokens. Kasm direct links and established streams can persist. Verify disconnection at the provider. Chambers already `Quarantined` stay locked under quarantine.
 
 A chamber also ends by itself when its time is over. After a crash or restart, NineLives sweeps immediately on startup (and every 30 seconds afterwards) to finish destroying any `Terminating`, expired, or interrupted chambers. When somebody has deleted its session in Kasm, NineLives notices within a minute or so and gives the place to the next one. This needs the permission `Sessions View` for the API key of Kasm.
 
 ## What stays
 
-The browser is gone, but the record is not. The history of the case has who started, opened, quarantined and burned it. The [report](/actions/investigation-cases) of the case says the same, with the times. In the [audit ledger](/actions/audit-and-compliance), search for the link or for the number of the chamber.
+After confirmed removal the chamber record remains. The history of the case has who started, opened, quarantined and burned it. The [report](/actions/investigation-cases) of the case says the same, with the times. In the [audit ledger](/actions/audit-and-compliance), search for the link or for the number of the chamber.
 
 To start a browser is not to look at the page. So the record keeps both apart, and a link counts as opened only when somebody has opened the chamber.
 
 ## A session that only Kasm knows
 
-When Kasm does not answer the request for a session, NineLives cannot know whether it runs. The chamber is `Failed`, and its reason and the ledger name the environment variable `NINELIVES_CHAMBER_ID` of the session to look for. Delete it in Kasm. Otherwise Kasm ends a session by itself when nobody has been connected for an hour, unless the group setting `keepalive_expiration` says something else.
+When Kasm does not answer the request for a session, NineLives cannot know whether it runs. The chamber is `Failed`, and its reason and the ledger name the environment variable `NINELIVES_CHAMBER_ID` of the session to look for. Check with the provider administrator, preserve evidence and [record the result](#record-a-provider-check). An inactivity timeout alone does not establish absence.
 
 Containers of the Neko backend have a name that NineLives knows beforehand, so it ends these itself.
 

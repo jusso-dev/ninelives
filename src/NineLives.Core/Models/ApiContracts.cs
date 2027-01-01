@@ -31,6 +31,15 @@ public sealed record LaunchChamberRequest(
     int? TtlMinutes = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ConfirmChamberEndRequest(string? Reference = null);
+
+public sealed record UnconfirmedChamber(
+    string ChamberId, string CaseId, string Owner, string Provider, string Status,
+    DateTimeOffset CreatedAtUtc, DateTimeOffset ExpiresAtUtc, DateTimeOffset? SinceUtc, int? EndFailures);
+
+public sealed record UnconfirmedChambers(DateTimeOffset MeasuredAtUtc, IReadOnlyList<UnconfirmedChamber> Items);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record BurnChamberRequest(
     string? Reason);
 

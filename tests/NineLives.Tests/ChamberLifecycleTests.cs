@@ -54,6 +54,8 @@ public sealed class ChamberLifecycleTests
 
         var lost = (await store.GetChamberAsync(chamber.ChamberId))!;
         Assert.Equal(ChamberStatus.Failed, lost.Status);
+        var pending = Assert.Single((await store.UnconfirmedChambersAsync(default)).Items);
+        Assert.Equal((chamber.ChamberId, "Kasm", Alice.Name, lost.BurnedAtUtc), (pending.ChamberId, pending.Provider, pending.Owner, pending.SinceUtc));
         Assert.Contains($"NINELIVES_CHAMBER_ID={chamber.ChamberId}", lost.BurnReason);
         var entry = Assert.Single(await LedgerAsync(store));
         Assert.Equal(("chamber.burn", "Failed"), (entry.Action, entry.Outcome));
@@ -73,6 +75,8 @@ public sealed class ChamberLifecycleTests
         await Assert.ThrowsAsync<UpstreamServiceException>(() => Launch(service, Alice));
 
         var chamber = Assert.Single(await store.ListChambersAsync());
+        Assert.Equal(mayRun, chamber.NeedsProviderCheck);
+        Assert.Equal(mayRun, (await store.UnconfirmedChambersAsync(default)).Items.Any());
         Assert.Equal((ChamberStatus.Failed, mayRun), (chamber.Status, chamber.BurnReason!.Contains("NINELIVES_CHAMBER_ID", StringComparison.Ordinal)));
         var entry = Assert.Single(await LedgerAsync(store));
         Assert.Equal(("alice@corp.local", "chamber.launch", "Failed"), (entry.Actor, entry.Action, entry.Outcome));

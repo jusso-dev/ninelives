@@ -28,6 +28,33 @@ public static partial class NineLivesEndpoints
             return Results.Ok(chambers.Select(c => c.WithoutAccessUrl()).ToList());
         }).RequirePermission(NineLivesPermissions.ChambersRead);
 
+        app.MapGet("/api/v1/chambers/unconfirmed", async (IAuditAndCaseStore store, CancellationToken ct) =>
+            Results.Ok(await store.UnconfirmedChambersAsync(ct))).RequirePermission(NineLivesPermissions.ChambersRead);
+
+        app.MapPost("/api/v1/chambers/{chamberId}/confirm-end", async (HttpContext http, string chamberId,
+            ConfirmChamberEndRequest request, IAuditAndCaseStore store) =>
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.ChambersQuarantine))
+            {
+                return errorResult!;
+            }
+            if (principal!.AuthMethod == "ApiKey")
+            {
+                return Refuse(403, new ErrorResponse("Forbidden", "A signed-in administrator must verify the provider record."));
+            }
+            var reference = request.Reference?.Trim();
+            if (string.IsNullOrEmpty(reference) || reference.Length > 80 || !char.IsAsciiLetterOrDigit(reference[0]) ||
+                reference.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.')))
+            {
+                return Refuse(400, new ErrorResponse("ValidationError", "Enter an incident ID of up to 80 characters. Start with a letter or digit. Dots, underscores and hyphens are allowed."));
+            }
+            if (!await store.ConfirmChamberEndAsync(chamberId, reference, AuditActor.From(principal, http.GetClientIp())))
+            {
+                return Refuse(409, new ErrorResponse("InvalidChamberState", "This chamber is not awaiting a manual check. Refresh Detonation chambers."));
+            }
+            return Results.NoContent();
+        }).RequirePermission(NineLivesPermissions.ChambersQuarantine);
+
         app.MapGet("/api/v1/chambers/{chamberId}", async (
             HttpContext http,
             string chamberId,

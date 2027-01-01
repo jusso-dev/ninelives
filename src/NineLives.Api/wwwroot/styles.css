@@ -1891,6 +1891,29 @@ th {
   overflow-wrap: anywhere;
 }
 
+#pendingPanel {
+  border-bottom: 1px solid var(--color-border);
+}
+
+#pendingPanel .deck-title-bar,
+#pendingCard.has-warning .deck-title-bar {
+  background: var(--color-warn-soft);
+}
+
+#pendingPanel td {
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+#pendingPanel .btn,
+#confirmEnd .btn-group {
+  margin-top: var(--space-2xs);
+}
+
+#confirmEnd .field {
+  max-width: 26rem;
+}
+
 /* An administrator has four buttons, which take two lines when the table is narrow */
 #chambersBody [data-chamber] .btn-group {
   min-width: 14.5rem;

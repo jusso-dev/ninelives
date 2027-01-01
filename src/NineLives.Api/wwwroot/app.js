@@ -54,7 +54,7 @@
     "case.links.rechecked": "Re-checked links of", "case.personal_data.redacted": "Removed personal details from",
     "sample.analyze": "Analysed a file", "sample.reporter_muted": "Refused a muted reporter", "phishing.inspect": "Opened a link", "phishing.inspect.blocked_ssrf": "Did not open a link", "cyberbro.enrich": "Looked up indicators", "cyberbro.live_ui.open": "Opened threat intelligence", "cyberbro.live_ui.analyze": "Submitted indicators in threat intelligence", "cyberbro.live_ui.export": "Exported threat intelligence results",
     "chamber.launch": "Launched", "chamber.launch.blocked": "Did not launch a chamber", "chamber.launch.blocked_ssrf": "Did not launch a chamber", "chamber.access_token.issued": "Opened", "chamber.access_token.denied": "Was not let into", "chamber.authorize.denied": "Was not let into",
-    "chamber.extend": "Gave more time to", "chamber.burn": "Burned", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
+    "chamber.extend": "Gave more time to", "chamber.burn": "Burned", "chamber.end_confirmed": "Verified absence of", "chamber.quarantine": "Quarantined", "chamber.quarantine.released": "Released", "defender.hunt": "Searched Defender for", "defender.email.search": "Searched mailboxes for",
     "defender.email.remove": "Removed emails of", "defender.email.return": "Put back emails of", "defender.indicator.block": "Blocked indicators of", "defender.indicator.unblock": "Unblocked indicators of",
     "sentinel.incident.ingest": "Received an incident for", "sentinel.ingest.rejected": "Refused an incident", "sentinel.writeback": "Wrote back to Sentinel for", "audit.export": "Exported the ledger",
     "audit.chain.broken": "Found a changed ledger", "platform.startup": "NineLives started", "platform.backup": "Made a backup", "platform.restore": "Restored a backup",
@@ -4067,7 +4067,10 @@
       delete list.dataset.content;
       list.replaceChildren();
     }
-    for (const id of ["changesCard", "navChangesCount", "runningCard"]) setVisible(id, false);
+    resetEndCheck();
+    el("pendingBody").replaceChildren();
+    setText("pendingMeasured", "");
+    for (const id of ["changesCard", "navChangesCount", "runningCard", "pendingCard", "pendingPanel", "pendingNotice"]) setVisible(id, false);
     el("reportFigures").replaceChildren();
     el("reportHandover").replaceChildren();
     cachedAuditEntries = [];
@@ -4768,9 +4771,122 @@
     setVisible(`${list}Notice`, true);
   }
 
+  function resetEndCheck() {
+    el("confirmEnd").reset();
+    delete el("confirmEnd").dataset.chamber;
+    setText("confirmEndQuestion", "");
+    setVisible("confirmEnd", false);
+  }
+
+  function startEndCheck(id) {
+    resetEndCheck();
+    el("confirmEnd").dataset.chamber = id;
+    setText("confirmEndQuestion", `Have you verified that ${id} is absent at the provider? This records your check in the ledger. It does not stop a session. Enter only the incident ID.`);
+    setVisible("confirmEnd", true);
+    el("endReference").focus();
+  }
+
+  el("cancelEnd").addEventListener("click", resetEndCheck);
+  el("confirmEnd").addEventListener("submit", async event => {
+    event.preventDefault();
+    const id = event.currentTarget.dataset.chamber;
+    const person = currentPrincipal;
+    if (!id || el("saveEnd").disabled) return;
+    if (!el("pendingNotice").classList.contains("hidden")) {
+      showToast("Refresh the workspace list before recording a check.", "warn");
+      return;
+    }
+    el("saveEnd").disabled = true;
+    try {
+      await apiFetch("/api/v1/chambers/" + encodeURIComponent(id) + "/confirm-end", {
+        method: "POST", body: JSON.stringify({ reference: el("endReference").value.trim() })
+      });
+      if (person !== currentPrincipal) return;
+      if (el("confirmEnd").dataset.chamber === id) resetEndCheck();
+      showToast("Provider check recorded for " + id + ".", "ok");
+      await Promise.all([loadChambers(), loadAudit()]);
+    } catch (err) {
+      if (person === currentPrincipal) showToast(err.message, "danger");
+    } finally {
+      el("saveEnd").disabled = false;
+    }
+  });
+
+  function pendingAge(item, measured) {
+    const since = item.sinceUtc || item.createdAtUtc;
+    const now = Date.parse(measured);
+    const age = now - Date.parse(since) < 60000 ? "Under 1 min" : ageOf(since, now);
+    return item.sinceUtc ? age : age + " since launch";
+  }
+
+  function pendingRow(item, measured) {
+    const row = document.createElement("tr");
+    row.dataset.chamberId = item.chamberId;
+    const workspace = row.insertCell();
+    workspace.append(item.chamberId, createCellNote(item.provider + " · " + (item.caseId === WITHOUT_CASE ? "No case" : item.caseId)));
+    const owner = row.insertCell();
+    owner.append(item.owner, createCellNote("Expiry " + formatMinute(item.expiresAtUtc)));
+    const age = row.insertCell();
+    const since = !item.sinceUtc ? "Start of problem unknown" : item.status === "Quarantined" ? "Since quarantine" :
+      item.status === "Failed" ? "Since launch failure" : "Since end requested";
+    age.append(pendingAge(item, measured), createCellNote(since));
+    const next = row.insertCell();
+    if (item.status === "Failed") {
+      const label = item.provider === "Docker" ? "ninelives.chamber_id=" : "NINELIVES_CHAMBER_ID=";
+      next.append("No provider ID. Check for", createCellNote(label + item.chamberId));
+      if (hasPerm("chambers:quarantine")) next.append(createButton("Record check", "btn-secondary", () => startEndCheck(item.chamberId)));
+      else next.append(createCellNote("Ask a PlatformAdmin to verify removal."));
+    } else if (item.status === "Quarantined") {
+      next.append("Verify containment", createCellNote("Check the provider warning. Preserve the hold."));
+    } else {
+      next.append("Verify termination", createCellNote(item.endFailures == null ? "Failure count unknown" :
+        item.endFailures ? pluralise(item.endFailures, "failed attempt") + ". Automatic retry pending." : "Awaiting provider response"));
+    }
+    return row;
+  }
+
+  async function loadPendingChambers(request) {
+    try {
+      const { items, measuredAtUtc } = await apiFetch("/api/v1/chambers/unconfirmed");
+      if (request !== chamberRequest) return true;
+      const rows = items.map(item => pendingRow(item, measuredAtUtc));
+      const form = el("confirmEnd");
+      if (form.dataset.chamber && !items.some(item => item.status === "Failed" && item.chamberId === form.dataset.chamber)) resetEndCheck();
+      setText("pendingCount", items.length);
+      setText("pendingTotal", items.length);
+      setText("pendingOldest", items.length ? "Oldest listed · " + pendingAge(items[0], measuredAtUtc) : "No outstanding provider checks.");
+      setText("pendingMeasured", "Checked " + formatUtcTimestamp(measuredAtUtc));
+      const body = el("pendingBody");
+      const focused = body.contains(document.activeElement) && document.activeElement.closest("tr")?.dataset.chamberId;
+      body.replaceChildren(...rows);
+      if (focused) rows.find(row => row.dataset.chamberId === focused)?.querySelector("button")?.focus({ preventScroll: true });
+      el("pendingCard").classList.toggle("has-warning", items.length > 0);
+      setVisible("pendingCard", true);
+      setVisible("pendingPanel", items.length > 0);
+      setVisible("pendingNotice", false);
+      return true;
+    } catch (err) {
+      if (currentPrincipal && request === chamberRequest) {
+        const message = "Unconfirmed workspaces could not be refreshed. Check the provider and refresh again.";
+        setText("pendingCount", "–");
+        setText("pendingTotal", "–");
+        setText("pendingOldest", message);
+        setText("pendingNotice", message);
+        el("pendingCard").classList.add("has-warning");
+        for (const id of ["pendingCard", "pendingPanel", "pendingNotice"]) setVisible(id, true);
+      }
+      return false;
+    }
+  }
+
   /** Returns whether the list is current, as the other loaders do. */
   async function loadChambers() {
     const request = ++chamberRequest;
+    const results = await Promise.all([loadRecentChambers(request), loadPendingChambers(request)]);
+    return results.every(Boolean);
+  }
+
+  async function loadRecentChambers(request) {
     try {
       const chambers = await apiFetch(`/api/v1/chambers?limit=${CHAMBERS_SHOWN}`);
       // A slower, older answer would bring a chamber back that was burned in the meantime
@@ -5705,8 +5821,8 @@
     for (const age of document.querySelectorAll("[data-since]")) age.textContent = age.dataset.before + ageOf(age.dataset.since);
   }
 
-  function ageOf(timestamp) {
-    const hours = (Date.now() - new Date(timestamp)) / 3_600_000;
+  function ageOf(timestamp, now = Date.now()) {
+    const hours = (now - new Date(timestamp)) / 3_600_000;
     if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} min`;
     return hours < 48 ? `${Math.round(hours)} h` : `${Math.floor(hours / 24)} days`;
   }

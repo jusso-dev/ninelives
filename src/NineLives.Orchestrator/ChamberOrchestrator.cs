@@ -382,7 +382,14 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             else
             {
                 reason = isGone ? reason : $"{reason} {HowToFind(chamber)}";
-                await SaveAsync(chamber with { Status = ChamberStatus.Failed, AccessUrl = string.Empty, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = reason }).ConfigureAwait(false);
+                await SaveAsync(chamber with
+                {
+                    Status = ChamberStatus.Failed,
+                    AccessUrl = string.Empty,
+                    BurnedAtUtc = DateTimeOffset.UtcNow,
+                    BurnReason = reason,
+                    NeedsProviderCheck = !isGone
+                }).ConfigureAwait(false);
             }
 
             await store.UpdateCaseAsync(chamber.CaseId, c => c.WithActivity(actor.Name, ChamberCaseLink.NotStarted, reason), CancellationToken.None).ConfigureAwait(false);
@@ -505,7 +512,15 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             if (!isRetry)
             {
                 // First, because others could still open the chamber while the product takes its time
-                chamber = chamber with { Status = ChamberStatus.Terminating, AccessUrl = string.Empty, BurnReason = effectiveReason, BurnedBy = actor.Name };
+                chamber = chamber with
+                {
+                    Status = ChamberStatus.Terminating,
+                    AccessUrl = string.Empty,
+                    BurnReason = effectiveReason,
+                    BurnedBy = actor.Name,
+                    EndRequestedAtUtc = DateTimeOffset.UtcNow,
+                    EndFailures = 0
+                };
                 await SaveAsync(chamber).ConfigureAwait(false);
                 if (_starting.TryGetValue(chamberId, out var launch))
                 {
@@ -516,7 +531,14 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
             if (chamber.ContainerId.Length == 0)
             {
                 // NineLives stopped before the product had answered
-                var lost = chamber with { Status = ChamberStatus.Failed, AccessUrl = string.Empty, BurnedAtUtc = DateTimeOffset.UtcNow, BurnReason = $"The launch was interrupted before {Product} answered. {HowToFind(chamber)}" };
+                var lost = chamber with
+                {
+                    Status = ChamberStatus.Failed,
+                    AccessUrl = string.Empty,
+                    BurnedAtUtc = DateTimeOffset.UtcNow,
+                    BurnReason = $"The launch was interrupted before {Product} answered. {HowToFind(chamber)}",
+                    NeedsProviderCheck = true
+                };
                 await SaveAsync(lost).ConfigureAwait(false);
                 await AuditAsync(actor, "chamber.burn", lost, "Failed", new() { ["reason"] = lost.BurnReason, ["launchedBy"] = lost.CreatedBy, ["requestedBy"] = lost.BurnedBy ?? actor.Name }).ConfigureAwait(false);
                 return lost;
@@ -557,7 +579,14 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
     /// </summary>
     private async Task KeepEndingAsync(DetonationChamber chamber, string reason, AuditActor actor, bool isRetry)
     {
-        await SaveAsync(chamber with { Status = ChamberStatus.Terminating, AccessUrl = string.Empty, BurnReason = reason }).ConfigureAwait(false);
+        await SaveAsync(chamber with
+        {
+            Status = ChamberStatus.Terminating,
+            AccessUrl = string.Empty,
+            BurnReason = reason,
+            EndRequestedAtUtc = isRetry ? chamber.EndRequestedAtUtc : chamber.EndRequestedAtUtc ?? DateTimeOffset.UtcNow,
+            EndFailures = isRetry ? chamber.EndFailures + 1 : 1
+        }).ConfigureAwait(false);
 
         // The reaper retries every 30 seconds; one ledger entry per failed burn is enough.
         if (!isRetry || !actor.IsSystem)

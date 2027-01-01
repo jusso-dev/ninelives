@@ -1,5 +1,17 @@
 # Verification evidence
 
+## Unconfirmed workspaces
+
+On 2 January 2027 AEDT we followed the [provider check procedure](/actions/detonation-chambers#unconfirmed-workspaces) in a local Chromium session against a managed Release build and a disposable SQLite database. We seeded a missing-ID launch, a pending removal and a quarantine warning. Overview showed three and the oldest age. We cancelled the first entry, recorded a synthetic incident reference on the second attempt, saw two rows remain and verified the administrator in `chamber.end_confirmed`. The screenshots use these synthetic records.
+
+Separate tests covered the following paths.
+
+- A provider stand-in refused removal twice, then accepted it. The first request time stayed fixed, the failure count increased and the row cleared. A definite launch rejection stayed out of the list. A lost response and an interrupted launch appeared.
+- With the recent list limited to one newer item, two older unresolved failures remained visible and survived retention. Case deletion was blocked until reconciliation. Concurrent confirmations wrote one ledger entry. The second request returned 409. A viewer could read the list but could not record a check.
+- Chromium, Firefox and WebKit used controlled list responses to test the count, viewer and administrator controls, cancellation, refresh while typing, a failed refresh and recovery to a verified empty list. The failed refresh showed an unavailable count.
+
+No real provider was contacted. These exercises verify NineLives records and controls. Actual session absence, provider log coverage and the agency's escalation interval require independent verification.
+
 ## Ending access
 
 On 2 January 2027 AEDT we followed the [leaver procedure](/roles/platform-admin#when-somebody-leaves-or-loses-a-role) on a local managed Release build. One browser engine at a time ran two separate signed SAML sessions for a fictitious operator and a third for an administrator. We used a disposable test database and a dry-run workspace. The operator's original bearer and workspace credentials worked before cutoff. Cancelling the confirmation left access intact.

@@ -221,6 +221,18 @@ public sealed class SandboxIsolationTests
             QuarantineWarning = "Provider did not confirm hold",
             UpstreamTerminated = false
         });
+        var pending = (await store.UnconfirmedChambersAsync(default)).Items;
+        Assert.Equal(2, pending.Count);
+        Assert.Contains(pending, x => x.ChamberId == "held" && x.Status == "Quarantined");
+        var first = Assert.Single(pending, x => x.ChamberId == chamber.ChamberId);
+        Assert.Equal(("Docker", "Terminating", 1), (first.Provider, first.Status, first.EndFailures));
+        Assert.NotNull(first.SinceUtc);
+        Assert.False(await store.ConfirmChamberEndAsync(chamber.ChamberId, "INC-9", AuditActor.System("test")));
+        var reaper = factory.Services.GetRequiredService<INekoChamberOrchestrator>();
+        await reaper.ReapExpiredChambersAsync();
+        var again = Assert.Single((await store.UnconfirmedChambersAsync(default)).Items, x => x.ChamberId == first.ChamberId);
+        Assert.Equal((first.SinceUtc, 2), (again.SinceUtc, again.EndFailures));
+
         using var retry = await admin.PostAsJsonAsync("/api/v1/sessions/end",
             new EndSessionsRequest("lee@corp.local"), NineLivesJsonContext.Default.EndSessionsRequest);
         var repeated = (await retry.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.EndSessionsResult))!;
@@ -228,6 +240,9 @@ public sealed class SandboxIsolationTests
         Assert.Contains("held", repeated.Unconfirmed);
         Assert.Contains(chamber.ChamberId, repeated.Unconfirmed);
         Assert.Equal("Degraded", (await store.GetAuditEntriesAsync(10)).First(e => e.Action == "session.end").Outcome);
+        docker.FailDestroy = false;
+        await reaper.ReapExpiredChambersAsync();
+        Assert.DoesNotContain((await store.UnconfirmedChambersAsync(default)).Items, x => x.ChamberId == first.ChamberId);
     }
 
     [Theory]
@@ -692,6 +707,25 @@ public sealed class SandboxIsolationTests
         var entries = await store.GetAuditEntriesAsync(limit: 10);
         var endEntry = Assert.Single(entries, e => e.Action == "session.end" && e.ResourceId == "lee@corp.local");
         Assert.Equal("Degraded", endEntry.Outcome);
+
+        const string path = "/api/v1/chambers/chm-orphaned01/confirm-end";
+        const string list = "/api/v1/chambers/unconfirmed";
+        using var viewer = await SignInAsync(factory, "viewer@corp.local", NineLivesRoles.SocViewer);
+        var pending = await viewer.GetFromJsonAsync(list, NineLivesJsonContext.Default.UnconfirmedChambers);
+        var item = Assert.Single(pending!.Items);
+        Assert.Equal((orphaned.ChamberId, orphaned.CreatedBy, "Failed"), (item.ChamberId, item.Owner, item.Status));
+        static Task<HttpResponseMessage> Confirm(HttpClient client, string reference) => client.PostAsJsonAsync(path,
+            new ConfirmChamberEndRequest(reference), NineLivesJsonContext.Default.ConfirmChamberEndRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Confirm(viewer, "INC-42")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Confirm(admin, "https://example.test")).StatusCode);
+        var answers = await Task.WhenAll(Confirm(admin, "INC-42"), Confirm(admin, "INC-42"));
+        Assert.Single(answers, a => a.StatusCode == HttpStatusCode.NoContent);
+        Assert.Single(answers, a => a.StatusCode == HttpStatusCode.Conflict);
+        Assert.Empty((await store.UnconfirmedChambersAsync(default)).Items);
+        var entry = Assert.Single(await store.GetAuditEntriesAsync(20), e => e.Action == "chamber.end_confirmed");
+        Assert.Equal(("admin@corp.local", orphaned.ChamberId), (entry.Actor, entry.ResourceId));
+        Assert.Contains("INC-42", entry.DetailsJson);
+        Assert.Equal(ChamberStatus.Failed, (await store.GetChamberAsync(item.ChamberId))!.Status);
     }
 
     [Fact]
