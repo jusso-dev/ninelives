@@ -475,6 +475,31 @@ public sealed class CaseLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task PeriodReport_RepliesFollowArrivalEvenWhenClosureIsInAnotherMonth()
+    {
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        var midnight = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        foreach (var id in new[] { "before", "answered", "after" })
+        {
+            await Store.SaveCaseAsync(NewCase(id, id, ThreatVerdict.Unknown, "mail.example", null) with
+            {
+                CreatedAtUtc = id == "after" ? midnight : midnight.AddSeconds(-1),
+                Status = CaseStatus.Closed,
+                Reporter = new CaseReporter(id, false, null),
+                ReporterAnswer = id == "answered" ? new ReporterAnswer("ana", midnight.AddHours(2)) : null,
+                Resolution = new CaseResolution(CaseClassification.FalsePositive, "Reviewed", "ana", midnight.AddHours(1))
+            });
+        }
+
+        var report = (await viewer.GetFromJsonAsync("/api/v1/reports/period?from=2026-11-01&before=2026-12-01", NineLivesJsonContext.Default.PeriodReport))!;
+        Assert.Equal((2, 2, 1, 0), (report.Received, report.FirstCloseCount, report.RepliesDue, report.UnassignedOpen));
+        var csv = await viewer.GetStringAsync("/api/v1/cases/export.csv?status=Closed&needsFollowUp=reply&createdFrom=2026-11-01&createdBefore=2026-12-01");
+        Assert.Contains("before,before,", csv, StringComparison.Ordinal);
+        Assert.DoesNotContain("after,after,", csv, StringComparison.Ordinal);
+        Assert.DoesNotContain("answered,answered,", csv, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task PeriodReport_CountsWhatCameInAndTheTimeBefore()
     {
         using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);

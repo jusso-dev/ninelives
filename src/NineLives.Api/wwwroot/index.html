@@ -573,6 +573,7 @@
                 </optgroup>
                 <optgroup label="Needs follow-up">
                   <option value="FollowUp/reply">Reply needed to reporter</option>
+                <option value="FollowUp/replyReceived">Reply needed by date received</option>
                   <option value="FollowUp/removal">Incomplete email removal</option>
                 </optgroup>
               </select>
@@ -693,6 +694,7 @@
               <span class="cell-sub" id="reportCounted"></span>
             </header>
             <dl class="report-figures" id="reportFigures" data-testid="report-figures"></dl>
+            <p id="reportHandover" class="report-handover hidden"></p>
           </section>
           <section class="deck deck-flush" aria-labelledby="reportChartHeading" id="reportChartCard">
             <header class="deck-title-bar chart-head">

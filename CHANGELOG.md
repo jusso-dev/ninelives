@@ -4,6 +4,7 @@ What changes for the people who run NineLives, use its API or act on its verdict
 
 ## Unreleased
 
+- Reports show the number of cases timed for each median, active cases without a recorded first look, unassigned active cases and closed reports awaiting replies. The last two link to individual cases by arrival date. The previous reply filter keeps its first-closing dates. Reload the console after upgrading. No new permissions, settings, migrations or CSV columns are needed for these figures.
 - Reports identify omitted groups in the console and printout, and name an oversized comparison period. HTML case reports distinguish permissions and excluded history from rows omitted at the selection and display limits.
 - Risk numbers in JSON retain their values and gain availability flags. Queue CSV leaves unavailable scores blank. Queue and audit CSV append **Risk score available**. Update imports before upgrading. An unknown verdict with zero shows as unavailable, including in recognised older generated findings. The ledger keeps that zero in old and new entries and labels its availability in the console and CSV.
 - Defender results distinguish search limits from truncated rows. Rerun older mailbox searches to record omitted terms and unreadable rows. Absent counts mean unrecorded. Connections show dated evidence, failed refreshes warn about stale data and the chamber count uses the health response.

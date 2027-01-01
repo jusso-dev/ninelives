@@ -50,6 +50,31 @@ public sealed class PeriodReportTests
     }
 
     [Fact]
+    public void Handover_UsesFirstActionSamplesCurrentOwnersAndFinalReplyMarks()
+    {
+        var pending = Case(1, reporter: "A");
+        var unanswered = Case(1, CaseClassification.FalsePositive, reporter: "B", closedAfter: 2);
+        var cases = new[]
+        {
+            pending,
+            pending with { Status = CaseStatus.InProgress, AssignedTo = "lead", FirstLookUtc = pending.CreatedAtUtc },
+            pending with { FirstClosedAtUtc = pending.CreatedAtUtc, ReopenCount = 1 },
+            unanswered,
+            unanswered with { IsReporterConfirmed = false },
+            unanswered with { ReporterAnsweredAtUtc = unanswered.CreatedAtUtc.AddHours(3) },
+            Case(1, CaseClassification.Undetermined)
+        };
+
+        var report = PeriodReport.Of(cases, Start, Start.AddDays(1));
+        Assert.Equal((1, 4), (report.FirstLookCount, report.FirstCloseCount));
+        Assert.Equal((2, 2, 2), (report.OpenWithoutFirstLook, report.UnassignedOpen, report.RepliesDue));
+        var empty = PeriodReport.Of([], Start, Start.AddDays(1));
+        Assert.Equal((0, 0, 0, 0, 0), (empty.FirstLookCount, empty.FirstCloseCount, empty.OpenWithoutFirstLook, empty.UnassignedOpen, empty.RepliesDue));
+        Assert.Null(empty.HoursToFirstLook);
+        Assert.Null(empty.HoursToClose);
+    }
+
+    [Fact]
     public void FastClosures_KeepSecondPrecisionUntilDisplay()
     {
         var item = Case(1, CaseClassification.TruePositive);

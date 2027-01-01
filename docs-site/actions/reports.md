@@ -26,6 +26,21 @@ All figures are about the cases that **came in** during the period, as they are 
 
 Select a chart bar to see its cases in the queue. You can also select the count under **Received** or **Still open** when it is greater than zero. A zero count is plain text.
 
+## Hand over a shift
+
+Anyone with `cases:read` can check these figures. Use a human console role such as `SocViewer`. Assigning a case or changing its answer mark still requires `cases:update` and the usual case permissions.
+
+1. Choose **Last month** or **Other period**. Check the UTC dates and the time the figures were counted. The default is **Last 30 days**. Everything here follows the date the case arrived.
+2. Read the number timed under each median. **1 of 2 timed** means one case has the timestamp for that measure. A dash means there is no median. A reopened case keeps its first closing time. **Active without a recorded first look** counts open or in-progress cases without a recorded first action. Reading alone leaves no such timestamp.
+3. Select **Active and unassigned** to see individual active cases without an owner. An assigned case can still lack a first look in older data. These counts can overlap. Avoid adding them together.
+4. Select **Closed reports awaiting a reply** to open **Reply needed by date received**. A report that arrived in March and closed in April belongs to March here. This includes unverified reporters for manual review. Verify the address independently before replying. The count indicates a missing answer mark. It cannot establish delivery.
+5. Both links turn off campaign grouping and keep the dates. A zero is plain text. The queue is live. For more than 200 cases use the filtered queue CSV, up to 50,000. Narrow the dates if needed. **Download CSV** on Reports still covers the whole period.
+6. After assigning a case or marking a reply, return to **Reports** and select **Refresh**. Use **Undo Answered** if the mark was accidental, then refresh again. Clear the dates or return to **Active cases** and reset the assignee and grouping to leave the filtered view.
+
+![Two reports received, one timed, one unassigned and one closed report awaiting a reply](/screenshots/32-shift-report.png)
+
+If the numbers change during handover, check for an intervening assignment, answer or reopened case. If a refresh fails, check the warning and last count time. A changed or invalid date hides the old figures. After upgrading, reload the console. Older servers omit these counters. No new setting, background job, outbound message or data migration is involved. Rolling back removes the new view. Choose an existing filter again if a saved link names the new one.
+
 ## What to do with the tables
 
 - **Automated verdict and decision** compares what NineLives said with what your team decided. Look at threats that had the verdict `Benign` or `Unknown` first, because nobody would have been warned about them. Below the table, NineLives also notes how many cases from the period were reopened and how many had their first closing decision changed. To audit **which** cases had a wrong automated verdict or a changed decision — and **who closed or corrected them** — click **Download CSV** (which lists `Verdict when closed`, `First closed by`, `First classification`, `Closed by`, `Classification`, and `Times reopened` for first and current closures in the exact same UTC period), and check the **Audit ledger** for intermediate corrections on reopened cases.

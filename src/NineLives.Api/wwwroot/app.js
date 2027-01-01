@@ -3999,6 +3999,7 @@
     }
     for (const id of ["changesCard", "navChangesCount", "runningCard"]) setVisible(id, false);
     el("reportFigures").replaceChildren();
+    el("reportHandover").replaceChildren();
     cachedAuditEntries = [];
     auditMatching = 0;
     auditPageSize = AUDIT_PAGE_SIZE;
@@ -5156,7 +5157,7 @@
     if (!tbody) return;
 
     syncVerdictFacetUi(el("caseVerdictFilter")?.value || "all");
-    const isClosed = el("caseStatusFilter").value.startsWith("Closed") || el("caseStatusFilter").value === "FollowUp/reply";
+    const isClosed = el("caseStatusFilter").value.startsWith("Closed") || isReplyQueue();
     const isUrgent = (el("caseSort").value || (queueIsActive() ? "urgent" : "recent")) === "urgent";
     const order = isUrgent ? "unassigned and highest risk first" : el("caseSort").value === "created" ? "oldest first" : el("caseStatusFilter").value === "changed" ? "those with a note first" : "latest change first";
     setText("caseTimeHeading", isClosed ? "Closed (UTC)" : "Created (UTC)");
@@ -5418,6 +5419,8 @@
       !el("caseFrom").value && !el("caseTo").value;
   }
 
+  const isReplyQueue = () => ["FollowUp/reply", "FollowUp/replyReceived"].includes(el("caseStatusFilter").value);
+
   const queueIsActive = () => ["active", "Open", "InProgress"].includes(el("caseStatusFilter").value);
 
   const queueCanGroup = () => ["active", "Open"].includes(el("caseStatusFilter").value);
@@ -5432,7 +5435,9 @@
 
   function caseQuery() {
     syncGroupCampaignsToggle();
-    const [status, detail] = el("caseStatusFilter").value.split("/");
+    const [status, filter] = el("caseStatusFilter").value.split("/");
+    const byArrival = status === "FollowUp" && filter === "replyReceived";
+    const detail = byArrival ? "reply" : filter;
     const effectiveStatus = status === "changed" ? "all"
       : status === "FollowUp" ? (detail === "reply" ? "Closed" : "all")
         : status;
@@ -5445,8 +5450,8 @@
     });
     const { from, before } = daysOf("caseFrom", "caseTo");
 
-    // Of closed cases, people want those that were closed in this time
-    const [fromName, beforeName] = effectiveStatus === "Closed" ? ["closedFrom", "closedBefore"] : ["createdFrom", "createdBefore"];
+    // Period reports always follow the date received, even for outstanding replies.
+    const [fromName, beforeName] = effectiveStatus === "Closed" && !byArrival ? ["closedFrom", "closedBefore"] : ["createdFrom", "createdBefore"];
     if (from) query.set(fromName, from);
     if (before) query.set(beforeName, before);
     if (query.get("assignedTo") === "all") query.delete("assignedTo");
@@ -5498,7 +5503,7 @@
       const page = await apiFetch(`/api/v1/cases/queue?${query}`);
       // A slower, older request must not overwrite the result of a newer one.
       if (request !== caseRequest) return true;
-      if (el("caseStatusFilter").value === "FollowUp/reply") showCampaignReplyPrompt([]);
+      if (isReplyQueue()) showCampaignReplyPrompt([]);
       cachedCases = page.cases;
       caseQueue = page;
       restoreClosing();
@@ -5941,14 +5946,18 @@
     const earlier = (value) => (before.received ? `Previously ${value}` : "");
     const previous = (day) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) - days * 86_400_000));
     setText("reportCompared", before.received ? `Previously: ${previous(from)} to ${previous(to)}` : "");
+    const timingNote = (count, prior) => [
+      Number.isInteger(count) ? `${count} of ${report.received} timed` : "",
+      prior == null ? "" : earlier(formatHours(prior))
+    ].filter(Boolean).join(" · ");
     const figures = [
       ["Received", report.received, earlier(before.received), "all"],
       ["Confirmed threats", outcomes.truePositive, share(outcomes.truePositive)],
       ["No threat", outcomes.benignPositive + outcomes.falsePositive, share(outcomes.benignPositive + outcomes.falsePositive)],
       ["Undetermined", outcomes.undetermined, share(outcomes.undetermined)],
       ["Still open", outcomes.open, share(outcomes.open), "active"],
-      ["Median to first look", formatHours(report.hoursToFirstLook), before.hoursToFirstLook == null ? "" : earlier(formatHours(before.hoursToFirstLook))],
-      ["Median to closing", formatHours(report.hoursToClose), before.hoursToClose == null ? "" : earlier(formatHours(before.hoursToClose))]
+      ["Median to first look", formatHours(report.hoursToFirstLook), timingNote(report.firstLookCount, before.hoursToFirstLook)],
+      ["Median to closing", formatHours(report.hoursToClose), timingNote(report.firstCloseCount, before.hoursToClose)]
     ];
     el("reportFigures").replaceChildren(...figures.map(([label, value, note, status]) => {
       const group = document.createElement("div");
@@ -5959,6 +5968,20 @@
       group.append(Object.assign(document.createElement("dt"), { textContent: label }), dd);
       return group;
     }));
+
+    const handover = el("reportHandover");
+    handover.replaceChildren();
+    function countWork(count, label, filters) {
+      if (!Number.isInteger(count)) return;
+      const text = `${label}: ${count}`;
+      handover.append(count && filters
+        ? createButton(text, "btn-link", () => openQueue({ ...filters, group: false, from, to }))
+        : Object.assign(document.createElement("span"), { textContent: text }));
+    }
+    countWork(report.openWithoutFirstLook, "Active without a recorded first look");
+    countWork(report.unassignedOpen, "Active and unassigned", { status: "active", assignee: "none" });
+    countWork(report.repliesDue, "Closed reports awaiting a reply", { status: "FollowUp/replyReceived" });
+    setVisible("reportHandover", handover.childElementCount > 0);
 
     setVisible("reportChartCard", report.received > 0);
     setVisible("reportTables", report.received > 0);

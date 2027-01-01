@@ -20,6 +20,15 @@ public sealed record PeriodReport(
 {
     private const int MaxRows = 10;
 
+    /// <summary>Sample sizes for the two medians, including a first closure followed by reopening.</summary>
+    public int FirstLookCount { get; init; }
+    public int FirstCloseCount { get; init; }
+
+    /// <summary>Counts for shift handover. Active cases can be both unassigned and without a first action.</summary>
+    public int OpenWithoutFirstLook { get; init; }
+    public int UnassignedOpen { get; init; }
+    public int RepliesDue { get; init; }
+
     public int SourcesOmitted { get; init; }
     public int EmailsOmitted { get; init; }
     public int RulesOmitted { get; init; }
@@ -61,6 +70,12 @@ public sealed record PeriodReport(
             [.. rules.Select(g => OutcomesOf.From(g.Key, g)).OrderByDescending(r => r.Outcomes.FalsePositive).ThenByDescending(r => r.Received).ThenBy(r => r.Name, StringComparer.Ordinal).Take(MaxRows)],
             Rank(emails))
         {
+            FirstLookCount = cases.Count(c => c.FirstLookUtc.HasValue),
+            FirstCloseCount = cases.Count(c => c.FirstClosedAtUtc.HasValue),
+            OpenWithoutFirstLook = cases.Count(c => c.Status != CaseStatus.Closed && c.FirstLookUtc is null),
+            UnassignedOpen = cases.Count(c => c.Status != CaseStatus.Closed && c.AssignedTo is null),
+            // Include unverified reporters for manual review, matching the reply queue.
+            RepliesDue = cases.Count(c => c.Status == CaseStatus.Closed && c.ReportedBy is not null && c.ReporterAnsweredAtUtc is null),
             SourcesOmitted = Math.Max(0, sources.Count - MaxRows),
             EmailsOmitted = Math.Max(0, emails.Count - MaxRows),
             RulesOmitted = Math.Max(0, rules.Count - MaxRows),

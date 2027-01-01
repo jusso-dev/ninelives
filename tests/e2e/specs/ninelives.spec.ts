@@ -2166,6 +2166,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       await page.locator('#reportFrom').fill('2026-11-01');
       await expect(csv).toBeHidden();
       await expect(page.locator('#reportFigures')).toBeHidden();
+      await expect(page.locator('#reportHandover')).toBeHidden();
       await page.locator('#reportTo').fill('');
       await expect(card).not.toHaveAttribute('aria-busy', 'true');
       await expect(page.locator('#reportNotice')).toContainText('Choose both dates');
@@ -2330,6 +2331,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     }));
     await page.route('**/api/v1/reports/period?*', route => route.fulfill({ json: {
       received: 60, outcomes, days, hoursToFirstLook: 9 / 3600, hoursToClose: 19 / 3600,
+      firstLookCount: 60, firstCloseCount: 59, openWithoutFirstLook: 0, unassignedOpen: 1, repliesDue: 3,
       reopened: 2, changedDecision: 1, rules: [],
       verdicts: [{ name: 'Benign', received: 60, outcomes }],
       sources: [{ name: 'SampleUpload', received: 60, outcomes }],
@@ -2339,6 +2341,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.goto('/#reportsCard?period=own&from=2026-10-01&to=2026-12-31');
     const figures = page.getByTestId('report-figures');
     await expect(figures).toContainText('19 sec');
+    await expect(figures).toContainText('59 of 60 timed');
+    await expect(page.locator('#reportHandover')).toContainText('Closed reports awaiting a reply: 3');
     await expect(figures).toContainText('9 sec');
     // A4 portrait with the stylesheet's 14 mm margins at 96 CSS pixels per inch.
     await page.setViewportSize({ width: 688, height: 1016 });
@@ -2369,6 +2373,66 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     }
     return ids;
   }
+
+  test('Shift report opens the exact arrival period for owners and outstanding replies', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'lead@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    const [pending, active] = await uploadReports(page, ['jules', 'taylor'], 'Shift report coverage');
+    const headers = { 'X-Requested-With': 'NineLives' };
+    const close = await page.request.patch(`/api/v1/cases/${pending}`, {
+      headers, data: { status: 'Closed', classification: 'FalsePositive', comment: 'Confirmed with sender' }
+    });
+    expect(close.ok()).toBe(true);
+    const now = Date.now();
+    const from = new Date(now - 86400000).toISOString().slice(0, 10);
+    const to = new Date(now).toISOString().slice(0, 10);
+    const before = new Date(now + 86400000).toISOString().slice(0, 10);
+    const period = `/#reportsCard?period=own&from=${from}&to=${to}`;
+    const getReport = async () => (await page.request.get(`/api/v1/reports/period?from=${from}&before=${before}`)).json();
+    const report = await getReport();
+    const work = page.locator('#reportHandover');
+    await page.goto(period);
+    await expect(page.locator('#reportFigures')).toContainText(`${report.firstLookCount} of ${report.received} timed`);
+    await expect(work).toContainText(`Active without a recorded first look: ${report.openWithoutFirstLook}`);
+    for (const [name, count, id] of [
+      ['Active and unassigned', report.unassignedOpen, active],
+      ['Closed reports awaiting a reply', report.repliesDue, pending]
+    ] as const) {
+      expect(count).toBeGreaterThan(0);
+      await work.getByRole('button', { name: `${name}: ${count}`, exact: true }).click();
+      await expect(page.locator('#caseGroupCampaigns')).not.toBeChecked();
+      const link = page.locator('#exportCasesLink');
+      await expect(link).toHaveAttribute('href', new RegExp(`createdFrom=${from}.*createdBefore=${before}`));
+      const href = (await link.getAttribute('href'))!;
+      expect(href).toContain(id === pending ? 'needsFollowUp=reply' : 'assignedTo=none');
+      const csv = await (await page.request.get(href)).text();
+      expect(csv).toContain(id);
+      expect(csv).not.toContain(id === pending ? active : pending);
+      const queue = await (await page.request.get(href.replace('export.csv', 'queue'))).json();
+      expect(queue.total).toBe(count);
+      if (id === pending) {
+        await page.reload();
+        await expect(link).toHaveAttribute('href', href);
+        await page.selectOption('#caseStatusFilter', 'FollowUp/reply');
+        await expect(link).toHaveAttribute('href', new RegExp(`closedFrom=${from}.*closedBefore=${before}`));
+      }
+      await page.goto(period);
+    }
+    await expect(work).toContainText(`Closed reports awaiting a reply: ${report.repliesDue}`);
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+    for (const isReporterAnswered of [true, false]) {
+      const mark = await page.request.patch(`/api/v1/cases/${pending}`, { headers, data: { isReporterAnswered } });
+      expect(mark.ok()).toBe(true);
+      await refresh.click();
+      await expect(work).toContainText(`Closed reports awaiting a reply: ${report.repliesDue - Number(isReporterAnswered)}`);
+    }
+    expect((await page.request.patch(`/api/v1/cases/${active}`, {
+      headers, data: { assignedTo: 'lead@office.example' }
+    })).ok()).toBe(true);
+    await refresh.click();
+    await expect(work).toContainText(`Active and unassigned: ${report.unassignedOpen - 1}`);
+  });
 
   test('Reply and address copies start in the click and wait for verification', async ({ page }) => {
     await loginViaSamlPost(page, E2E_BASE_URL, {

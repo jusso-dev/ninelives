@@ -1,5 +1,13 @@
 # Verification evidence
 
+## Monthly handover checks
+
+On 1 January 2027 we followed [Hand over a shift](/actions/reports#hand-over-a-shift) on local Release builds, signed test identities, synthetic reports and dry-run chambers. The screenshot shows one active unassigned report and one unanswered closed report. No mail was sent.
+
+- In Chromium, Firefox and WebKit, opened the individual cases behind both counts, verified the matching queue totals and CSV contents, reloaded the reply view and switched back to first-closing dates. Assigned an active case, marked a reply, undid the mark and refreshed. Tested incomplete dates during a pending refresh and checked the short A4 report in print media.
+- Tested an empty period, overlapping unassigned and untouched work, a reopened case, an unverified sender and reports on either side of midnight UTC. A report received in November and closed in December stayed in November’s reply count.
+- On Chromium, started the earlier managed build (`f718860` application sources) with a temporary SQLite file. Added two reports and closed one. Restarted on the new build with that file. Checked both counts, entered reversed dates, corrected them, opened and refreshed the reply queue and reset the filters. Returned to the earlier build. Both reports and their statuses remained and the additional controls disappeared. This was a local application rollback. Container upgrades and tenant delivery were outside this check.
+
 ## Result coverage checks
 
 On 1 January 2027 we used the local Release build, SQLite, signed test users, dry-run chambers and synthetic data. The browser scenarios used Chromium. Service responses and the 201-chamber health count were simulated. The [report](/actions/reports), [System](/getting-started/operations#check-current-evidence), [earlier decision](/actions/investigation-cases#read-a-score-and-check-an-export) and [mailbox](/integrations/defender#read-search-coverage) screenshots show those scenarios.
