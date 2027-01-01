@@ -167,19 +167,25 @@ public sealed class SandboxIsolationTests
         Assert.Empty(await factory.Services.GetRequiredService<IAuditAndCaseStore>().ListChambersAsync(true));
     }
 
-    [Fact]
-    public async Task CutoffWhileTheProviderStartsAWorkspaceDestroysItBeforeReturning()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CutoffWhileTheProviderStartsAWorkspaceRecordsFailureEvenWhenCleanupFails(bool failDestroy)
     {
-        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeOk };
+        var docker = new FakeDockerFirewallHost { ProbeExitCode = NekoFirewallChecker.ExitCodeOk, FailDestroy = failDestroy };
         await using var factory = new NekoFirewallApiFactory(docker);
         using var lee = await SignInAsync(factory, "lee@corp.local", NineLivesRoles.DetonationOperator);
         var sessions = factory.Services.GetRequiredService<ISessionRevocationStore>();
         docker.DuringStart = () => sessions.RecordSessionsEndedAsync("lee@corp.local", DateTimeOffset.UtcNow).GetAwaiter().GetResult();
         using var launch = await lee.PostAsJsonAsync("/api/v1/chambers/launch",
             new LaunchChamberRequest(DetonationChamber.WithoutCase, null, null), NineLivesJsonContext.Default.LaunchChamberRequest);
-        Assert.False(launch.IsSuccessStatusCode);
-        Assert.Contains("ctr-1", docker.RemovedContainers);
-        Assert.Empty(await factory.Services.GetRequiredService<IAuditAndCaseStore>().ListChambersAsync(true));
+        Assert.Equal(failDestroy ? HttpStatusCode.BadGateway : HttpStatusCode.BadRequest, launch.StatusCode);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var entry = Assert.Single(await store.GetAuditEntriesAsync(20), e => e.Action == "chamber.launch");
+        Assert.Equal("Failed", entry.Outcome);
+        Assert.Equal(failDestroy ? ChamberStatus.Terminating : ChamberStatus.Burned,
+            (await store.GetChamberAsync(entry.ResourceId))!.Status);
+        if (!failDestroy) Assert.Contains("ctr-1", docker.RemovedContainers);
     }
 
     [Fact]

@@ -79,7 +79,7 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
     [InlineData(false)]
     public async Task ChangedRolesEndOldAccessAndOnlyQueueOwnedChambersAfterPermissionLoss(bool elevated)
     {
-        var name = $"operator-{elevated}@contoso.example";
+        var name = $"Äsa-{elevated}@contoso.example";
         using var owner = Browser();
         using var colleague = Browser();
         using var next = Browser();
@@ -103,7 +103,7 @@ public sealed class SamlSignInTests : IClassFixture<SamlSignInTests.SsoFactory>
         var access = $"/api/v1/chambers/{shared}/authorize";
         Assert.Equal(HttpStatusCode.OK, (await isolated.GetAsync(access)).StatusCode);
 
-        using var changed = await PostResponseAsync(next, await StartAsync(next), name: name,
+        using var changed = await PostResponseAsync(next, await StartAsync(next), name: name.ToLowerInvariant(),
             roles: elevated ? [NineLivesRoles.DetonationOperator, NineLivesRoles.PlatformAdmin] : [NineLivesRoles.SocViewer]);
         Assert.Equal(HttpStatusCode.Redirect, changed.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await owner.GetAsync("/api/v1/cases/queue")).StatusCode);

@@ -1216,10 +1216,12 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         if (endOwned)
         {
+            // SQLite NOCASE folds ASCII only. Match the identity comparison used at sign-in.
+            connection.CreateCollation("NL_PERSON", StringComparer.OrdinalIgnoreCase.Compare);
             cmd.CommandText = """
                 INSERT OR IGNORE INTO role_cleanup(chamber_id)
                 SELECT chamber_id FROM chambers WHERE status IN ('Running','Provisioning')
-                    AND json_extract(payload_json, '$.createdBy') = $person COLLATE NOCASE;
+                    AND json_extract(payload_json, '$.createdBy') = $person COLLATE NL_PERSON;
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
@@ -1256,6 +1258,16 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
         var ids = new HashSet<string>(StringComparer.Ordinal);
         while (await reader.ReadAsync(ct).ConfigureAwait(false)) ids.Add(reader.GetString(0));
         return ids;
+    }
+
+    public async Task<bool> IsRoleCleanupPendingAsync(string chamberId, CancellationToken ct)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM role_cleanup WHERE chamber_id = $id;";
+        cmd.Parameters.AddWithValue("$id", chamberId);
+        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) is not null;
     }
 
     public DateTimeOffset? GetSessionsEndedBefore(string person) =>

@@ -376,6 +376,7 @@
   const fetchOrExplain = (url, options) => fetch(url, options).catch(() => { throw new Error("NineLives does not answer. Check your connection and try again."); });
 
   async function apiFetch(url, options = {}) {
+    const person = currentPrincipal;
     const { headers: customHeaders, onSuccess, ...restOptions } = options;
     const response = await fetchOrExplain(url, {
       credentials: "same-origin",
@@ -390,11 +391,11 @@
     const text = await response.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* non-JSON */ }
-    if (response.status === 401 && currentPrincipal && !isSigningOut) {
+    if (response.status === 401 && person && currentPrincipal === person && !isSigningOut) {
       // Without this, an expired session leaves the console showing old data as if it were current.
       endExpiredSession();
     }
-    if (json?.error === "SessionChanged") {
+    if (json?.error === "SessionChanged" && currentPrincipal === person) {
       // Somebody has signed in with another account in another tab, and this page still shows the old name
       try { window.sessionStorage.setItem("ninelives:notice", json.message); } catch { /* The page shows the other name anyway */ }
       currentPrincipal = null;
@@ -467,7 +468,7 @@
         }
       }
     }).catch(() => {
-      if (currentPrincipal) showToast("Activity could not be recorded. Your session may end early.", "warn");
+      if (currentPrincipal === person) showToast("Activity could not be recorded. Your session may end early.", "warn");
     });
   }
 

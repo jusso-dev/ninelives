@@ -41,7 +41,7 @@ Kasm ends a session to which nobody is connected after an hour. NineLives tells 
 
 ## Release or burn it
 
-- **Release** gives it back to its owner. Its time goes on where it stopped.
+- **Release** resumes the workspace timer. The owner still needs workspace permission to open it in NineLives. A hold cancels any pending removal due to a role change. Releasing the workspace leaves that old request cancelled. Confirm the investigation permits release first.
 - **Burn Life** destroys it. Everybody with `chambers:burn` can do that, because something can be too dangerous to keep. The console asks first, and the ledger entry has the name and the reason of the person who wanted to keep it.
 
 ## End the session, too
@@ -62,6 +62,6 @@ curl -sS -X POST "https://soar.example.com/api/v1/chambers/chm-3459ebcb8a10/quar
 
 ## When Kasm does not answer
 
-If Kasm or Docker does not confirm the hold, nobody can open the chamber through NineLives, but the session itself may go on. The row then has a red warning, and the ledger has the outcome `Degraded`. NineLives asks again every 30 seconds and removes the warning when it was confirmed. Burn the chamber to be certain.
+If Kasm or Docker does not confirm the hold, nobody can open the chamber through NineLives, but the session itself may go on. The row then has a red warning, and the ledger has the outcome `Degraded`. NineLives retries an unconfirmed hold automatically every 30 seconds. Leave it quarantined, refresh the row and verify the hold with the provider. The warning clears on confirmation. If it persists, escalate to the provider administrator and preserve the evidence. A confirmed hold with a failed request to terminate the session requires separate follow-up under [End the session too](#end-the-session-too).
 
 If Kasm does not confirm that a session was destroyed, the API answers `502`, and the chamber stays **Terminating**. It is never shown as burned while it may still run.

@@ -198,8 +198,14 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
 
         if (Ended())
         {
-            await BurnActiveChamberAsync(chamber.ChamberId, stopped, actor, CancellationToken.None).ConfigureAwait(false);
-            await AuditAsync(actor, "chamber.launch", chamber, "Failed", new() { ["reason"] = stopped }).ConfigureAwait(false);
+            try
+            {
+                await BurnActiveChamberAsync(chamber.ChamberId, stopped, actor, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                await AuditAsync(actor, "chamber.launch", chamber, "Failed", new() { ["reason"] = stopped }).ConfigureAwait(false);
+            }
             throw new InvalidOperationException(stopped);
         }
 
@@ -470,14 +476,25 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         BurnAsync(chamberId, c => c.Status is ChamberStatus.Running or ChamberStatus.Provisioning ? reason : null, actor, ct);
 
     /// <param name="reasonOf">Null when the chamber, as it is now, should not be ended after all.</param>
-    private async Task<DetonationChamber?> BurnAsync(string chamberId, Func<DetonationChamber, string?> reasonOf, AuditActor actor, CancellationToken ct)
+    private async Task<DetonationChamber?> BurnAsync(string chamberId, Func<DetonationChamber, string?> reasonOf,
+        AuditActor actor, CancellationToken ct, bool checkRoleCleanup = false)
     {
         using var transition = await _transitions.AcquireAsync(chamberId, ct).ConfigureAwait(false);
         var chamber = await store.GetChamberAsync(chamberId, ct).ConfigureAwait(false);
-        if (chamber is null || IsEnded(chamber) || reasonOf(chamber) is not { } reason)
+        if (chamber is null || IsEnded(chamber))
         {
             return chamber;
         }
+
+        var reason = reasonOf(chamber);
+        // Quarantine cancels a pending removal. Even a Running chamber may have been held
+        // and released between the sweep and this transition lock.
+        if (reason is null && checkRoleCleanup && chamber.Status is ChamberStatus.Running or ChamberStatus.Provisioning &&
+            await store.IsRoleCleanupPendingAsync(chamberId, ct).ConfigureAwait(false))
+        {
+            reason = "Owner lost workspace access";
+        }
+        if (reason is null) return chamber;
 
         // From here on, finish even if the caller disconnects; stopping half-way would leave state and upstream apart.
         var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "Ended by hand" : reason;
@@ -693,13 +710,10 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
         var active = (await store.ListChambersAsync(activeOnly: true, ct).ConfigureAwait(false)).Where(Owns).ToList();
         var now = DateTimeOffset.UtcNow;
         var pending = await store.WorkspacesToEndAsync(ct).ConfigureAwait(false);
-        string? Reason(DetonationChamber chamber, DateTimeOffset at) =>
-            chamber.Status is ChamberStatus.Running or ChamberStatus.Provisioning && pending.Contains(chamber.ChamberId)
-                ? "Owner lost workspace access" : ReasonToEnd(chamber, at);
-        var due = active.Where(chamber => Reason(chamber, now) is not null).ToList();
+        var due = active.Where(chamber => pending.Contains(chamber.ChamberId) || ReasonToEnd(chamber, now) is not null).ToList();
 
         // While others take their time to end, an administrator can quarantine one that is on the list
-        var count = await EndAllAsync(due, chamber => Reason(chamber, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
+        var count = await EndAllAsync(due, chamber => ReasonToEnd(chamber, DateTimeOffset.UtcNow), ct, pending).ConfigureAwait(false);
 
         // Somebody who is connected to one of these may still be able to go on
         await Parallel.ForEachAsync(
@@ -751,14 +765,16 @@ public abstract partial class ChamberOrchestrator(IAuditAndCaseStore store, ISsr
     };
 
     /// <summary>Several at once, so that one that hangs does not leave the others open.</summary>
-    private async Task<int> EndAllAsync(IEnumerable<DetonationChamber> due, Func<DetonationChamber, string?> reasonOf, CancellationToken ct)
+    private async Task<int> EndAllAsync(IEnumerable<DetonationChamber> due, Func<DetonationChamber, string?> reasonOf,
+        CancellationToken ct, HashSet<string>? pending = null)
     {
         var count = 0;
         await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (item, token) =>
         {
             try
             {
-                if (await BurnAsync(item.ChamberId, reasonOf, AuditActor.System("chamber-reaper"), token).ConfigureAwait(false) is { } chamber && IsEnded(chamber))
+                if (await BurnAsync(item.ChamberId, reasonOf, AuditActor.System("chamber-reaper"), token,
+                    checkRoleCleanup: pending?.Contains(item.ChamberId) == true).ConfigureAwait(false) is { } chamber && IsEnded(chamber))
                 {
                     Interlocked.Increment(ref count);
                 }

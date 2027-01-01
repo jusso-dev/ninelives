@@ -1,4 +1,4 @@
-import { test, expect, request, type Page } from '@playwright/test';
+import { test, expect, request, type Page, type Route } from '@playwright/test';
 import { E2E_BASE_URL, ENTRA_GROUPS, loginViaSamlPost } from '../helpers/samlHelper';
 
 const headers = { 'X-Requested-With': 'NineLives' };
@@ -135,4 +135,31 @@ test('Ending access moves the deadline after activity and retries a failed statu
   await page.clock.fastForward(60000);
   await expect.poll(() => checks).toBe(3);
   await expect(page.locator('#socWorkspace')).toBeVisible();
+});
+
+test('Ending access ignores an earlier session’s delayed activity failure after sign-in', async ({ page }) => {
+  await page.clock.install();
+  await page.route('**/api/v1/auth/status', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), remainingSeconds: 60 } });
+  }, { times: 1 });
+  await signIn(page, 'previous@shift.example', ENTRA_GROUPS.SOC_ANALYST);
+  let capture!: (route: Route) => void;
+  const activity = new Promise<Route>(resolve => { capture = resolve; });
+  await page.route('**/api/v1/auth/activity', route => capture(route), { times: 1 });
+  await page.click('#authPill');
+  const delayed = await activity;
+  expect((await page.request.post('/api/v1/auth/logout', { headers })).ok()).toBe(true);
+  await page.clock.fastForward(65000);
+  await expect(page.locator('#devLoginBtn')).toBeVisible();
+  await page.fill('#devEmail', 'next@shift.example');
+  await page.click('#devLoginBtn');
+  await expect(page.locator('#authPill')).toHaveText('next@shift.example');
+  const received = page.waitForResponse(r => r.url().endsWith('/auth/activity') && r.status() === 401);
+  await delayed.fulfill({ status: 401, json: { error: 'SessionEnded' } });
+  await (await received).finished();
+  await expect(page.locator('#authPill')).toBeVisible();
+  await page.click('#authPill');
+  await expect(page.locator('#accountPopover')).toBeVisible();
+  await expect(page.locator('#toastRegion')).not.toContainText('Activity could not be recorded');
 });

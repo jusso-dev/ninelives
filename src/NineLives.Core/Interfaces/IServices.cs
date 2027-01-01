@@ -85,6 +85,7 @@ public interface IAuditAndCaseStore
     Task InitializeAsync(CancellationToken ct = default);
 
     Task<HashSet<string>> WorkspacesToEndAsync(CancellationToken ct);
+    Task<bool> IsRoleCleanupPendingAsync(string chamberId, CancellationToken ct);
     Task<EmergencyUse?> PendingEmergencyUseAsync(CancellationToken ct);
 
     Task<AuditEntry> AppendAuditAsync(

@@ -28,6 +28,12 @@ These are individual observations on loopback. They include client scheduling an
 - Provider stand-ins verified a cutoff before startup and during startup, plus repeat cutoffs with a pending termination and an unconfirmed hold. The repeat named both IDs and remained degraded. Session expiry alone left an existing dry-run workspace running. No direct Kasm link or established stream was timed.
 - Tested the reserved identity as NameID and as a secondary UPN, disabled it across restart and confirmed the old session stayed invalid after re-enabling. Restored a fixture without the defaults marker or activity fields to an empty installation. The case survived, sessions were empty and the previous eight-hour default with idle lock off applied.
 
+### Workspace cleanup and session recovery
+
+On 2 January we paused four simulated provider removals and quarantined and released a fifth workspace during the same sweep. Its removal request was cancelled and the workspace remained running. Changing only the case of an accented character in the signed owner address still matched the correct owner. A provider refusal during a cutoff left the workspace **Terminating**, returned HTTP 502 and recorded the failed launch. An interrupted hold was confirmed on the next sweep with a responsive provider stand-in.
+
+In Chromium we held an activity response until after expiry and a second sign-in on the same page. Returning HTTP 401 to the earlier request left the second account menu usable and produced no activity warning. The exercise used local development sign-in for the second account.
+
 ## Monthly handover checks
 
 On 1 January 2027 we followed [Hand over a shift](/actions/reports#hand-over-a-shift) on local Release builds, signed test identities, synthetic reports and dry-run chambers. The screenshot shows one active unassigned report and one unanswered closed report. No mail was sent.

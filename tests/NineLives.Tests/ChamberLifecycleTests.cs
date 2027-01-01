@@ -541,17 +541,28 @@ public sealed class ChamberLifecycleTests
         service.LaunchChamberAsync("CASE-1", "https://1.1.1.1/", null, NekoBrowserProfile.Firefox, 15, actor);
 
     /// <summary>The reaper has made its list, and waits for others to end. An administrator quarantines one of the list meanwhile.</summary>
-    [Fact]
-    public async Task QuarantineWhileTheReaperIsBusy_KeepsTheEvidence()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QuarantineWhileTheReaperIsBusy_KeepsTheEvidence(bool releaseAfterRoleChange)
     {
         await using var store = await StoreAsync();
         var kasm = new FakeKasm();
         using var service = Kasm(store, kasm);
         for (var i = 0; i < 5; i++)
         {
-            await store.SaveChamberAsync(await Launch(service, Alice) with { ExpiresAtUtc = DateTimeOffset.UtcNow.AddSeconds(-1) });
+            var chamber = await Launch(service, Alice);
+            if (!releaseAfterRoleChange)
+            {
+                await store.SaveChamberAsync(chamber with { ExpiresAtUtc = DateTimeOffset.UtcNow.AddSeconds(-1) });
+            }
         }
 
+        if (releaseAfterRoleChange)
+        {
+            await store.RecordSessionsEndedAsync(Alice.Name, DateTimeOffset.UtcNow, endOwned: true);
+            Assert.Equal(5, (await store.WorkspacesToEndAsync(default)).Count);
+        }
         kasm.Hang = true;
         using var stop = new CancellationTokenSource();
         var reaping = service.ReapExpiredChambersAsync(stop.Token);
@@ -565,11 +576,17 @@ public sealed class ChamberLifecycleTests
 
         kasm.Hang = false;
         var held = (await service.QuarantineChamberAsync(waiting.ChamberId, "evidence", Admin))!;
+        if (releaseAfterRoleChange)
+        {
+            await service.ReleaseChamberAsync(waiting.ChamberId, "review completed", Admin);
+            Assert.DoesNotContain(waiting.ChamberId, await store.WorkspacesToEndAsync(default));
+        }
         kasm.Release();
         await reaping;
 
         Assert.True(held.ExpiresAtUtc > DateTimeOffset.UtcNow.AddHours(23));
-        Assert.Equal(ChamberStatus.Quarantined, (await store.GetChamberAsync(waiting.ChamberId))!.Status);
+        Assert.Equal(releaseAfterRoleChange ? ChamberStatus.Running : ChamberStatus.Quarantined,
+            (await store.GetChamberAsync(waiting.ChamberId))!.Status);
         Assert.Equal([waiting.ContainerId], kasm.Live);
     }
 
