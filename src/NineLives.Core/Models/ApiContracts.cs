@@ -177,7 +177,10 @@ public sealed record JudgedIndicators(IReadOnlyList<JudgedIndicator> Indicators,
 public sealed record BlockListEntry(IocType Type, string Value, string CaseId, DateTimeOffset ConfirmedAtUtc);
 
 /// <summary>What people have confirmed as malicious, the newest first and each once.</summary>
-public sealed record BlockList(IReadOnlyList<BlockListEntry> Indicators, int Days);
+public sealed record BlockList(IReadOnlyList<BlockListEntry> Indicators, int Days)
+{
+    public bool Truncated { get; init; }
+}
 
 public sealed record AuditQueryResponse(
     IReadOnlyList<AuditEntry> Entries,
@@ -317,6 +320,7 @@ public sealed record SystemStatusResponse(
     IReadOnlyList<SystemSetting>? Jobs = null,
     IReadOnlyList<SystemSetting>? Secrets = null)
 {
+    public DateTimeOffset MeasuredAtUtc { get; init; } = DateTimeOffset.UtcNow;
     public bool AuditShippingEnabled { get; init; }
     public AuditBacklog? AuditBacklog { get; init; }
 }

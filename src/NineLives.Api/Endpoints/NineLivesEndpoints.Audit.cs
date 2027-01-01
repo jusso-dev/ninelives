@@ -13,11 +13,12 @@ namespace NineLives.Api.Endpoints;
 public static partial class NineLivesEndpoints
 {
     /// <summary>The ledger stores "M\u00FCller", which nobody finds in a spreadsheet.</summary>
-    private static string WithPlainLetters(string json)
+    private static string WithPlainLetters(string json, out string? riskAvailability)
     {
         try
         {
             using var document = JsonDocument.Parse(json);
+            riskAvailability = AuditRiskAvailability(document.RootElement);
             using var text = new MemoryStream();
             using (var writer = new Utf8JsonWriter(text, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
             {
@@ -28,8 +29,22 @@ public static partial class NineLivesEndpoints
         }
         catch (JsonException)
         {
+            riskAvailability = null;
             return json;
         }
+    }
+
+    private static string? AuditRiskAvailability(JsonElement details)
+    {
+        if (details.ValueKind != JsonValueKind.Object || !details.TryGetProperty("riskScore", out var raw))
+        {
+            return null;
+        }
+
+        var known = details.TryGetProperty("verdict", out var verdict) && Enum.TryParse<ThreatVerdict>(verdict.ToString(), out var parsed)
+            ? parsed : ThreatVerdict.Unknown;
+        return int.TryParse(raw.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var score)
+            && RiskScores.Available(score, known) ? "yes" : "no";
     }
 
     private static void MapAuditEndpoints(WebApplication app)
@@ -122,12 +137,12 @@ public static partial class NineLivesEndpoints
             var exported = await store.AppendAuditAsync(new LedgerEntry(
                 AuditActor.From(principal!, http.GetClientIp()), "audit.export", "AuditLedger", "csv", "Success",
                 new() { ["entries"] = entries.Count.ToString(CultureInfo.InvariantCulture), ["filters"] = http.Request.QueryString.Value ?? string.Empty }));
-            string?[] headings = ["Entry", "Time (UTC)", "Actor", "Role", "Signed in with", "Address", "Action", "Kind", "Resource", "Outcome", "Details", "Hash"];
+            string?[] headings = ["Entry", "Time (UTC)", "Actor", "Role", "Signed in with", "Address", "Action", "Kind", "Resource", "Outcome", "Details", "Hash", "Risk score available"];
             return Results.File(
                 CsvTable.Write(entries.Select(e => (IReadOnlyList<string?>)
                 [
                     e.SequenceId.ToString(CultureInfo.InvariantCulture), e.TimestampUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), e.Actor, e.ActorRole, e.AuthMethod, e.SourceIp,
-                    e.Action, e.ResourceType, e.ResourceId, e.Outcome, WithPlainLetters(e.DetailsJson), e.EntryHash
+                    e.Action, e.ResourceType, e.ResourceId, e.Outcome, WithPlainLetters(e.DetailsJson, out var available), e.EntryHash, available
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
                 $"ninelives-ledger-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}-entry-{exported.SequenceId}.csv");

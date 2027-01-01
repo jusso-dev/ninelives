@@ -6,7 +6,9 @@
   label="Read and verify (everybody) · Export (all human roles):"
 />
 
-The ledger says who did what, when and from where: every sign-in, every change of a case, every chamber, block and export. Entries are only added. Each one is tied to the one before it, so that a later change can be found.
+The ledger records successful SAML sign-ins, case changes, chamber launches, access issuance, block requests and server preparation of exports. Each entry includes the previous hash so you can detect later changes.
+
+Opening a case and reading its JSON leave no case-read event. An export entry cannot prove delivery, saving or printing. For sampled events such as refused sign-ins, the ledger keeps the first 20 per action and source network each hour, then the 100th, 1,000th and subsequent powers of ten. Keep independent access logs if you need every request.
 
 <ScreenshotFigure
   src="/screenshots/06-audit-and-rbac.png"
@@ -24,7 +26,17 @@ The ledger says who did what, when and from where: every sign-in, every change o
 - Choose a row to see its details, the address it came from and its hashes. A click on the short hash copies the whole one.
 - A case leads to its entries with **Show in Audit Ledger** under **Activity**.
 
-**Download CSV** saves the entries that match the filters as a table. The name of the file ends with the number of the entry that the download has left in the ledger, and there are the filters and who has saved it. A table is for reading. To prove that nothing was changed, use **Export CEF** or `audit.jsonl`, which `scripts/verify-ledger.py` can check. Every role for people can do both.
+**Download CSV** saves the entries that match the filters as a table. The name of the file ends with the number of the entry that the download has left in the ledger, which records the filters and who requested it. A table is for reading. To prove that nothing was changed, use **Export CEF** or `audit.jsonl`, which `scripts/verify-ledger.py` can check. Every role for people can do both.
+
+### Check a recorded score
+
+1. With `audit:read`, search **Audit Ledger** for the file name. Open its **Analysed a file** (`sample.analyze`) row and read **Verdict** together with **Risk score**.
+2. An unknown verdict with `0 (unavailable)` means there was no usable score. Keep investigating. A known verdict can have a measured zero. An unknown verdict can still carry positive evidence.
+3. With `audit:export`, choose **Download CSV**. The final column **Risk score available** says `yes` or `no`, or stays blank when the entry has no score field. Use that column before interpreting the number in **Details**. Update positional imports on upgrade. Old and new entries retain their stored numbers and hashes.
+
+![Details of a synthetic file analysis with an unknown verdict and an unavailable zero](/screenshots/31-audit-risk.png)
+
+## Verify an export
 
 **Checking that a CEF export is complete:** `GET /api/v1/audit/export/cef?complete=true` sets `X-NineLives-Last-Sequence-Id` in the response headers before streaming begins and ends with its own `audit.export` entry bearing that sequence number (`cn1=<id>`). If an administrator ends your session (`End Sessions`) while the file is still downloading, NineLives makes a best-effort attempt to write `# INCOMPLETE: NineLives stopped this export at sequence <N> of <M> because the session ended.` before aborting the stream. Always verify completeness by confirming the download finished cleanly and the final CEF line's `cn1` matches `X-NineLives-Last-Sequence-Id` — the absence of `# INCOMPLETE` alone does not prove completeness if the connection dropped before the marker could be flushed.
 

@@ -34,7 +34,7 @@ features:
     link: /integrations/defender
     linkText: Defender integration
   - title: Audit ledger
-    details: Every sign-in, change, export and chamber is in a hash-chained ledger that can be checked without NineLives.
+    details: Verify the hash chain offline for successful sign-ins, case changes, chamber operations and server-side export requests. Repeated refusals are sampled.
     link: /actions/audit-and-compliance
     linkText: Audit and compliance
   - title: Roles

@@ -131,7 +131,9 @@ curl -fsS -u "firewall:$SECURITY_BLOCK_LIST_TOKEN" "$NINELIVES/api/v1/block-list
 
 Palo Alto Networks calls this an external dynamic list, and Fortinet an external threat feed. Look up there how a line has to look, and how many lines your model takes. Links are listed as a proxy sees them: without a user name, and without what follows a `#`. One that contains `*` or `^` is left out, because firewalls take these for "anything". `days=7` makes the list shorter.
 
-An empty list is an empty answer with `200`. **Let the firewall keep its last list when it gets anything else,** and tell you about it.
+3. Before replacing the feed, check for HTTP 200 and `X-NineLives-Truncated: false`. Include `-i` in the example above to inspect the headers, keeping those lines out of the feed. If the firewall ignores headers, validate the response in a collector first. For JSON (the default), a reader with `cases:read` or the dedicated token can check `truncated` in the body. Text requires one type. URLs keep their scheme by default.
+4. A `true` flag means more than 50,000 cases matched the initial query or more than 10,000 distinct eligible indicators matched the feed. Even an empty response can be partial. The separate publication policy allows up to 50 indicators per case. A complete empty feed clears the list.
+5. On error, a missing flag (including older servers) or a partial result, keep the last complete feed temporarily and alert the operator. Check for stripped headers and review stale blocks for expiry or reversed decisions. Split by type first. Shorten `days` (default 30, range 1–365) only if that shorter period covers your agreed policy. Escalate any remaining gap. No new setting is required on upgrade.
 
 ::: warning One wrong click blocks a site for everybody
 Whoever may close cases decides what is on the list. Start with a rule that only logs, and look at what it would have blocked. For the devices of your colleagues, [Microsoft Defender](/integrations/defender) asks for a reason and a second confirmation.

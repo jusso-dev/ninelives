@@ -52,7 +52,7 @@ public sealed class ConnectionWatchService(ConnectionMonitor monitor, Connection
 
     public async Task TryFailingAsync(CancellationToken ct)
     {
-        var failing = Watched.Where(name => monitor.Get(name).Problem is not null).ToList();
+        var failing = Watched.Where(name => monitor.Get(name) is { Problem: not null } or { CheckProblem: not null }).ToList();
         if (failing.Count > 0)
         {
             await checker.CheckAsync(ct, failing).ConfigureAwait(false);

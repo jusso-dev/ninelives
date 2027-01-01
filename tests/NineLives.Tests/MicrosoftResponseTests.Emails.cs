@@ -271,6 +271,8 @@ public sealed partial class MicrosoftResponseTests
         Assert.False(found.Truncated);
         Assert.Equal(omitted, found.TermsOmitted);
         Assert.Equal(omitted > 0, found.Summarise().Contains("Search terms omitted", StringComparison.Ordinal));
+        Assert.Null(new EmailCopies(DateTimeOffset.UnixEpoch, "a", 30, false, []).UnreadableRows);
+        Assert.Equal(0, found.UnreadableRows);
         Assert.Contains("coverage was not recorded", (found with { TermsOmitted = null }).Summarise());
     }
 

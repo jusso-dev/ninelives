@@ -23,6 +23,16 @@ public sealed class ConnectionMonitor(TimeProvider clock)
 
     private readonly ConcurrentDictionary<(string Name, string Host), HostState> _hosts = new();
 
+    // A successful ordinary request cannot establish that the permissions tested by a probe are present.
+    private readonly ConcurrentDictionary<string, (DateTimeOffset At, string? Problem)> _checks = new();
+
+    public void RecordCheck(ConnectionCheck check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        var at = clock.GetUtcNow();
+        _checks.AddOrUpdate(check.Name, (at, check.Problem), (_, last) => last.At > at ? last : (at, check.Problem));
+    }
+
     private sealed record HostState(DateTimeOffset? LastSuccessUtc, DateTimeOffset? LastFailureUtc, string? Problem, bool IsOutage);
 
     public ConnectionState Get(string name)
@@ -30,8 +40,11 @@ public sealed class ConnectionMonitor(TimeProvider clock)
         var now = clock.GetUtcNow();
         var hosts = _hosts.Where(h => h.Key.Name == name).Select(h => h.Value).ToList();
         var failing = hosts.Where(h => h.Problem is not null && !(h.IsOutage && now - h.LastFailureUtc > OutageCounts)).MaxBy(h => h.LastFailureUtc);
+        var hasCheck = _checks.TryGetValue(name, out var check);
         return new ConnectionState(name, hosts.Max(h => h.LastSuccessUtc), hosts.Max(h => h.LastFailureUtc), failing?.Problem)
         {
+            LastCheckUtc = hasCheck ? check.At : null,
+            CheckProblem = check.Problem,
             HasUnresolvedOutage = hosts.Any(h => h.IsOutage && h.Problem is not null)
         };
     }

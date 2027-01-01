@@ -70,6 +70,6 @@ All colours are tokens in `styles.css`, in OKLCH.
 - A row that opens something has a blue title, so that it can be recognised without a mouse.
 - Long lists show the beginning and a button for the rest.
 - Selecting never moves anything: no other weight, no other size.
-- Everything works with a keyboard and a screen reader. CI checks each workspace and each tab of a case against WCAG 2.2 AA, and the layout from 320 px on.
+- CI exercises keyboard navigation and automated axe checks on the overview, case drawer, queue and other console views. It checks dark-theme contrast. Human screen-reader testing and a complete WCAG 2.2 AA assessment are still outstanding.
 - In the contrast themes of Windows, only the colours of the system are used (`forced-colors` in `styles.css`). What only a colour says, such as the current page, needs one of them there. An outline that is transparent becomes visible.
 - No motion except a short fade of colours, and none at all with `prefers-reduced-motion`.

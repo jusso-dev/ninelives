@@ -2205,20 +2205,26 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
   });
 
   test('Coverage of old successes, failed checks and active sessions', async ({ page }) => {
-    const old = new Date(Date.now() - 3 * 3600_000).toISOString();
-    const failed = new Date(Date.now() - 2 * 3600_000).toISOString();
+    // Server clock deliberately differs from the browser. A new ordinary request cannot clear a failed permission check.
+    const old = '2027-01-01T01:00:00Z';
+    const failed = '2027-01-01T02:00:00Z';
+    const recent = '2027-01-01T04:05:00Z';
+    let checks = 0;
+    const problem = 'Not granted: Ti.ReadWrite.All';
     await page.route('**/api/v1/system', async route => {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...await response.json(), connections: [
+      await route.fulfill({ response, json: { ...await response.json(), measuredAtUtc: '2027-01-01T04:10:00Z', connections: [
         { name: 'Microsoft Teams', isEnabled: true, lastSuccessUtc: old, lastFailureUtc: failed },
         { name: 'Microsoft Sentinel', isEnabled: false, lastSuccessUtc: old },
-        { name: 'Microsoft Defender', isEnabled: true, lastSuccessUtc: old },
+        { name: 'Microsoft Defender', isEnabled: true, lastSuccessUtc: checks ? recent : old,
+          lastCheckUtc: checks === 1 ? failed : checks === 2 ? recent : null, checkProblem: checks === 1 ? problem : null },
         { name: 'Cyberbro', isEnabled: true, lastFailureUtc: failed, problem: 'The service refused the request.' }
       ] } });
     });
-    await page.route('**/api/v1/system/check', route => route.fulfill({ json: [
-      { name: 'Microsoft Defender', problem: 'No answer in time.' }
-    ] }));
+    await page.route('**/api/v1/system/check', route => {
+      checks++;
+      return route.fulfill({ json: [{ name: 'Microsoft Defender', problem: checks === 1 ? problem : null }] });
+    });
     await page.route('**/healthz', async route => {
       const response = await route.fetch();
       await route.fulfill({ response, json: { ...await response.json(), activeChambers: 201 } });
@@ -2237,7 +2243,11 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(rows.nth(2)).toContainText('Unknown');
     await page.click('#checkConnectionsBtn');
     await expect(rows.nth(2)).toContainText('Needs action');
-    await expect(rows.nth(2)).toContainText('No answer in time.');
+    await expect(rows.nth(2)).toContainText(problem);
+    await expect(rows.nth(2)).toContainText('Checked 2027-01-01 02:00');
+    await expect(rows.nth(2)).toContainText('2027-01-01 04:05');
+    await page.click('#checkConnectionsBtn');
+    await expect(rows.nth(2)).toContainText('Last check passed');
     await expect(rows.nth(3)).toContainText('Needs action');
     await openWorkspace(page, 'rbacCard');
     await expect(page.locator('#sessionsBody')).toContainText('No active sessions.');
@@ -2272,6 +2282,21 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     const html = await (await page.request.get(`${url}/export/report`)).text();
     expect(html).toContain('Unknown, risk unavailable');
     expect(html).not.toContain('Unknown 0/100');
+
+    await openWorkspace(page, 'auditCard');
+    const filtered = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/v1/audit' && url.searchParams.get('q') === 'coverage.dat';
+    });
+    await page.fill('#auditFilter', 'coverage.dat');
+    await filtered;
+    const entry = page.getByTestId('audit-body').locator('tr', { hasText: 'sample.analyze' }).first();
+    await expect(entry).toBeVisible();
+    await entry.click();
+    await expect(page.locator('.audit-detail-grid')).toContainText('0 (unavailable)');
+    const auditCsv = await (await page.request.get('/api/v1/audit/export.csv?q=coverage.dat')).text();
+    expect(auditCsv).toContain('Risk score available');
+    expect(auditCsv).toMatch(/sample\.analyze,.*?,no\r?$/m);
 
     // Only the tenant results are simulated. Keep the actual file, risk and decision history.
     const time = new Date().toISOString();

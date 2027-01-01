@@ -140,7 +140,7 @@ internal sealed partial class AnswerReader(IStaticArtifactAnalyzer? analyzer, IR
             var size = string.Create(CultureInfo.InvariantCulture, $"{Math.Max(1, file.Length / 1024):N0} KB");
             return new PageEvidence(
                 result.RiskScore,
-                [$"The link downloads {result.FileName} ({result.DetectedFileType}, {size}): {result.Verdict}, risk {result.RiskScore}/100.", .. result.Findings.Take(MaxFindingsOfFile), .. result.Findings.Skip(MaxFindingsOfFile).Where(AnalysisGap.IsIn)],
+                [$"The link downloads {result.FileName} ({result.DetectedFileType}, {size}): {result.Verdict}, risk {RiskScores.Display(result.RiskScore, result.Verdict)}.", .. result.Findings.Take(MaxFindingsOfFile), .. result.Findings.Skip(MaxFindingsOfFile).Where(AnalysisGap.IsIn)],
                 RefreshTarget: null,
                 Download: result);
         }

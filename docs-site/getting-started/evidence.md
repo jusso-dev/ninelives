@@ -9,6 +9,12 @@ On 1 January 2027 we used the local Release build, SQLite, signed test users, dr
 - **Search.** Used a Microsoft stand-in for no eligible terms, denied requests, missing result lists, explicit empty results, unreadable rows and searches at and over the input and output limits. No tenant or live provider was contacted.
 - **Operations.** Compared a cached integrity check with a fresh backlog after a write, acknowledgement, rewind and invalid cursor. Used a local receiver to check interruption and resumption. Tested aged successes and failures, a failed manual check, disabled connections, empty sessions and a failed refresh. Destination ingestion, actual workspace termination and human screen-reader testing remain unverified.
 
+### Follow-up checks
+
+- Simulated a Defender permission failure followed by a successful request more than two hours later. **Needs action** and the failed check time remained visible until the next passing check. The browser used a fixed server clock. A separate monitor test advanced the server clock by two hours.
+- Opened [the ledger entry](/actions/audit-and-compliance#check-a-recorded-score) for a synthetic unknown binary. Checked the stored zero, unavailable label and CSV flag. Compared a measured zero and a positive score separately. Checked archive and earlier download findings and distinguished an older mailbox result with no unreadable count from a recorded zero.
+- Exercised the [firewall feed](/integrations/own-tools#a-list-for-the-firewall) builder with 10,000 and 10,001 values and a simulated cut case query with no returned indicators. Verified the complete response header through the text endpoint. No firewall was connected.
+
 ## Test Round 19
 
 On 31 December 2026 we used local Release builds from tags `v1.2.15` and `v1.2.17`, file-backed SQLite, signed test identities, synthetic email, a clipboard stand-in and dry-run chambers. The shared Colima socket refused connections. We used an isolated, disposable local Colima profile for the published API images. The [1.2.17 release job](https://github.com/jusso-dev/ninelives/actions/runs/52923029662) also passed the hardened image smoke test, publication and attestation.

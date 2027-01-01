@@ -1032,6 +1032,20 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Contains("J\u00FCrgen <M\u00FCller>", await file.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Unknown", "0", "no")]
+    [InlineData("Unknown", "15", "yes")]
+    [InlineData("Benign", "0", "yes")]
+    public async Task Ledger_CsvDistinguishesPlaceholderScoresWithoutRewritingEvidence(string verdict, string score, string available)
+    {
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        var details = $$"""{"verdict":"{{verdict}}","riskScore":"{{score}}"}""";
+        var entry = await Store.AppendAuditAsync("ana", "SocAnalyst", "SAML2", "local", "test.score", "Case", "CASE-1", "Success", details);
+        var table = await viewer.GetStringAsync("/api/v1/audit/export.csv?q=test.score");
+        Assert.EndsWith($",{entry.EntryHash},{available}", table.TrimEnd());
+        Assert.Equal(details, (await Store.GetAuditEntriesAsync(1, entry.SequenceId - 1))[0].DetailsJson);
+    }
+
     /// <summary>A search for a name also finds what others have done with it, and people whose name is part of another.</summary>
     [Fact]
     public async Task Ledger_ShowsWhatOnePersonHasDone()

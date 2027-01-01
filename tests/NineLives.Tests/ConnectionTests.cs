@@ -102,6 +102,24 @@ public sealed class ConnectionTests
         Assert.Null(monitor.Get(ConnectionMonitor.Defender).Problem);
     }
 
+    [Fact]
+    public void PermissionCheckFailure_OutlivesSuccessfulTrafficAndClearsOnlyOnRecheck()
+    {
+        var clock = new Clock();
+        var monitor = new ConnectionMonitor(clock);
+        var at = clock.Now;
+        monitor.RecordCheck(new(ConnectionMonitor.Defender, "Not granted: Ti.ReadWrite.All"));
+        clock.Now += TimeSpan.FromHours(2);
+        monitor.Succeeded(ConnectionMonitor.Defender, "graph.test");
+        var state = monitor.Get(ConnectionMonitor.Defender);
+        Assert.Equal(at, state.LastCheckUtc);
+        Assert.Equal(clock.Now, state.LastSuccessUtc);
+        Assert.Equal("Not granted: Ti.ReadWrite.All", state.CheckProblem);
+        monitor.RecordCheck(new(ConnectionMonitor.Defender, null));
+        Assert.Null(monitor.Get(ConnectionMonitor.Defender).CheckProblem);
+        Assert.Equal(clock.Now, monitor.Get(ConnectionMonitor.Defender).LastCheckUtc);
+    }
+
     /// <summary>One lost answer in the evening must not keep the alert going all night.</summary>
     [Fact]
     public async Task FailingConnection_IsTriedAgainWithoutAnybodyAsking()
@@ -162,6 +180,9 @@ public sealed class ConnectionTests
         Assert.Equal(ConnectionMonitor.Defender, check.Name);
         Assert.Equal(expected is null, check.Problem is null);
         Assert.StartsWith(expected ?? string.Empty, check.Problem ?? string.Empty);
+        var state = factory.Services.GetRequiredService<ConnectionMonitor>().Get(check.Name);
+        Assert.NotNull(state.LastCheckUtc);
+        Assert.Equal(check.Problem, state.CheckProblem);
     }
 
     [Theory]

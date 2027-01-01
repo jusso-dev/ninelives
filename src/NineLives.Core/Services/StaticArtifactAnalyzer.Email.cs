@@ -355,7 +355,7 @@ public sealed partial class StaticArtifactAnalyzer
             }
 
             attachments.Add(result with { ContainedIn = fileName });
-            findings.Add($"Attachment {result.FileName} ({result.DetectedFileType}): {result.Verdict}, risk {result.RiskScore}/100.");
+            findings.Add($"Attachment {result.FileName} ({result.DetectedFileType}): {result.Verdict}, risk {RiskScores.Display(result.RiskScore, result.Verdict)}.");
             riskOfAttachments = Math.Max(riskOfAttachments, result.RiskScore);
         }
 

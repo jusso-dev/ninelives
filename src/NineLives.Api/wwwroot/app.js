@@ -3976,7 +3976,6 @@
     drawnCaseTable = "";
     chamberRequest++;
     loadedAt = {};
-    connectionChecks.clear();
     for (const id of ["systemNotice", "sessionsNotice", "casesNotice", "uncheckedIcsNotice", "chambersNotice", "nekoFirewallNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
     reportRequest++;
     drawnReport = null;
@@ -5851,7 +5850,12 @@
       const details = JSON.parse(detailsJson || "{}");
       return Object.entries(details).filter(([, value]) => value !== "").map(([name, value]) => {
         const words = name.replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
-        return createAuditDetailCell(words.charAt(0).toUpperCase() + words.slice(1), String(value));
+        const label = words.charAt(0).toUpperCase() + words.slice(1);
+        if (name === "riskScore") {
+          const available = riskAvailable(Number(value), details.verdict);
+          return createAuditDetailCell(label, `${value} (${available ? "available" : "unavailable"})`);
+        }
+        return createAuditDetailCell(label, String(value));
       });
     } catch {
       return [createAuditDetailCell("Details", detailsJson)];
@@ -6555,8 +6559,6 @@
   // =========================================================================
   // SYSTEM: CONNECTIONS, WARNINGS AND SETTINGS
   // =========================================================================
-  let connectionChecks = new Map();
-
   async function loadSystem() {
     if (!hasPerm("admin:system")) return true;
     let system;
@@ -6568,7 +6570,7 @@
       return false;
     }
 
-    const failing = system.connections.filter((c) => c.isEnabled && connectionEvidence(c).problem);
+    const failing = system.connections.filter((c) => c.isEnabled && connectionEvidence(c, system.measuredAtUtc).problem);
     const { problem, freeBytes, databaseBytes } = system.storage;
     const isLow = typeof freeBytes === "number" && freeBytes < 1024 ** 3;
     setText("storageNotice", problem ? `NineLives cannot save anything. ${problem}` : `The disk with the database has only ${formatBytes(freeBytes)} left. When it is full, nobody can sign in.`);
@@ -6578,7 +6580,7 @@
     el("navSystemCount").replaceChildren(String(count), words);
     setVisible("navSystemCount", count > 0);
 
-    el("connectionsBody").replaceChildren(...system.connections.map(createConnectionRow));
+    el("connectionsBody").replaceChildren(...system.connections.map((c) => createConnectionRow(c, system.measuredAtUtc)));
     setVisible("sendTestMessageBtn", system.connections.some((c) => c.name === "Microsoft Teams" && c.isEnabled));
     el("sourcesBody").replaceChildren(...system.sources.map(createSourceRow));
     setVisible("sourcesDeck", system.sources.length > 0);
@@ -6609,24 +6611,24 @@
     return true;
   }
 
-  function connectionEvidence(connection) {
-    const check = connectionChecks.get(connection.name);
+  function connectionEvidence(connection, measuredAtUtc) {
     const success = Date.parse(connection.lastSuccessUtc) || 0;
     const failure = Date.parse(connection.lastFailureUtc) || 0;
-    const now = Date.now();
+    const checked = Date.parse(connection.lastCheckUtc) || 0;
+    const now = Date.parse(measuredAtUtc);
     const fresh = (at) => at > 0 && at <= now && now - at <= 60 * 60 * 1000;
-    const latestCheck = check && check.at >= Math.max(success, failure) && fresh(check.at) ? check : null;
-    const problem = connection.problem || latestCheck?.problem;
+    const latestCheck = Boolean(connection.checkProblem) || (checked >= Math.max(success, failure) && fresh(checked));
+    const problem = connection.checkProblem || connection.problem;
     const passed = !connection.hasUnresolvedOutage && (latestCheck || (fresh(success) && success > failure));
     return { problem, passed, latestCheck };
   }
 
-  function createConnectionRow(connection) {
+  function createConnectionRow(connection, measuredAtUtc) {
     const tr = document.createElement("tr");
     const [name, state, last] = [1, 2, 3].map(() => document.createElement("td"));
     name.textContent = connection.name;
     last.textContent = connection.lastSuccessUtc ? formatMinute(connection.lastSuccessUtc).replace(" UTC", "") : "–";
-    const { problem, passed, latestCheck } = connectionEvidence(connection);
+    const { problem, passed, latestCheck } = connectionEvidence(connection, measuredAtUtc);
     if (!connection.isEnabled) {
       state.textContent = "Off";
       state.className = "muted";
@@ -6637,7 +6639,8 @@
       } else {
         state.textContent = passed ? (latestCheck ? "Last check passed" : "Last request succeeded") : "Unknown";
       }
-      if (latestCheck) state.append(createCellNote(`Checked ${formatMinute(new Date(latestCheck.at).toISOString())}`));
+      if (latestCheck && connection.lastCheckUtc) state.append(createCellNote(`Checked ${formatMinute(connection.lastCheckUtc)}`));
+      if (connection.checkProblem && connection.problem && connection.problem !== problem) state.append(createCellNote(connection.problem));
       if (!problem && connection.hasUnresolvedOutage) state.append(createCellNote("Recovery not confirmed for every host."));
       if (connection.lastFailureUtc) state.append(createCellNote(`Last failure ${formatMinute(connection.lastFailureUtc)}`));
     }
@@ -6666,7 +6669,6 @@
   async function checkConnections() {
     try {
       const checks = await apiFetch("/api/v1/system/check", { method: "POST" });
-      connectionChecks = new Map(checks.map((check) => [check.name, { ...check, at: Date.now() }]));
       const firewallCheck = checks.find((check) => check.name === "Neko chamber firewall");
       if (firewallCheck) setNekoFirewallWarning(firewallCheck.problem || "");
       await loadSystem();
@@ -6674,7 +6676,6 @@
       if (!checks.length) showToast("No service is switched on, so there is nothing to check.", "info");
       else showToast(problems ? `${problems} of ${pluralise(checks.length, "connection")} ${problems === 1 ? "needs" : "need"} attention.` : `${pluralise(checks.length, "check")} passed.`, problems ? "warn" : "ok");
     } catch (err) {
-      connectionChecks.clear();
       noteListProblem("system", "Live checks", err);
       showToast(`The connections could not be checked: ${err.message}`, "danger");
     }

@@ -27,6 +27,20 @@ public sealed class StaticArtifactAnalyzerTests
         { "notes.txt", "Meeting at ten in the main room."u8.ToArray(), "Plain Text" }
     };
 
+    [Fact]
+    public void RiskFinding_UnscoredArchiveMemberAndStoredDownloadUseUnavailable()
+    {
+        var archive = Analyze("a.zip", Zip(("sample.dat", Enumerable.Repeat((byte)1, 512).ToArray())));
+        Assert.Contains(archive.Findings, f => f.StartsWith("Contains sample.dat (", StringComparison.Ordinal)
+            && f.EndsWith("): Unknown, risk unavailable.", StringComparison.Ordinal));
+
+        const string note = "Note from analyst: Unknown, risk 0/100.";
+        var download = new PhishingInspectionResult("https://test.example", null, [], [], null, null, null, null, false, 200,
+            ["The link downloads sample.dat (Unknown Binary, 1 KB): Unknown, risk 0/100.", note], 0, ThreatVerdict.Unknown, DateTimeOffset.UnixEpoch);
+        Assert.Equal("The link downloads sample.dat (Unknown Binary, 1 KB): Unknown, risk unavailable.", download.Findings[0]);
+        Assert.Equal(note, download.Findings[1]);
+    }
+
     [Theory]
     [MemberData(nameof(OrdinaryFiles))]
     public void OrdinaryFile_IsBenign(string name, byte[] content, string type)

@@ -80,7 +80,7 @@ public static class AttackTechniqueMapper
         {
             if (inspection.Verdict is ThreatVerdict.Malicious or ThreatVerdict.Suspicious)
             {
-                Add("T1566.002", "Spearphishing Link", $"{inspection.Verdict} URL (risk {inspection.RiskScore}/100)");
+                Add("T1566.002", "Spearphishing Link", $"{inspection.Verdict} URL (risk {RiskScores.Display(inspection.RiskScore, inspection.Verdict)})");
             }
 
             if (inspection.Findings.Any(f => f.Contains(PageInspector.ClickFix, StringComparison.Ordinal)))

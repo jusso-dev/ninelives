@@ -22,6 +22,18 @@ public sealed class BlockListTests
     private const string Lure = "https://login-help.garden-club.org/verify?id=1";
     private const string Genuine = "https://www.garden-shop.org/help";
 
+    [Theory]
+    [InlineData(10_000, false, false)]
+    [InlineData(10_001, false, true)]
+    [InlineData(0, true, true)]
+    public void Coverage_ReportsEitherFeedLimit(int count, bool casesTruncated, bool truncated)
+    {
+        var entries = Enumerable.Range(0, count).Select(i => new BlockListEntry(IocType.Domain, $"host{i}.example", "test", DateTimeOffset.UnixEpoch)).ToList();
+        var list = Api.Endpoints.NineLivesEndpoints.BuildBlockList(entries, 30, casesTruncated);
+        Assert.Equal(truncated, list.Truncated);
+        Assert.Equal(Math.Min(count, 10_000), list.Indicators.Count);
+    }
+
     /// <summary>No check answered here, so only the person who closed the case knows which of the links is the bad one.</summary>
     [Fact]
     public async Task IndicatorsThatAnAnalystNames_AreExportedAndOnTheListUntilTheDecisionChanges()
@@ -38,6 +50,9 @@ public sealed class BlockListTests
         var report = await analyst.GetStringAsync($"/api/v1/cases/{id}/export/report");
         var list = (await analyst.GetFromJsonAsync("/api/v1/block-list", NineLivesJsonContext.Default.BlockList))!;
 
+        Assert.False(list.Truncated);
+        using var text = await analyst.GetAsync("/api/v1/block-list?type=url&format=text");
+        Assert.Equal("false", Assert.Single(text.Headers.GetValues("X-NineLives-Truncated")));
         Assert.Equal(("public DNS resolver", false), offered.Indicators.Where(i => i.Value == "9.9.9.9").Select(i => (i.Refusal, i.IsPublished)).Single());
         Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
         Assert.Equal([Lure, "45.83.64.1"], after.Resolution!.MaliciousIndicators);

@@ -234,6 +234,18 @@ public static class RiskScores
     public static string Display(int score, ThreatVerdict verdict) =>
         Available(score, verdict) ? $"{score}/100" : "unavailable";
 
+    // Correct only the generated suffix of earlier findings. Never rewrite quoted mail or free-form notes.
+    internal static IReadOnlyList<string> DisplayFindings(IReadOnlyList<string> findings)
+    {
+        const string suffix = "): Unknown, risk 0/100.";
+        static bool Legacy(string finding) => finding.EndsWith(suffix, StringComparison.Ordinal)
+            && (finding.StartsWith("Contains ", StringComparison.Ordinal) || finding.StartsWith("Attachment ", StringComparison.Ordinal)
+                || finding.StartsWith("The link downloads ", StringComparison.Ordinal));
+        return findings.Any(Legacy)
+            ? [.. findings.Select(f => Legacy(f) ? $"{f[..^suffix.Length]}): Unknown, risk unavailable." : f)]
+            : findings;
+    }
+
     // Older cases use zero as a placeholder when no verdict could be reached.
     public static bool Available(int? score, ThreatVerdict? verdict) =>
         score is > 0 || (score is 0 && verdict is not null and not ThreatVerdict.Unknown);
@@ -314,6 +326,8 @@ public sealed record PhishingInspectionResult(
     string? BlockedReason = null,
     StaticArtifactAnalysisResult? Download = null)
 {
+    public IReadOnlyList<string> Findings { get; init; } = RiskScores.DisplayFindings(Findings);
+
     public bool RiskScoreAvailable => RiskScores.Available(RiskScore, Verdict);
 }
 
@@ -345,6 +359,8 @@ public sealed record StaticArtifactAnalysisResult(
     string? CaseId = null,
     IReadOnlyList<RiskReason>? Reasons = null)
 {
+    public IReadOnlyList<string> Findings { get; init; } = RiskScores.DisplayFindings(Findings);
+
     public bool RiskScoreAvailable => RiskScores.Available(RiskScore, Verdict);
 
     /// <summary>What the QR codes in a picture, a page or a PDF file say.</summary>
@@ -980,7 +996,7 @@ public sealed record EmailCopies(
     public int? TermsOmitted { get; init; }
 
     /// <summary>Rows within the result limit missing a message ID or recipient.</summary>
-    public int UnreadableRows { get; init; }
+    public int? UnreadableRows { get; init; }
 
     /// <summary>The page of the Defender portal that shows what became of the last request to remove or return emails.</summary>
     public string? TrackingUrl { get; init; }
@@ -1155,6 +1171,8 @@ public sealed record StoreStatistics(
 /// <param name="Problem">Why the last request failed. Null after one that was answered.</param>
 public sealed record ConnectionState(string Name, DateTimeOffset? LastSuccessUtc, DateTimeOffset? LastFailureUtc, string? Problem)
 {
+    public DateTimeOffset? LastCheckUtc { get; init; }
+    public string? CheckProblem { get; init; }
     public bool HasUnresolvedOutage { get; init; }
 
     /// <summary>False when the settings leave it out.</summary>

@@ -168,11 +168,11 @@ public static partial class NineLivesEndpoints
                     (long)Math.Floor((expiry - DateTimeOffset.UtcNow).TotalDays));
             }
 
-            sb.AppendLine("# HELP ninelives_connection_failing 1 if the last request to a service outside failed, 0 if it was answered or none was made.");
+            sb.AppendLine("# HELP ninelives_connection_failing 1 for an active request problem or a failed check awaiting a successful check. Zero does not establish current health.");
             sb.AppendLine("# TYPE ninelives_connection_failing gauge");
             foreach (var connection in ConnectionsOf(settings, monitor, warnings).Where(c => c.IsEnabled))
             {
-                sb.Append("ninelives_connection_failing{connection=\"").Append(connection.Name).Append("\"} ").AppendLine(connection.Problem is null ? "0" : "1");
+                sb.Append("ninelives_connection_failing{connection=\"").Append(connection.Name).Append("\"} ").AppendLine(connection.Problem is null && connection.CheckProblem is null ? "0" : "1");
             }
 
             sb.AppendLine("# HELP ninelives_newest_case_timestamp_seconds When a playbook or script has last brought a case in.");

@@ -63,23 +63,27 @@ public sealed class ConnectionChecker(
         return await Task.WhenAll(checks).ConfigureAwait(false);
     }
 
-    private static async Task<ConnectionCheck> RunAsync(string name, Func<CancellationToken, Task<string?>> check, CancellationToken ct)
+    private async Task<ConnectionCheck> RunAsync(string name, Func<CancellationToken, Task<string?>> check, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(Patience);
+        ConnectionCheck result;
         try
         {
-            return new ConnectionCheck(name, await check(limit.Token).ConfigureAwait(false));
+            result = new ConnectionCheck(name, await check(limit.Token).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UpstreamServiceException or JsonException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            return new ConnectionCheck(name, ex switch
+            result = new ConnectionCheck(name, ex switch
             {
                 OperationCanceledException => "No answer in time.",
                 HttpRequestException => $"No connection: {ex.GetBaseException().Message}",
                 _ => ex.Message
             });
         }
+
+        monitor?.RecordCheck(result);
+        return result;
     }
 
     private async Task<string?> CheckSentinelAsync(CancellationToken ct)

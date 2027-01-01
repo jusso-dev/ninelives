@@ -61,7 +61,13 @@ public static partial class NineLivesEndpoints
             {
                 // Read again, because somebody can have opened the case in the meantime. With a stolen API key, somebody could close
                 // a case about any site, and a firewall would block it for everybody. So only decisions of people count.
-                if (entries.Count >= MaxBlockList || await store.GetCaseAsync(summary.CaseId, ct) is not { Resolution: { Classification: CaseClassification.TruePositive, IsByAPerson: true, MaliciousIndicators: not null } resolution } found)
+                // Exactly 10,000 can be complete. Look for one further distinct eligible value.
+                if (entries.Count > MaxBlockList)
+                {
+                    break;
+                }
+
+                if (await store.GetCaseAsync(summary.CaseId, ct) is not { Resolution: { Classification: CaseClassification.TruePositive, IsByAPerson: true, MaliciousIndicators: not null } resolution } found)
                 {
                     continue;
                 }
@@ -70,17 +76,24 @@ public static partial class NineLivesEndpoints
                 {
                     if ((ioc.Type == IocType.Url ? AsRequested(ioc.Value) : ioc.Value) is { } value)
                     {
-                        entries.TryAdd(value, new BlockListEntry(ioc.Type, value, found.CaseId, resolution.ClosedAtUtc));
+                        if (entries.TryAdd(value, new BlockListEntry(ioc.Type, value, found.CaseId, resolution.ClosedAtUtc)) && entries.Count > MaxBlockList)
+                        {
+                            break;
+                        }
                     }
                 }
             }
 
-            var list = entries.Values.Take(MaxBlockList).ToList();
+            var list = BuildBlockList(entries.Values, days ?? usual, confirmed.Total > confirmed.Cases.Count);
+            http.Response.Headers["X-NineLives-Truncated"] = list.Truncated ? "true" : "false";
             http.Response.Headers.CacheControl = "no-store";
-            return !isText ? Results.Ok(new BlockList(list, days ?? usual))
-                : Results.Text(string.Concat(list.Select(e => $"{(scheme is false ? WithoutScheme(e.Value) : e.Value)}\n")), "text/plain; charset=utf-8");
+            return !isText ? Results.Ok(list)
+                : Results.Text(string.Concat(list.Indicators.Select(e => $"{(scheme is false ? WithoutScheme(e.Value) : e.Value)}\n")), "text/plain; charset=utf-8");
         });
     }
+
+    internal static BlockList BuildBlockList(IReadOnlyCollection<BlockListEntry> entries, int days, bool casesTruncated) =>
+        new([.. entries.Take(MaxBlockList)], days) { Truncated = casesTruncated || entries.Count > MaxBlockList };
 
     /// <summary>The link as a proxy or firewall sees it. Null for one with a character that a firewall takes for "anything".</summary>
     private static string? AsRequested(string link)

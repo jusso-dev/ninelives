@@ -722,7 +722,7 @@ public sealed partial class StaticArtifactAnalyzer : IStaticArtifactAnalyzer
             .ThenByDescending(r => r.Verdict == ThreatVerdict.Unknown)
             .ThenBy(r => r.DetectedFileType is ImageType or MediaType or "Plain Text")
             .ToList();
-        var findings = ordered.Take(MaxListedContents).Select(r => $"Contains {r.FileName} ({r.DetectedFileType}): {r.Verdict}, risk {r.RiskScore}/100.").ToList();
+        var findings = ordered.Take(MaxListedContents).Select(r => $"Contains {r.FileName} ({r.DetectedFileType}): {r.Verdict}, risk {RiskScores.Display(r.RiskScore, r.Verdict)}.").ToList();
         if (ordered.Count > MaxListedContents)
         {
             findings.Add($"{ordered.Count - MaxListedContents} more files in the archive were analysed and have no higher risk.");
