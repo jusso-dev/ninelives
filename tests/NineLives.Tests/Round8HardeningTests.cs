@@ -317,7 +317,7 @@ public sealed class Round8HardeningTests
                 "Authentication-Results: mx.contoso.example; spf=fail; dmarc=fail\r\n" +
                 "MIME-Version: 1.0\r\n" +
                 "Content-Type: text/plain; charset=\"utf-8\"\r\n\r\n" +
-                "This appointment is for Sarah Jenkins regarding her cardiology follow-up (Employee #44912).\r\n" +
+                "This appointment is for Sarah Jenkins regarding her cardiology follow-up (Employee #EMP-44912).\r\n" +
                 "Review details at https://external-phish.example/portal/login\r\n";
 
             var uploadResp = await analystClient.PostAsync(
@@ -348,7 +348,7 @@ public sealed class Round8HardeningTests
             foreach (var (term, expectedCaseId) in new[]
             {
                 ("Sarah Jenkins", emailCaseId),
-                ("44912", emailCaseId),
+                ("EMP-44912", emailCaseId),
                 ("cardiology-desk@clinic-support.example", emailCaseId),
                 ("MRN-99881", manualCase.CaseId)
             })
@@ -452,7 +452,7 @@ public sealed class Round8HardeningTests
 
             // Full serialized case JSON and ArtifactAnalyses[].Findings must not leak sender, subject, Reply-To, MessageId, or expired copy
             var redactedJson = JsonSerializer.Serialize(redacted, NineLivesJsonContext.Default.InvestigationCase);
-            foreach (var leaked in new[] { "clinic-portal@external-phish.example", "Appointment Confirmation", "cardiology-desk@clinic-support.example", "health-r8@external-phish.example", "44912", "bystander@contoso.example", "old-recipient@contoso.example", "LAPTOP-SJ01" })
+            foreach (var leaked in new[] { "clinic-portal@external-phish.example", "Appointment Confirmation", "cardiology-desk@clinic-support.example", "health-r8@external-phish.example", "EMP-44912", "bystander@contoso.example", "old-recipient@contoso.example", "LAPTOP-SJ01" })
             {
                 Assert.DoesNotContain(leaked, redactedJson, StringComparison.OrdinalIgnoreCase);
             }
@@ -465,7 +465,7 @@ public sealed class Round8HardeningTests
             Assert.Equal("ind-r8-1", redacted.DefenderBlocks![0].IndicatorId);
 
             // Body text, employee ID, Reply-To, exposure device/user, and non-removed bystander are completely erased from search!
-            foreach (var erased in new[] { "44912", "cardiology", "cardiology-desk@clinic-support.example", "bystander@contoso.example", "LAPTOP-SJ01" })
+            foreach (var erased in new[] { "EMP-44912", "cardiology", "cardiology-desk@clinic-support.example", "bystander@contoso.example", "LAPTOP-SJ01" })
             {
                 var afterSearch = await adminClient.GetAsync($"/api/v1/cases/queue?status=all&q={Uri.EscapeDataString(erased)}");
                 var afterQueue = JsonSerializer.Deserialize(await afterSearch.Content.ReadAsStringAsync(), NineLivesJsonContext.Default.CaseQueueResponse)!;

@@ -1,5 +1,11 @@
 # Verification evidence
 
+## Queue search and redaction tests
+
+On 2 January 2027 AEDT we reproduced the [failed queue check](https://github.com/jusso-dev/ninelives/actions/runs/53194313032) locally. Searching for incident number `4242` also found a closed case whose random ID contained those digits. Both matches were correct. The test now sets seven distinct IDs that exclude the incident number and still checks for exactly one match by number and by full ID.
+
+We also changed the synthetic employee identifier in the redaction test to `EMP-44912`. The prefix keeps the search and JSON checks independent of unrelated numbers in IDs and timestamps. Both focused tests passed. Queue search and redaction behaviour are unchanged. No operator action is needed.
+
 ## Changing accounts in another tab
 
 On 2 January 2027 AEDT, a Firefox CI trace showed a synthetic case reopened under the second account despite the account-change warning. A local regression reproduced the unexpected update request. With the fix, we checked that an action queued when the old page was unloading sent no update and verified the stored case remained open in Chromium, Firefox and WebKit. The separate closed-case journey verified the new account, warning, original finding and stored **Closed** status. We repeated both journeys twice in Firefox on the same database using distinct case data. These checks used a local test identity provider and synthetic accounts.

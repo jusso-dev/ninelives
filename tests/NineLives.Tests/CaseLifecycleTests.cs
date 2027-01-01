@@ -830,12 +830,16 @@ public sealed class CaseLifecycleTests : IDisposable
         using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
         for (var i = 0; i < 5; i++)
         {
-            await SeedAsync($"Campaign {i}", verdict: i < 3 ? ThreatVerdict.Malicious : ThreatVerdict.Benign);
+            // Queue search includes case IDs. Keep the incident number out of every ID.
+            var verdict = i < 3 ? ThreatVerdict.Malicious : ThreatVerdict.Benign;
+            await Store.SaveCaseAsync(NewCase($"CASE-00000000000{i}", $"Campaign {i}", verdict, "seed.example", null));
         }
 
-        var special = await SeedAsync("O'Brien 100% \"quoted\"", ioc: "login.evil-c2.net", incidentNumber: 4242);
+        const string special = "CASE-000000000005";
+        await Store.SaveCaseAsync(NewCase(special, "O'Brien 100% \"quoted\"", ThreatVerdict.Suspicious, "login.evil-c2.net", 4242));
         await PatchAsync(client, special, new(Status: CaseStatus.InProgress, AssignedTo: "Ana@corp.local"));
-        var done = await SeedAsync("Finished");
+        const string done = "CASE-000000000006";
+        await Store.SaveCaseAsync(NewCase(done, "Finished", ThreatVerdict.Suspicious, "seed.example", null));
         await PatchAsync(client, done, new(CaseStatus.Closed, Classification: CaseClassification.FalsePositive, Comment: "ok"));
 
         async Task<CaseQueueResponse> Queue(string query) =>
