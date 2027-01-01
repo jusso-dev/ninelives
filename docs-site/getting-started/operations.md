@@ -462,17 +462,17 @@ If a single employee's mailbox is hijacked and floods the reporting mailbox with
 ## The disk is full
 
 When `/data` runs out of space overnight:
-- **What is refused:** Signing in and every write (`POST /api/v1/cases`, `POST /api/v1/artifacts/analyze`, `PATCH`, bulk close, and audited exports) return `503` with `error: "StorageUnavailable"` and `"NineLives cannot save anything at the moment. The disk is full. Tell the administrator of NineLives."`
-- **What is lost (and what is not):** Nothing already saved in SQLite is corrupted or lost — cases remain readable (`GET`) and `/api/v1/audit/verify` stays valid. The Microsoft Sentinel reported-email playbook (`NineLives-Reported-Email.json`) treats `503` as a temporary busy error without burning retry attempts, so overnight reported emails remain safely in the mailbox and process automatically once space is freed. Direct API callers or scripts that do not retry `503` must resend their failed requests after recovery.
+- **Requests that need space.** When SQLite cannot write, sign-ins, case changes, audited exports and [audited reads](/actions/audit-and-compliance#who-opened-a-case) can return `503` with `error: "StorageUnavailable"`. This includes full cases, nonempty recent-case lists, indicators, individual drafts and campaign replies. The server withholds this data when the read entry cannot be saved.
+- **What remains available.** A failed audit write does not delete the stored case. Existing sessions may still see queue summaries and check `/api/v1/audit/verify` if the database remains readable. The Microsoft Sentinel reported-email playbook (`NineLives-Reported-Email.json`) treats `503` as a temporary busy error without burning retry attempts, so overnight reported emails remain safely in the mailbox and process automatically once space is freed. Direct API callers or scripts that do not retry `503` must resend their failed requests after recovery.
 - **Who is told:** `/readyz` flips to `503 StorageUnavailable` immediately after the first failed write, `/metrics` switches `ninelives_storage_writable` to `0` (alongside `ninelives_storage_free_bytes`), analysts trying to save see the disk-full message in the console, and container logs record `StorageUnavailable`.
 
 Recovery steps:
 
-1. **Do not restart NineLives.** It goes on showing existing cases, but it cannot start cleanly until there is room.
+1. **Do not restart NineLives.** A visible queue does not mean cases can be opened. Startup needs free space.
 2. Find out what fills the disk: `docker system df -v` and `df -h`. It is rarely the database. Old images go with `docker image prune -a`. Then look for [files that stay in the volume](#files-that-stay-in-the-volume).
 3. **Free space before running `--backup -`.** Streaming `--backup -` stages a temporary verified copy beside `ninelives.db` and records a `platform.backup` audit entry, so it fails while `/data` has zero bytes free. If you need a copy before freeing space on the volume, stop `ninelives-api` and copy `/data` off the host first.
 4. Make room. Writes succeed again right away, `/readyz` returns `200` immediately after the first successful write (or within 30 seconds on its next probe), and `ninelives_storage_writable` returns to `1`.
-5. Entries that `audit.jsonl` lacks are appended automatically with the next write. Verify `/api/v1/audit/verify` returns `isValid: true` and confirm any overnight Sentinel playbook runs resumed.
+5. Retry opening a case and check its `case.read` entry. Entries that `audit.jsonl` lacks are appended automatically with the next write. Verify `/api/v1/audit/verify` returns `isValid: true` and confirm any overnight Sentinel playbook runs resumed.
 6. Whoever has signed out in the meantime is signed out in their browser, but a copy of their session would still work. End it under **Access control**.
 
 Set alerts on both `ninelives_storage_free_bytes` and `ninelives_storage_writable == 0`, so that this does not happen unnoticed.

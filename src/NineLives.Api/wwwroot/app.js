@@ -50,7 +50,7 @@
   const ACTION_LABELS = {
     "auth.dev_login": "Signed in", "saml.acs.authenticated": "Signed in", "saml.acs.rejected": "Was not let in", "saml.authn_request.issued": "Started to sign in", "auth.logout": "Signed out",
     "saml.slo.completed": "Signed out", "session.end": "Ended the sessions of", "auth.permission.denied": "Was refused", "auth.api_key.rejected": "Used a wrong API key",
-    "case.create": "Created", "case.update": "Changed", "case.export": "Exported cases", "case.export.report": "Exported a report of", "case.export.stix": "Exported indicators of", "case.delete": "Deleted",
+    "case.create": "Created", "case.read": "Read case", "case.update": "Changed", "case.export": "Exported cases", "case.export.report": "Exported a report of", "case.export.stix": "Exported indicators of", "case.delete": "Deleted",
     "case.links.rechecked": "Re-checked links of", "case.personal_data.redacted": "Removed personal details from",
     "sample.analyze": "Analysed a file", "sample.reporter_muted": "Refused a muted reporter", "phishing.inspect": "Opened a link", "phishing.inspect.blocked_ssrf": "Did not open a link", "cyberbro.enrich": "Looked up indicators", "cyberbro.live_ui.open": "Opened threat intelligence", "cyberbro.live_ui.analyze": "Submitted indicators in threat intelligence", "cyberbro.live_ui.export": "Exported threat intelligence results",
     "chamber.launch": "Launched", "chamber.launch.blocked": "Did not launch a chamber", "chamber.launch.blocked_ssrf": "Did not launch a chamber", "chamber.access_token.issued": "Opened", "chamber.access_token.denied": "Was not let into", "chamber.authorize.denied": "Was not let into",
@@ -61,7 +61,7 @@
     "notification.send": "Told Teams about", "notification.test": "Sent a test message to Teams"
   };
 
-  const RESOURCE_LABELS = { InvestigationCase: "Case", DetonationChamber: "Chamber", StaticArtifact: "File", SentinelIncident: "Incident", Url: "Link", ThreatIntel: "Threat intelligence", AuditLedger: "Ledger" };
+  const RESOURCE_LABELS = { InvestigationCase: "Case", InvestigationCases: "Cases", CaseIndicators: "Indicators", ReporterReply: "Reply draft", CampaignReplies: "Campaign replies", DetonationChamber: "Chamber", StaticArtifact: "File", SentinelIncident: "Incident", Url: "Link", ThreatIntel: "Threat intelligence", AuditLedger: "Ledger" };
 
   let currentPrincipal = null;
   let currentPermissions = new Set();
@@ -6483,8 +6483,8 @@
         grid.append(
           actorCell,
           createAuditDetailCell("Resource", `${entry.resourceType}:${entry.resourceId}`),
-          createAuditDetailCell("Signed in with", entry.authMethod),
-          createAuditDetailCell("Source IP", entry.sourceIp),
+          ...(entry.authMethod ? [createAuditDetailCell("Signed in with", entry.authMethod)] : []),
+          ...(entry.sourceIp ? [createAuditDetailCell("Source IP", entry.sourceIp)] : []),
           createAuditDetailCell("Entry ID", entry.entryId),
           ...describeDetails(entry.detailsJson),
           createAuditDetailCell("Previous hash", entry.previousHash),

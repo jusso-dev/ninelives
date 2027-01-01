@@ -147,12 +147,21 @@ public sealed class AuditHashChain : IAuditHashChain
         sb.Append("rt=").Append(entry.TimestampUtc.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
         sb.Append(" externalId=").Append(EscapeCefExtension(entry.EntryId));
         sb.Append(" suser=").Append(EscapeCefExtension(entry.Actor));
-        sb.Append(" spriv=").Append(EscapeCefExtension(entry.ActorRole));
-        sb.Append(" src=").Append(EscapeCefExtension(entry.SourceIp));
+        if (!string.IsNullOrEmpty(entry.ActorRole))
+        {
+            sb.Append(" spriv=").Append(EscapeCefExtension(entry.ActorRole));
+        }
+        if (!string.IsNullOrEmpty(entry.SourceIp))
+        {
+            sb.Append(" src=").Append(EscapeCefExtension(entry.SourceIp));
+        }
         sb.Append(" outcome=").Append(EscapeCefExtension(entry.Outcome));
         sb.Append(" cs1=").Append(EscapeCefExtension(entry.ResourceType)).Append(" cs1Label=ResourceType");
         sb.Append(" cs2=").Append(EscapeCefExtension(entry.ResourceId)).Append(" cs2Label=ResourceId");
-        sb.Append(" cs3=").Append(EscapeCefExtension(entry.AuthMethod)).Append(" cs3Label=AuthMethod");
+        if (!string.IsNullOrEmpty(entry.AuthMethod))
+        {
+            sb.Append(" cs3=").Append(EscapeCefExtension(entry.AuthMethod)).Append(" cs3Label=AuthMethod");
+        }
         sb.Append(" cs4=").Append(EscapeCefExtension(entry.EntryHash)).Append(" cs4Label=EntryHash");
         sb.Append(" cn1=").Append(entry.SequenceId.ToString(CultureInfo.InvariantCulture)).Append(" cn1Label=SequenceId");
 

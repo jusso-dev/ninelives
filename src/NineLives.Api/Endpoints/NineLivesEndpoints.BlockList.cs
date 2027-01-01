@@ -14,7 +14,7 @@ public static partial class NineLivesEndpoints
     {
         app.MapGet("/api/v1/cases/{caseId}/indicators", async (HttpContext http, string caseId, IAuditAndCaseStore store, IIndicatorPolicy policy, CancellationToken ct) =>
         {
-            if (RequirePermission(http, out _, out var errorResult, NineLivesPermissions.CasesRead))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
             {
                 return errorResult!;
             }
@@ -26,6 +26,7 @@ public static partial class NineLivesEndpoints
 
             var evidence = policy.SelectByEvidence(found).Select(i => i.Value).ToHashSet(StringComparer.Ordinal);
             var published = policy.SelectPublishable(found).Select(i => i.Value).ToHashSet(StringComparer.Ordinal);
+            await store.AppendAuditAsync(LedgerEntry.CaseRead(principal!, found.CaseId, "CaseIndicators"));
             return Results.Ok(new JudgedIndicators(
                 [.. found.ExtractedIocs.Select(i => new JudgedIndicator(i.Type, i.Value, i.DefangedValue, evidence.Contains(i.Value), published.Contains(i.Value), policy.GetRefusal(i)))],
                 IndicatorPolicy.MaxPublishedPerCase));

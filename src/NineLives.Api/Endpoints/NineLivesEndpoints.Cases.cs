@@ -96,6 +96,22 @@ public static partial class NineLivesEndpoints
         return isParsed;
     }
 
+    // Missing IDs come from the URL. Keep arbitrary path text out of the permanent ledger.
+    [GeneratedRegex(@"\ACASE-[0-9]{8}-[0-9A-F]{8}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex GeneratedCaseId();
+
+    private static async Task<InvestigationCase?> ReadCaseForAnswerAsync(
+        string caseId, AuthenticatedPrincipal reader, IAuditAndCaseStore store, CancellationToken ct)
+    {
+        var answer = (await store.GetCaseAsync(caseId, ct))?.ForAnswer();
+        if (answer is not null || GeneratedCaseId().IsMatch(caseId))
+        {
+            await store.AppendAuditAsync(LedgerEntry.CaseRead(reader, answer?.CaseId ?? caseId, outcome: answer is null ? "NotFound" : "Success"));
+        }
+
+        return answer;
+    }
+
     /// <summary>Complete cases can hold megabytes, so only one at a time is in memory while the answer is written.</summary>
     private static async IAsyncEnumerable<InvestigationCase> ReadCasesAsync(
         IReadOnlyList<CaseSummary> cases, IAuditAndCaseStore store, [EnumeratorCancellation] CancellationToken ct)
@@ -124,7 +140,7 @@ public static partial class NineLivesEndpoints
             int? limit,
             CancellationToken ct) =>
         {
-            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
             {
                 return errorResult!;
             }
@@ -135,6 +151,13 @@ public static partial class NineLivesEndpoints
             }
 
             var newest = await store.QueryCasesAsync(new CaseQuery(Limit: limit ?? 50), ct);
+            // Record the selection once before streaming any content. A later deletion may shorten the response.
+            if (newest.Cases.Count > 0)
+            {
+                var ids = string.Join(", ", newest.Cases.Select(c => c.CaseId));
+                await store.AppendAuditAsync(LedgerEntry.CaseRead(principal!, ids, "InvestigationCases"));
+            }
+
             return Results.Ok(ReadCasesAsync(newest.Cases, store, ct));
         }).RequirePermission(NineLivesPermissions.CasesRead);
 
@@ -431,9 +454,21 @@ public static partial class NineLivesEndpoints
 
         // A draft for people and for playbooks. NineLives sends nothing itself.
         app.MapGet("/api/v1/cases/{caseId}/reply", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
-            RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
-            : await store.GetCaseAsync(caseId, ct) is { } reported ? Results.Ok(ReporterReply.For(reported)) : CaseNotFound(caseId))
-            .RequirePermission(NineLivesPermissions.CasesRead);
+        {
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
+            {
+                return errorResult!;
+            }
+
+            if (await store.GetCaseAsync(caseId, ct) is not { } reported)
+            {
+                return CaseNotFound(caseId);
+            }
+
+            var draft = ReporterReply.For(reported);
+            await store.AppendAuditAsync(LedgerEntry.CaseRead(principal!, reported.CaseId, "ReporterReply"));
+            return Results.Ok(draft);
+        }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapGet("/api/v1/cases/{caseId}/same-email", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
             RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead) ? errorResult!
@@ -443,7 +478,7 @@ public static partial class NineLivesEndpoints
 
         app.MapGet("/api/v1/cases/{caseId}/same-email/replies", async (HttpContext http, string caseId, IAuditAndCaseStore store, CancellationToken ct) =>
         {
-            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
             {
                 return errorResult!;
             }
@@ -456,6 +491,7 @@ public static partial class NineLivesEndpoints
             var campaignKey = investigationCase.CampaignKey ?? SameEmail.CampaignKeyOf(investigationCase);
             if (campaignKey is null)
             {
+                await store.AppendAuditAsync(LedgerEntry.CaseRead(principal!, investigationCase.CaseId, "CampaignReplies"));
                 return Results.Ok(new CampaignRepliesResponse([], 0, ParentClassification: investigationCase.Resolution?.Classification));
             }
 
@@ -475,6 +511,8 @@ public static partial class NineLivesEndpoints
                 .ToList();
             var otherTotal = Math.Max(replies.Count, totalMatches - 1);
             var unansweredTotal = await store.CountUnansweredCampaignCasesAsync(campaignKey, caseId, ct);
+            var ids = string.Join(", ", replies.Select(r => r.CaseId).Prepend(investigationCase.CaseId));
+            await store.AppendAuditAsync(LedgerEntry.CaseRead(principal!, ids, "CampaignReplies"));
             return Results.Ok(new CampaignRepliesResponse(replies, otherTotal, unansweredTotal, investigationCase.Resolution?.Classification));
         }).RequirePermission(NineLivesPermissions.CasesRead);
 
@@ -546,15 +584,13 @@ public static partial class NineLivesEndpoints
             IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
-            if (RequirePermission(http, out var _, out var errorResult, NineLivesPermissions.CasesRead))
+            if (RequirePermission(http, out var principal, out var errorResult, NineLivesPermissions.CasesRead))
             {
                 return errorResult!;
             }
 
-            var found = await store.GetCaseAsync(caseId, ct);
-            return found is null
-                ? Refuse(StatusCodes.Status404NotFound, new ErrorResponse("NotFound", $"Case '{caseId}' not found."))
-                : Results.Ok(found.ForAnswer());
+            var found = await ReadCaseForAnswerAsync(caseId, principal!, store, ct);
+            return found is null ? CaseNotFound(caseId) : Results.Ok(found);
         }).RequirePermission(NineLivesPermissions.CasesRead);
 
         app.MapGet("/api/v1/cases/{caseId}/export/stix", async (
@@ -614,7 +650,7 @@ public static partial class NineLivesEndpoints
                 new() { ["verdict"] = found.Verdict.ToString(), ["status"] = found.Status.ToString(), ["activityCount"] = (found.Activity?.Count ?? 0).ToString(CultureInfo.InvariantCulture), ["notes"] = notes is false ? "left out" : "included" }));
             var mayReadLedger = principal!.HasPermission(NineLivesPermissions.AuditRead);
             var (ledger, matching) = notes is not false && mayReadLedger
-                ? await store.SearchAuditAsync(new AuditQuery(CaseId: caseId, IsExport: true), ct)
+                ? await store.SearchAuditAsync(new AuditQuery(CaseId: caseId, IsExport: true) { ExcludeCaseReads = true }, ct)
                 : (Array.Empty<AuditEntry>(), 0L);
             var otherCampaignReports = !string.IsNullOrWhiteSpace(found.CampaignKey)
                 ? await store.CountCampaignSiblingsAsync(found.CampaignKey, found.CaseId, ct)
@@ -634,6 +670,7 @@ public static partial class NineLivesEndpoints
             HttpContext http,
             CreateCaseRequest request,
             IDetonationWorkflowService workflow,
+            IAuditAndCaseStore store,
             CancellationToken ct) =>
         {
             var requiredPermission = request.LaunchDetonationChamber
@@ -648,7 +685,12 @@ public static partial class NineLivesEndpoints
             try
             {
                 var created = await workflow.CreateAndTriageCaseAsync(request, principal!, http.GetClientIp(), ct);
-                return created.Existing is true ? Results.Ok(AnswerFor(created, principal!)) : Results.Created($"/api/v1/cases/{created.CaseId}", created.ForAnswer());
+                if (created.Existing is true)
+                {
+                    return Results.Ok(await ExistingCaseAnswerAsync(created, principal!, store));
+                }
+
+                return Results.Created($"/api/v1/cases/{created.CaseId}", created.ForAnswer());
             }
             catch (ArgumentException ex)
             {
@@ -792,6 +834,18 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("PolicyViolation", ex.Message));
             }
         }).RequirePermission(NineLivesPermissions.ArtifactsAnalyze).WithMetadata(new KnownParameters("fileName", "caseId", "externalId", "runCyberbroHashLookup", "runPhishingInspection"));
+    }
+
+    private static async Task<InvestigationCase> ExistingCaseAnswerAsync(InvestigationCase found, AuthenticatedPrincipal reader, IAuditAndCaseStore store)
+    {
+        if (!reader.HasPermission(NineLivesPermissions.CasesRead))
+        {
+            return found.OnlyOutcome();
+        }
+
+        var answer = found.ForAnswer();
+        await store.AppendAuditAsync(LedgerEntry.CaseRead(reader, found.CaseId));
+        return answer;
     }
 
     private static InvestigationCase AnswerFor(InvestigationCase investigationCase, AuthenticatedPrincipal principal) =>

@@ -244,7 +244,10 @@ public static partial class NineLivesEndpoints
             try
             {
                 var result = await workflow.HandleSentinelIncidentAsync(payload, effectivePrincipal, http.GetClientIp(), ct);
-                return Results.Ok(result with { Case = AnswerFor(result.Case, effectivePrincipal) });
+                var answer = result.Existing
+                    ? await ExistingCaseAnswerAsync(result.Case, effectivePrincipal, store)
+                    : AnswerFor(result.Case, effectivePrincipal);
+                return Results.Ok(result with { Case = answer });
             }
             catch (ArgumentException ex)
             {

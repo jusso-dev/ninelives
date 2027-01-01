@@ -514,4 +514,12 @@ public sealed record LedgerEntry(
     string ResourceType,
     string ResourceId,
     string Outcome,
-    Dictionary<string, string> Details);
+    Dictionary<string, string> Details)
+{
+    // Reads deliberately omit roles, network address, authentication method and all case contents.
+    public static LedgerEntry CaseRead(AuthenticatedPrincipal reader, string ids, string resource = "InvestigationCase", string outcome = "Success")
+    {
+        var account = string.IsNullOrWhiteSpace(reader.Email) ? reader.Subject : reader.Email;
+        return new(new AuditActor(account, "", "", ""), "case.read", resource, ids, outcome, new());
+    }
+}

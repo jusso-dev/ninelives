@@ -4,6 +4,8 @@ What changes for the people who run NineLives, use its API or act on its verdict
 
 ## Unreleased
 
+- **Audit Ledger** records `case.read` for cases, indicators and reply drafts, including unchanged updates and duplicate submissions returning full cases. A batch lists its case IDs in one entry. Read events omit message and attachment data and stay out of HTML case histories. Audited reads require writable storage. Missing cases use `NotFound`. Upgrade the CEF verifier and reload console tabs. Recording starts on upgrade. Every signed-in role retains access to all cases. No new settings.
+
 - **Account changes across tabs** now stop pending console actions during reload. Previously a case could change under the new account despite the warning. Reload all open tabs after upgrading. No settings or permissions change.
 
 - **End Sessions** stays degraded for outstanding launches without a provider ID, including on repeat calls. Failed rows and linked cases show who verified removal, when and under which incident ID. A late update preserves that confirmation. The original warning stays open across table refreshes. Cleanup age includes the first wait for the provider. A Sentinel retry can launch a replacement when every previous chamber failed and all attempts are resolved.

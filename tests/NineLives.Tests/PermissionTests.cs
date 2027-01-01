@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NineLives.Core.Interfaces;
 using NineLives.Core.Models;
 using NineLives.Core.Serialization;
 using Xunit;
@@ -24,6 +25,26 @@ public sealed partial class PermissionTests
     private const string Script = "script-tests-0123456789abcdef-0123456789";
 
     private static readonly string Reference = File.ReadAllText(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", "..", "docs-site", "reference", "api.md"));
+
+    [Fact]
+    public async Task OnlyAnAuthorisedCaseReadIsAttributedToTheNamedKey()
+    {
+        using var factory = new ApiFactory();
+        using var script = Client(factory, Script);
+        using var created = await script.PostAsJsonAsync("/api/v1/cases", new CreateCaseRequest("Restricted", "private text", null, null, false, false), NineLivesJsonContext.Default.CreateCaseRequest);
+        var id = (await created.Content.ReadFromJsonAsync(NineLivesJsonContext.Default.InvestigationCase))!.CaseId;
+        using var reader = Client(factory, KeyOf(NineLivesPermissions.CasesRead));
+        using var other = Client(factory, KeyOf(NineLivesPermissions.AuditRead));
+        using var anonymous = factory.CreateClient();
+        var path = $"/api/v1/cases/{id}";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await reader.GetAsync(path)).StatusCode);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var read = Assert.Single(await store.GetAuditEntriesAsync(), e => e.Action == "case.read");
+        Assert.Equal(("only-cases-read" + Automation.ApiKeyDomain, id, "Success", "{}"),
+            (read.Actor, read.ResourceId, read.Outcome, read.DetailsJson));
+    }
 
     [Fact]
     public async Task EveryAddress_NeedsExactlyThePermissionThatTheReferenceNames()

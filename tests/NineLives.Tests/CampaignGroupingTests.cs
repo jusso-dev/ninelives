@@ -194,6 +194,10 @@ public sealed class CampaignGroupingTests
             $"/api/v1/cases/{ana.CaseId}/same-email/replies",
             NineLivesJsonContext.Default.CampaignRepliesResponse))!;
         Assert.Equal(2, replies.Total);
+        var entries = await factory.Services.GetRequiredService<IAuditAndCaseStore>().GetAuditEntriesAsync();
+        var read = Assert.Single(entries, e => e.Action == "case.read" && e.ResourceType == "CampaignReplies");
+        Assert.Equal(new[] { ana.CaseId }.Concat(replies.Reporters.Select(r => r.CaseId)), read.ResourceId.Split(", "));
+        Assert.Equal("{}", read.DetailsJson);
         var boReply = Assert.Single(replies.Reporters, r => r.CaseId == bo.CaseId);
         Assert.Equal("bo@contoso.example", boReply.Reply.To);
         Assert.Contains(bo.CaseId, boReply.Reply.Text, StringComparison.Ordinal);

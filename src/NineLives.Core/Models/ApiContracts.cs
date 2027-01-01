@@ -208,6 +208,8 @@ public sealed record AuditQuery(string? Search = null, string? Outcome = null, i
     /// <summary>The same text with links as they were seen. The console shows them so that nobody can click on them.</summary>
     public string? RefangedSearch { get; init; }
 
+    public bool ExcludeCaseReads { get; init; }
+
     public const int MaxExport = 50_000;
 }
 

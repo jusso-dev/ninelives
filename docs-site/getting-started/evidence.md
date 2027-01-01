@@ -1,5 +1,15 @@
 # Verification evidence
 
+## Who opened a case
+
+On 2 January 2027 AEDT we created a synthetic case as an analyst, opened its direct link as a viewer and followed [Who opened a case](/actions/audit-and-compliance#who-opened-a-case) in Chromium, Firefox and WebKit against a local Release build. **Activity** showed no new case note. **Show in Audit Ledger** showed the viewer, case ID, UTC time and result. We opened the entry, filtered by actor, cleared that filter, searched for `case.read`, set both dates to the day of the read and verified the ledger. The screenshot is from Chromium.
+
+We repeated the workflow with a missing case in all three browsers, filtered on **Not found** and downloaded the complete CEF file through the API. The bundled verifier checked all seven entries of each synthetic run. The previous verifier rejected an omitted `spriv` field. No external SIEM or live tenant was used.
+
+Review reproduced missing entries for an unchanged PATCH, previously submitted cases, Sentinel retries, indicators and reply drafts. We checked the selected IDs for a limited page and a campaign. With 500 reads before closure the old HTML report omitted the decision. The revised report included it. We limited a disposable in-memory SQLite database to simulate a full disk. The full case, list, indicators and both draft routes returned `503` without the private text. After removing the fault we verified the ledger and retried successfully.
+
+Before the change the same case request left no read entry. API tests now cover repeated reads, a scoped key, refused requests, a missing case, a limited list and a queue search. We checked the stored fields, the unchanged case timeline and the chain. When the test database rejected the read entry, the API withheld the case. These checks establish server preparation only. They cannot tell whether a person saw the response.
+
 ## Queue search and redaction tests
 
 On 2 January 2027 AEDT we reproduced the [failed queue check](https://github.com/jusso-dev/ninelives/actions/runs/53194313032) locally. Searching for incident number `4242` also found a closed case whose random ID contained those digits. Both matches were correct. The test now sets seven distinct IDs that exclude the incident number and still checks for exactly one match by number and by full ID.

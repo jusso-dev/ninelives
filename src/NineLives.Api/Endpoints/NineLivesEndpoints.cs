@@ -84,7 +84,7 @@ public static partial class NineLivesEndpoints
                 return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("AuditChainCompromised", verification.FailureReason ?? "Audit ledger integrity check failed."));
             }
 
-            // Everything can still be read then, so nothing else shows it
+            // Queue summaries can still work while audit writes and the reads that require them fail.
             if ((await store.GetStorageHealthAsync(ProbeVerificationMaxAge, ct)).Problem is { } problem)
             {
                 return Refuse(StatusCodes.Status503ServiceUnavailable, new ErrorResponse("StorageUnavailable", $"NineLives cannot save anything. {problem}"));

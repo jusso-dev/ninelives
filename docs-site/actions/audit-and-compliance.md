@@ -6,15 +6,15 @@
   label="Read and verify (everybody) · Export (all human roles):"
 />
 
-The ledger records successful SAML sign-ins, case changes, chamber launches, access issuance, block requests and server preparation of exports. Each entry includes the previous hash so you can detect later changes.
+The ledger records successful SAML sign-ins, full case reads, case changes, chamber launches, access issuance, block requests and server preparation of exports. Each entry includes the previous hash so you can detect later changes.
 
-Opening a case and reading its JSON leave no case-read event. An export entry cannot prove delivery, saving or printing. A paginated CEF request adds no `audit.export` entry if the page is empty or contains only the requesting actor’s own `audit.export` entries. See [sampling limits](#sampling-limits) for repeated refusals. Keep independent access logs if you need every request.
+An export entry cannot prove delivery, saving or printing. A paginated CEF request adds no `audit.export` entry if the page is empty or contains only the requesting actor’s own `audit.export` entries. See [sampling limits](#sampling-limits) for repeated refusals. Keep independent access logs if you need every request.
 
 <ScreenshotFigure
   src="/screenshots/06-audit-and-rbac.png"
   alt="The audit ledger with one entry opened"
   title="The audit ledger"
-  caption="Each row says what happened. An open one has the address, the details and the hashes."
+  caption="Open a row to see its hashes and the details recorded for that action."
   :roles="['All Authenticated']"
 />
 
@@ -23,10 +23,35 @@ Opening a case and reading its JSON leave no case-read event. An export entry ca
 - **Search** looks through every entry, not only the ones shown: for a person, a role, an address, an action, the number of a case or a chamber, or a link. A link can be entered as `hxxps://a[.]example`.
 - **What has this person done?** Open one of their entries and choose **Only This Actor**. A search for their name also finds what others have done with it, such as a case that was assigned to them. This works for API keys, too.
 - Filter by **outcome** and by date. Days are in UTC, and the last one counts.
-- Choose a row to see its details, the address it came from and its hashes. A click on the short hash copies the whole one.
+- Choose a row to see its hashes, details and source address when recorded. A click on the short hash copies the whole one.
 - A case leads to its entries with **Show in Audit Ledger** under **Activity**.
 
 **Download CSV** saves the entries that match the filters as a table. The name of the file ends with the number of the entry that the download has left in the ledger, which records the filters and who requested it. A table is for reading. To prove that nothing was changed, use **Export CEF** or `audit.jsonl`, which `scripts/verify-ledger.py` can check. Every role for people can do both.
+
+### Who opened a case
+
+Use this when reviewing a handover or investigating access to a report. Every signed-in role can read all cases and search the ledger. Assignment does not restrict access. Keys can be scoped more narrowly. To investigate without adding your own case read, start in **Audit Ledger** and search for the exact case ID.
+
+1. From an open case choose **Activity** and **Show in Audit Ledger**. The console fills in the case ID. This is a text search, so check the **Resource** column for the exact ID.
+2. Find **Read case** (`case.read`). Check the resource type, account, UTC time and outcome. **Success** covers the resources in the table below. **NotFound** means a full case lookup found no case at that ID. Choose **Not found** in the outcome filter to check stale links. A named API key appears as `name@automation.ninelives.local`.
+3. Open the row and choose **Only This Actor** to narrow the search. Use **From** and **To** for inclusive UTC dates. Clear the actor filter with the **×** beside the name. Search for `case.read` instead of an ID to review reads across cases.
+4. Choose **Verify Ledger** to check the entries. If the event is missing, clear the filters, check the UTC date and refresh. Check when the server was upgraded and whether the caller requested the full case. Escalate a failed verification or storage error to the platform administrator.
+
+![Expanded case.read entry with the case ID, reader, result and UTC time, filtered to one account](/screenshots/41-case-read.png)
+
+| Resource | What the server selected or prepared |
+| --- | --- |
+| Case | One full case. Opening, reloading or following a direct link can each add an entry. So can a PATCH that changes nothing, a repeated external ID or a duplicate Sentinel incident if the account receives the full case. Changes have their own entries. |
+| Cases | One entry with the comma-separated IDs selected by `GET /api/v1/cases` before streaming. The default is 50 cases and the maximum is 200. Empty selections add no entry. Open the row to see all IDs. |
+| Indicators | The indicators requested for a case, for example when choosing a true positive. |
+| Reply draft | A draft requested for one reporter. Copying a reply may fetch it again. |
+| Campaign replies | The parent ID followed by up to 200 other case IDs with drafts. The console can fetch these automatically. A parent ID alone means the response had no other drafts. |
+
+**Coverage.** A read leaves case activity, assignment and last-change time alone. Queue summaries, ledger searches, internal lookups and `/related`, `/same-email` and `/defender/block-options` have no individual read event. These views may contain case details. Exports have separate actions. HTML case reports exclude `case.read` before counting and limiting history. Use the ledger to investigate access.
+
+**Limits.** An entry cannot establish delivery, who was at the keyboard or how long information was visible. A bulk response can stop early or omit a case deleted after selection. Missing full cases are logged only for IDs matching the generated format, such as `CASE-20270102-0123ABCD`. Sign-in and permission refusals follow the existing [sampling rules](#sampling-limits). If writing the read fails, the server withholds the response. For `503 StorageUnavailable`, follow [disk recovery](/getting-started/operations#the-disk-is-full) before retrying.
+
+**Privacy and upgrade.** Recording is automatic from upgrade, with no switch, new permissions or historical backfill. Reload open tabs for the new label. The only case-read data are account, case ID, UTC time and result. The ledger adds its action, resource type, sequence, entry ID and chain hashes. The role, sign-in method and source IP are blank and details are empty. No subject, mail text, links, notes, attachment names or contents are copied into the event. Read entries remain after case deletion and appear in audit exports. Update `scripts/verify-ledger.py` with the server. CEF omits empty `spriv`, `src` and `cs3` fields. The verifier restores empty strings for these fields. Missing cases use informational severity 3. Check your collector’s event length limit with a 200-case selection. Polling a nonempty page every minute adds 1,440 entries a day. Use `/api/v1/cases/queue` for summaries.
 
 ### Check a recorded score
 
@@ -97,7 +122,7 @@ The numbers give the order of the entries. The times come from the clock of the 
 
 ## Every action in the ledger
 
-The role in an entry has all roles that the person had at that moment, for example `SocAnalyst, PlatformAdmin`.
+When recorded, the role field lists all roles that the person had at that moment, for example `SocAnalyst, PlatformAdmin`.
 
 | Category | Audit Action Name | Outcomes | Trigger |
 | :--- | :--- | :--- | :--- |
@@ -113,6 +138,7 @@ The role in an entry has all roles that the person had at that moment, for examp
 | **Auth / Session** | `session.end` | `Success` / `Degraded` | An administrator ended all sessions of a person (with their session IDs), invalidated their chamber tokens, and destroyed their active chambers (`chambersEnded`, `chambersFailed`, `chambers`). `Degraded` when an upstream chamber destroy has not been confirmed yet. |
 | **Auth / Session** | `auth.permission.denied` | `Denied` | A signed-in user or API key asked for something that the role does not allow. |
 | **Auth / Session** | `auth.api_key.rejected` | `Denied` | A request came with an API key that is not known. |
+| **Cases & Triage** | `case.read` | `Success` / `NotFound` | A case, batch, indicator list or reply draft was requested, or a generated case ID was missing. See [Who opened a case](#who-opened-a-case). |
 | **Cases & Triage** | `case.create` | `Success` | A case was created by hand or from an incident of Sentinel, with the address that was entered. |
 | **Cases & Triage** | `case.update` | `Success` | A case was assigned, annotated, closed or reopened, or its severity changed, with the values from before. Closing also records the verdict at that time. |
 | **Cases & Triage** | `case.export.stix` | `Success` | The server prepared a STIX bundle for the case. |
@@ -164,7 +190,7 @@ A change of a case and its entry are stored together, so a crash cannot leave on
 
 **Nobody has to agree when an administrator deletes a case, restores a backup or lifts a block.** The ledger says who did it and why, but somebody has to read it. [Query 7 for Sentinel](/integrations/sentinel-soar#_6-kql-analytics-hunting-pack-deploy-sentinel-kql-ninelives-hunting-kql) reports it, and also a start with a new API key. Send its alerts to people who are not administrators of NineLives.
 
-**Case and ledger reads** do not create individual read events. The standard roles include read access to cases and the ledger. An API key can have a narrower scope. A source address in a proxy log cannot identify the reader on its own.
+**Ledger searches and queue summaries** do not create individual read events. The standard roles include read access to cases and the ledger. An API key can have a narrower scope. A source address in a proxy log cannot identify the reader on its own.
 
 **The ledger is never shortened,** also not when old cases are deleted. It then still has their notes and closing comments, the names of files, links and people. Say so in your records of personal data.
 

@@ -488,7 +488,7 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("\"file\":\"the standard input\"", (await restored.GetAuditEntriesAsync(1))[0].DetailsJson, StringComparison.Ordinal);
     }
 
-    /// <summary>With a full disk everything stays readable, so only trying shows it. For SQLite, a file that nobody may write is much the same.</summary>
+    /// <summary>A successful query alone cannot prove that the database is writable. For SQLite, a file that nobody may write is much the same.</summary>
     [Fact]
     public async Task StorageThatTakesNoChanges_IsNoticed()
     {

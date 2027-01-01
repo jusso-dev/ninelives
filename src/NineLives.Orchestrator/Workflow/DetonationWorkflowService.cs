@@ -637,7 +637,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
         var actor = ResolveActor(principal);
         var changes = new Dictionary<string, string>();
 
-        return await _store.UpdateCaseAsync(
+        var result = await _store.UpdateCaseAsync(
             caseId,
             current => Looked(current, Change(current)),
             updated =>
@@ -661,6 +661,15 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                 return new LedgerEntry(AuditActor.From(principal, sourceIp), "case.update", "InvestigationCase", caseId, "Success", changes);
             },
             ct).ConfigureAwait(false);
+
+        // A no-op PATCH returns the unchanged case without writing case.update.
+        // Bulk assignment returns only IDs, and a scoped writer may only see the outcome.
+        if (result is not null && listed is null && changes.Count == 0 && principal.HasPermission(NineLivesPermissions.CasesRead))
+        {
+            await _store.AppendAuditAsync(LedgerEntry.CaseRead(principal, result.CaseId)).ConfigureAwait(false);
+        }
+
+        return result;
 
         // A playbook that assigns a case has not looked at it
         InvestigationCase Looked(InvestigationCase before, InvestigationCase after) =>

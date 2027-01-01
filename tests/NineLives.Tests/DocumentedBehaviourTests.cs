@@ -251,6 +251,12 @@ public sealed class DocumentedBehaviourTests
         var last = await IngestAsync("inc-2");
 
         Assert.Equal((false, true, true), (second.Existing, retried.Existing, last.Existing));
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var before = await store.SearchAuditAsync(new AuditQuery("case.read"));
+        await IngestAsync("inc-2");
+        var reads = await store.SearchAuditAsync(new AuditQuery("case.read"));
+        Assert.Equal(before.TotalMatching + 1, reads.TotalMatching);
+        Assert.Equal(last.Case.CaseId, reads.Entries[0].ResourceId);
         Assert.Equal((second.Case.CaseId, 0, 1), (last.Case.CaseId, retried.Case.Chambers.Count, last.Case.Chambers.Count));
         Assert.Equal((second.DetonationError, null), (retried.DetonationError, last.DetonationError));
         Assert.Equal((1, null), (first.Case.Chambers.Count, first.DetonationError));
@@ -386,6 +392,9 @@ public sealed class DocumentedBehaviourTests
         Assert.Equal((HttpStatusCode.OK, true, "Alert", "alert-4711"), (status, later.Existing, later.Title, later.ExternalId));
         Assert.NotEqual(later.CaseId, others.CaseId);
         Assert.Equal((2, "alert-4711"), (found!.Total, found.Cases[0].ExternalId));
+        var reads = await factory.Services.GetRequiredService<IAuditAndCaseStore>().SearchAuditAsync(new AuditQuery("case.read"));
+        Assert.Equal(6, reads.TotalMatching);
+        Assert.All(reads.Entries, e => Assert.Equal(later.CaseId, e.ResourceId));
         Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
         Assert.Equal(2, ledger.TotalMatching);
     }
@@ -453,6 +462,8 @@ public sealed class DocumentedBehaviourTests
         Assert.Contains(created.CaseId, answer, StringComparison.Ordinal);
         Assert.Contains("\"existing\":true", answer, StringComparison.Ordinal);
         Assert.DoesNotContain("internal", answer, StringComparison.Ordinal);
+        var reads = await factory.Services.GetRequiredService<IAuditAndCaseStore>().SearchAuditAsync(new AuditQuery("case.read"));
+        Assert.DoesNotContain(reads.Entries, e => e.ResourceId == created.CaseId);
 
         foreach (var path in new[] { "cases/queue", "audit", "system", "block-list", "chambers" })
         {

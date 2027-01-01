@@ -33,6 +33,9 @@ def read_cef(line):
     names = list(re.finditer(r"(?:^| )(\w+)=", re.sub(r"\\.", "..", parts[7])))
     for name, following in zip(names, names[1:] + [None]):
         extension[name[1]] = unescape(parts[7][name.end():following.start() if following else None])
+    # Empty actor metadata is omitted in CEF but hashed as empty strings.
+    for field in ("spriv", "src", "cs3"):
+        extension.setdefault(field, "")
     return {"sequenceId": int(extension["cn1"]), "entryId": extension["externalId"], "timestampUtc": extension["cs6"], "actor": extension["suser"],
             "actorRole": extension["spriv"], "authMethod": extension["cs3"], "sourceIp": extension["src"], "action": unescape(parts[4]),
             "resourceType": extension["cs1"], "resourceId": extension["cs2"], "outcome": extension["outcome"], "detailsJson": extension.get("msg", ""),

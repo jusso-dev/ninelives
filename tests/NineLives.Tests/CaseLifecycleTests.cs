@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -27,6 +28,153 @@ namespace NineLives.Tests;
 public sealed class CaseLifecycleTests : IDisposable
 {
     private readonly ApiFactory _factory = new();
+
+    [Fact]
+    public async Task OpeningACase_RecordsEachReaderWithoutCopyingEvidenceOrChangingTheCase()
+    {
+        using var analyst = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        using var viewer = await SignInAsync("view@corp.local", NineLivesRoles.SocViewer);
+        var id = await UploadAsync(analyst, "private-invoice.txt", "Restricted message and attachment text");
+        var other = await SeedAsync("Private second report");
+        var before = await Store.GetCaseAsync(id);
+        var start = DateTimeOffset.UtcNow;
+        await viewer.GetStringAsync("/api/v1/cases/queue");
+        Assert.Equal(HttpStatusCode.BadRequest, (await viewer.GetAsync($"/api/v1/cases/{id}?note=private-query")).StatusCode);
+        await viewer.GetStringAsync($"/api/v1/cases/{id}");
+        await analyst.GetStringAsync($"/api/v1/cases/{other}");
+        await viewer.GetStringAsync($"/api/v1/cases/{id}");
+        await viewer.GetStringAsync("/api/v1/audit?q=case.read");
+
+        var reads = (await Store.GetAuditEntriesAsync(100, 0)).Where(e => e.Action == "case.read").ToList();
+        Assert.Equal([("view@corp.local", id), ("ana@corp.local", other), ("view@corp.local", id)],
+            reads.Select(r => (r.Actor, r.ResourceId)));
+        Assert.All(reads, entry =>
+        {
+            Assert.Equal(("InvestigationCase", "Success"), (entry.ResourceType, entry.Outcome));
+            Assert.InRange(entry.TimestampUtc, start, DateTimeOffset.UtcNow);
+            Assert.Equal(("", "", "", "{}"), (entry.ActorRole, entry.AuthMethod, entry.SourceIp, entry.DetailsJson));
+        });
+        var after = await Store.GetCaseAsync(id);
+        Assert.Equal(before!.UpdatedAtUtc, after!.UpdatedAtUtc);
+        Assert.Equal(before.Activity, after.Activity);
+        Assert.True((await Store.VerifyAuditChainAsync()).IsValid);
+    }
+
+    [Fact]
+    public async Task NoChangePatch_RecordsAReadWithoutChangingTheTimeline()
+    {
+        using var analyst = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
+        var id = await SeedAsync("Private marker");
+        var before = await Store.GetCaseAsync(id);
+        var answer = await PatchAsync(analyst, id, new() { IsReporterAnswered = false });
+        Assert.Equal("Private marker", answer.Title);
+        Assert.Equal(before!.UpdatedAtUtc, answer.UpdatedAtUtc);
+        Assert.Null(answer.Activity);
+        var entries = await Store.GetAuditEntriesAsync();
+        var read = Assert.Single(entries, e => e.Action == "case.read");
+        Assert.Equal(("ana@corp.local", id, "{}"), (read.Actor, read.ResourceId, read.DetailsJson));
+        Assert.DoesNotContain(entries, e => e.Action == "case.update");
+    }
+
+    [Fact]
+    public async Task CaseIndicatorsAndDrafts_IdentifyTheReaderWithoutRecordingContent()
+    {
+        using var viewer = await SignInAsync("view@corp.local", NineLivesRoles.SocViewer);
+        var id = await SeedAsync("Private marker");
+        foreach (var path in new[] { "indicators", "reply", "same-email/replies", "same-email", "related" })
+        {
+            await viewer.GetStringAsync($"/api/v1/cases/{id}/{path}");
+        }
+
+        var reads = (await Store.GetAuditEntriesAsync(100, 0)).Where(e => e.Action == "case.read").ToList();
+        Assert.Equal(["CaseIndicators", "ReporterReply", "CampaignReplies"], reads.Select(r => r.ResourceType));
+        Assert.All(reads, e => Assert.Equal(("view@corp.local", id, "{}", "Success"), (e.Actor, e.ResourceId, e.DetailsJson, e.Outcome)));
+    }
+
+    [Theory]
+    [InlineData("", HttpStatusCode.InternalServerError)]
+    [InlineData("", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("/reply", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("/indicators", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("/same-email/replies", HttpStatusCode.ServiceUnavailable)]
+    [InlineData(null, HttpStatusCode.ServiceUnavailable)]
+    public async Task FailedReadAudit_WithholdsTheCase(string? suffix, HttpStatusCode expected)
+    {
+        var connectionString = $"Data Source=case_read_{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False";
+        await using var db = new SqliteConnection(connectionString);
+        await db.OpenAsync();
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Storage:SqliteConnectionString"] = connectionString })));
+        using var viewer = await SignInAsync("view@corp.local", NineLivesRoles.SocViewer, factory);
+        var store = factory.Services.GetRequiredService<IAuditAndCaseStore>();
+        var id = await SeedAsync("Private marker", store: store);
+        await using var command = db.CreateCommand();
+        // Limit only this in-memory database. Force SQLITE_FULL when recording the read.
+        command.CommandText = expected == HttpStatusCode.ServiceUnavailable ? """
+            CREATE TABLE padding (data BLOB);
+            PRAGMA max_page_count=512;
+            CREATE TRIGGER full_on_read BEFORE INSERT ON audit_ledger WHEN NEW.action = 'case.read'
+            BEGIN INSERT INTO padding VALUES (zeroblob(8388608)); END;
+            """ : """
+            CREATE TRIGGER refuse_read BEFORE INSERT ON audit_ledger WHEN NEW.action = 'case.read'
+            BEGIN SELECT RAISE(ABORT, 'Audit unavailable'); END;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        var path = suffix is null ? "/api/v1/cases" : $"/api/v1/cases/{id}{suffix}";
+        using var response = await viewer.GetAsync(path);
+        Assert.Equal(expected, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("Private marker", body);
+        if (expected == HttpStatusCode.ServiceUnavailable)
+        {
+            Assert.Contains("StorageUnavailable", body);
+            Assert.Contains("The disk is full.", body);
+            // Verification also detects unexpected triggers. Remove the fault before checking recovery.
+            command.CommandText = "DROP TRIGGER full_on_read;";
+            await command.ExecuteNonQueryAsync();
+            Assert.DoesNotContain(await store.GetAuditEntriesAsync(), entry => entry.Action == "case.read");
+            Assert.True((await store.VerifyAuditChainAsync()).IsValid);
+            Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync(path)).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task FullCaseList_RecordsOneEntryForTheSelectedIds()
+    {
+        using var viewer = await SignInAsync("view@corp.local", NineLivesRoles.SocViewer);
+        await SeedAsync("first");
+        await SeedAsync("second");
+        await SeedAsync("third");
+        using var cases = JsonDocument.Parse(await viewer.GetStringAsync("/api/v1/cases?limit=2"));
+        var ids = cases.RootElement.EnumerateArray().Select(c => c.GetProperty("caseId").GetString()).ToList();
+        Assert.Equal(2, ids.Count);
+
+        var page = Assert.Single(await Store.GetAuditEntriesAsync(), e => e.Action == "case.read");
+        Assert.Equal("Success", page.Outcome);
+        Assert.Equal("InvestigationCases", page.ResourceType);
+        Assert.Equal(ids, page.ResourceId.Split(", "));
+        Assert.Equal("{}", page.DetailsJson);
+    }
+
+    [Fact]
+    public async Task MissingCase_RecordsOnlyGeneratedIdsAtInformationalSeverity()
+    {
+        using var viewer = await SignInAsync("view@corp.local", NineLivesRoles.SocViewer);
+        const string missing = "CASE-20270102-0123ABCD";
+        Assert.Equal(HttpStatusCode.NotFound, (await viewer.GetAsync($"/api/v1/cases/{missing}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await viewer.GetAsync("/api/v1/cases/private-message.txt")).StatusCode);
+        var entries = await Store.GetAuditEntriesAsync(100, 0);
+        Assert.DoesNotContain(entries, e => e.ResourceId.Contains("private-message", StringComparison.Ordinal));
+        var absent = Assert.Single(entries, e => e.Action == "case.read");
+        Assert.Equal("NotFound", absent.Outcome);
+        Assert.Equal(missing, absent.ResourceId);
+        var cef = new AuditHashChain().FormatAsCef(absent);
+        Assert.Contains("|case.read|case.read|3|", cef);
+        Assert.DoesNotContain(" src=", cef);
+        Assert.DoesNotContain(" spriv=", cef);
+        Assert.DoesNotContain(" cs3=", cef);
+    }
 
     [Fact]
     public async Task CaseIsTakenAnnotatedClosedAndReopened_WithTimelineAndAudit()
@@ -595,6 +743,10 @@ public sealed class CaseLifecycleTests : IDisposable
     {
         using var client = await SignInAsync("ana@corp.local", NineLivesRoles.SocAnalyst);
         var id = await UploadAsync(client, "plan.txt", "The plan of the garden");
+        for (var i = 0; i < 500; i++)
+        {
+            await Store.AppendAuditAsync(new LedgerEntry(new AuditActor("reader", "", "", ""), "case.read", "InvestigationCase", id, "Success", new()));
+        }
         await PatchAsync(client, id, new(CaseStatus.Closed, Classification: CaseClassification.TruePositive, Comment: "Real."));
         await PatchAsync(client, await SeedAsync("other"), new(Comment: $"Like {id}"));
 
@@ -605,6 +757,7 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(
             ["sample.analyze", "case.update\nstatus: Closed, classification: TruePositive", "case.export.report"],
             System.Text.RegularExpressions.Regex.Matches(ledger, "<td>ana@corp.local</td><td>([^<]+)</td>").Select(m => m.Groups[1].Value));
+        Assert.DoesNotContain("case.read", ledger);
         Assert.Contains("Closed as true positive\nReal.", report);
         Assert.DoesNotContain("Entries in the audit ledger", shared);
     }

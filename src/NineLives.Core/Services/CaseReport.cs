@@ -424,6 +424,7 @@ public static class CaseReport
         }
 
         Heading(page, "Entries in the audit ledger");
+        Paragraph(page, "Case reads are excluded. Search the audit ledger for the case ID to review access.");
         var matching = origin.LedgerTotal ?? entries.Count;
         var printed = Math.Min(MaxRows, entries.Count);
         Paragraph(page, $"{matching} matching entries. Selected the latest {entries.Count}. Showing the first {printed} of those, oldest first.");

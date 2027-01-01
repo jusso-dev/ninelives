@@ -29,7 +29,7 @@ Nothing goes to the authors of NineLives. The rest depends on what you turn on:
 
 ## Who can see it
 
-Everybody with a role can read all cases and the whole ledger, also a `SocViewer`. There is no way to hide a single case. Reading leaves no entry in the ledger, also not as JSON. Reports, tables, STIX and CEF do.
+Every signed-in role can read all cases and the whole ledger, including `SocViewer`. Assignment does not restrict visibility. Fetching cases, indicators or reply drafts records the account, case ID or IDs, UTC time and result in [the ledger](/actions/audit-and-compliance#who-opened-a-case). This record survives case deletion. Include readers in a personal data search. Queue summaries and ledger searches do not create a case-read entry. Reports, tables, STIX and CEF have separate export events.
 
 ## Somebody asks for their data, or to be forgotten
 

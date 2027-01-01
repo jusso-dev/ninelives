@@ -588,6 +588,11 @@ public sealed partial class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessi
             static string Pattern(string text) => $"%{text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal)}%";
         }
 
+        if (query.ExcludeCaseReads)
+        {
+            filters.Add("action <> 'case.read'");
+        }
+
         if (query.CaseId is { } caseId)
         {
             filters.Add("(resource_id = $case_id OR (instr(details_json, $case_id) > 0 AND json_extract(details_json, '$.caseId') = $case_id))");
