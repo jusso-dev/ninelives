@@ -4,6 +4,8 @@ What changes for the people who run NineLives, use its API or act on its verdict
 
 ## Unreleased
 
+- **Offline / disconnected installation kit** adds a hardened loopback-only Compose profile (`deploy/offline/docker-compose.offline.yml` with `pull_policy: never`, dedicated `offline_net` bridge, dry-run chambers, and external connectors off), a connected packager (`scripts/offline-pack.sh`) that verifies published GHCR SLSA attestations by exact OCI index digest, saves the pinned platform archive, generates both a saved-image CycloneDX SBOM and a local-SDK reconstructed NuGet CycloneDX SBOM, and emits `SHA256SUMS`, an unsigned `build-record.json`, and an independent out-of-band approval sheet, plus a disconnected target CLI (`scripts/offline-install.sh`) for verified install, live backup, upgrade, fresh-volume restore, rollback, offline ledger checks, and decommission. See [Install without internet](docs-site/getting-started/offline-installation.md). No changes to existing online installations, settings, or schemas.
+
 - **Audit Ledger** records `case.read` for cases, indicators and reply drafts, including unchanged updates and duplicate submissions returning full cases. A batch lists its case IDs in one entry. Read events omit message and attachment data and stay out of HTML case histories. Audited reads require writable storage. Missing cases use `NotFound`. Upgrade the CEF verifier and reload console tabs. Recording starts on upgrade. Every signed-in role retains access to all cases. No new settings.
 
 - **Account changes across tabs** now stop pending console actions during reload. Previously a case could change under the new account despite the warning. Reload all open tabs after upgrading. No settings or permissions change.

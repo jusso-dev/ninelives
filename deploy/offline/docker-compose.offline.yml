@@ -1,0 +1,103 @@
+# ==============================================================================
+# NineLives — Disconnected / Offline Deployment Stack (API & Embedded Console)
+# ==============================================================================
+# Boundary:
+#   - Includes: hardened NineLives API & embedded SOC console only.
+#   - Excluded (site responsibilities): TLS reverse proxy / certificates,
+#     SAML 2.0 identity provider, Kasm Workspaces / browser hosts, Cyberbro,
+#     Microsoft Sentinel, Microsoft Defender XDR, and Microsoft Teams.
+#   - Never pulls or builds images (`pull_policy: never`).
+#   - Listens on loopback only (`127.0.0.1`); place your site TLS proxy in front.
+#   - Keep `.env` (secrets) and database backups separate from transfer media.
+# ==============================================================================
+
+services:
+  ninelives-api:
+    image: ${NINELIVES_OFFLINE_IMAGE:?Set NINELIVES_OFFLINE_IMAGE from the verified offline manifest}
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    mem_limit: 2g
+    pids_limit: 256
+    ports:
+      - "127.0.0.1:${NINELIVES_OFFLINE_PORT:-8080}:8080"
+    volumes:
+      - ninelives_offline_data:/data
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      SQLITE_TMPDIR: /data
+
+      # --- Core Session & Cookie Security (secrets live in target-only .env) ---
+      Security__SessionEncryptionKeyBase64: ${SECURITY_SESSION_ENCRYPTION_KEY_BASE64:?Generate a 32-byte key with openssl rand -base64 32}
+      Security__SessionCookieName: ${SECURITY_SESSION_COOKIE_NAME:-__Host-ninelives_session}
+      Security__ChamberCookieName: ${SECURITY_CHAMBER_COOKIE_NAME:-__Host-ninelives_chamber}
+      Security__RequireHttpsCookies: ${SECURITY_REQUIRE_HTTPS_COOKIES:-true}
+      Security__RequireAuthForMetrics: "true"
+      Security__MetricsToken: ${SECURITY_METRICS_TOKEN:-}
+      Security__BlockListToken: ${SECURITY_BLOCK_LIST_TOKEN:-}
+      Security__EnableDevBootstrapAuth: "false"
+      Security__TrustedProxyCidrs__0: ${TRUSTED_PROXY_CIDR:-127.0.0.1/32}
+      Security__TrustedProxyCidrs__1: "::1/128"
+      Security__RateLimitRequestsPerMinute: ${SECURITY_RATE_LIMIT_PER_MIN:-120}
+      Security__ExternalReportContact: ${SECURITY_EXTERNAL_REPORT_CONTACT:-}
+
+      # --- SAML 2.0 SSO (Site Identity Provider — Required for Human Sign-In) ---
+      Saml2__Enabled: ${SAML2_ENABLED:-true}
+      Saml2__EntityId: ${SAML2_ENTITY_ID:-https://${NINELIVES_DOMAIN:-ninelives.local}/saml/metadata}
+      Saml2__AssertionConsumerServiceUrl: ${SAML2_ACS_URL:-https://${NINELIVES_DOMAIN:-ninelives.local}/saml/acs}
+      Saml2__SingleLogoutUrl: ${SAML2_SLO_URL:-https://${NINELIVES_DOMAIN:-ninelives.local}/saml/slo}
+      Saml2__IdpEntityId: ${SAML2_IDP_ENTITY_ID:-}
+      Saml2__IdpSsoUrl: ${SAML2_IDP_SSO_URL:-}
+      Saml2__IdpSloUrl: ${SAML2_IDP_SLO_URL:-}
+      Saml2__IdpSigningCertificatesPem__0: ${SAML2_IDP_SIGNING_CERT_PEM:-}
+      Saml2__IdpSigningCertificatesPem__1: ${SAML2_IDP_SIGNING_CERT_PEM_NEXT:-}
+      Saml2__ClockSkewSeconds: ${SAML2_CLOCK_SKEW_SECONDS:-120}
+      Saml2__AllowIdpInitiated: ${SAML2_ALLOW_IDP_INITIATED:-false}
+      Saml2__RequireSameBrowser: ${SAML2_REQUIRE_SAME_BROWSER:-true}
+      Saml2__RequireMappedRole: "true"
+      Saml2__AppRolePrefix: ${SAML2_APP_ROLE_PREFIX:-NineLives.}
+      Saml2__DefaultRole: ${SAML2_DEFAULT_ROLE:-SocViewer}
+
+      # --- Disconnected Defaults (no outbound enrichment, cloud APIs, or live browsers) ---
+      Kasm__Enabled: "true"
+      Kasm__DryRunMode: "true"
+      Cyberbro__Enabled: "false"
+      Sentinel__Enabled: "false"
+      Defender__Enabled: "false"
+      Defender__AllowEmailRemoval: "false"
+      Defender__ProtectedDomains__0: ${DEFENDER_PROTECTED_DOMAIN:-}
+      Notifications__WebhookUrl: ""
+
+      # --- Optional Scoped API Key for Local Automation / Verification ---
+      Security__ApiKeys__0__Name: ${OFFLINE_API_KEY_NAME:-}
+      Security__ApiKeys__0__Secret: ${OFFLINE_API_KEY_SECRET:-}
+      Security__ApiKeys__0__Roles__0: ${OFFLINE_API_KEY_ROLE:-}
+
+      # --- Storage & Tamper-Evident Audit Ledger ---
+      Storage__SqliteConnectionString: Data Source=/data/ninelives.db;Cache=Shared
+      Storage__AuditLogExportPath: ${STORAGE_AUDIT_LOG_EXPORT_PATH:-/data/audit.jsonl}
+      Storage__DeleteClosedCasesAfterDays: ${STORAGE_DELETE_CLOSED_CASES_AFTER_DAYS:-0}
+    networks:
+      - offline_net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+networks:
+  # Dedicated bridge network so loopback port publishing (`127.0.0.1:8080`) works on
+  # Docker Engine 28+/29+ (which suppresses published ports on `internal: true` networks).
+  # On hosts with non-air-gapped interfaces, block container egress in `DOCKER-USER`.
+  offline_net:
+    driver: bridge
+
+volumes:
+  ninelives_offline_data:

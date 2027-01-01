@@ -79,6 +79,9 @@ python3 scripts/test-sentinel-playbooks.py
 step "Deployment Config: shellcheck scripts/*.sh"
 shellcheck scripts/*.sh
 
+step "Deployment Config: verify offline installation kit and Compose invariants"
+bash scripts/test-offline-kit.sh
+
 step "Deployment Config: validate every Compose stack"
 SECURITY_SESSION_ENCRYPTION_KEY_BASE64=ci-validation-only SAML2_IDP_CERT_PEM=ci-validation-only \
   docker compose -f docker-compose.yml config --quiet

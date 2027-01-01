@@ -1,6 +1,6 @@
 # Operate it
 
-How to run NineLives in production: sizing, monitoring, backup, upgrades and recovery. The commands assume the [production Compose stack](/getting-started/quickstart).
+How to run NineLives in production: sizing, monitoring, backup, upgrades and recovery. The commands assume the [production Compose stack](/getting-started/quickstart). For air-gapped or restricted hosts without internet or registry access, use the [offline installation, upgrade, rollback, and disposal runbook](/getting-started/offline-installation).
 
 ## Before you go live
 

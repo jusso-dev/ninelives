@@ -72,6 +72,7 @@ export default defineConfig({
         items: [
           { text: 'What NineLives does', link: '/getting-started/overview' },
           { text: 'Install it', link: '/getting-started/quickstart' },
+          { text: 'Install without internet', link: '/getting-started/offline-installation' },
           { text: 'Sign-in and sessions', link: '/getting-started/authentication' },
           { text: 'Operate it', link: '/getting-started/operations' },
           { text: 'Verification evidence', link: '/getting-started/evidence' }

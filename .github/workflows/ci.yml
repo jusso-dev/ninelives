@@ -79,6 +79,9 @@ jobs:
       - name: Lint shell scripts
         run: shellcheck scripts/*.sh
 
+      - name: Verify offline installation kit and Compose invariants
+        run: bash scripts/test-offline-kit.sh
+
       - name: Validate every Compose stack
         env:
           SECURITY_SESSION_ENCRYPTION_KEY_BASE64: ci-validation-only
