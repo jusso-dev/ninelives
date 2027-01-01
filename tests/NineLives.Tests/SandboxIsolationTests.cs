@@ -743,7 +743,10 @@ public sealed class SandboxIsolationTests
         Assert.Equal(ChamberStatus.Failed, (await store.GetChamberAsync(item.ChamberId))!.Status);
         await store.SaveChamberAsync(orphaned with
         {
-            ChamberId = "chm-other", CreatedBy = "other@corp.local", Status = ChamberStatus.Failed, NeedsProviderCheck = true
+            ChamberId = "chm-other",
+            CreatedBy = "other@corp.local",
+            Status = ChamberStatus.Failed,
+            NeedsProviderCheck = true
         });
         Assert.Equal(0, (await CutOff()).ChambersNeedingManualCleanup);
         Assert.Equal("Success", (await store.GetAuditEntriesAsync(1)).Single().Outcome);
