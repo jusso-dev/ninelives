@@ -2254,6 +2254,8 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     stale = true;
     await page.click('#refreshAllBtn');
     await expect(page.locator('#sessionsNotice')).toContainText('What you see is from');
+    // Refresh also requests health in parallel. Let its response finish before Playwright disposes the page.
+    await page.unrouteAll({ behavior: 'wait' });
   });
 
   test('Coverage of unknown risk and incomplete Defender searches in the drawer', async ({ page }) => {
