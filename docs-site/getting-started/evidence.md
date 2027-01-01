@@ -11,6 +11,9 @@ On 1 January 2027 we used the local Release build, SQLite, signed test users, dr
 
 ### Follow-up checks
 
+- Held a System refresh open until a failed manual check appeared, then released the older successful snapshot. The failure and its UTC time remained visible in Chromium, Firefox and WebKit. A separate test set the server clock back 30 minutes before a passing recheck. The monitor cleared the earlier failure and kept the new UTC reading.
+- Checked the [sampling limits](/actions/audit-and-compliance#sampling-limits) with the in-memory counter tests, including overflow. Paged a local CEF export through ordinary entries, the collector’s own export event and an empty page. Only the ordinary pages added events. The complete export included its own entry.
+
 - Simulated a Defender permission failure followed by a successful request more than two hours later. **Needs action** and the failed check time remained visible until the next passing check. The browser used a fixed server clock. A separate monitor test advanced the server clock by two hours.
 - Opened [the ledger entry](/actions/audit-and-compliance#check-a-recorded-score) for a synthetic unknown binary. Checked the stored zero, unavailable label and CSV flag. Compared a measured zero and a positive score separately. Checked archive and earlier download findings and distinguished an older mailbox result with no unreadable count from a recorded zero.
 - Exercised the [firewall feed](/integrations/own-tools#a-list-for-the-firewall) builder with 10,000 and 10,001 values and a simulated cut case query with no returned indicators. Verified the complete response header through the text endpoint. No firewall was connected.

@@ -34,7 +34,7 @@ features:
     link: /integrations/defender
     linkText: Defender integration
   - title: Audit ledger
-    details: Verify the hash chain offline for successful sign-ins, case changes, chamber operations and server-side export requests. Repeated refusals are sampled.
+    details: Verify the hash chain offline for successful sign-ins, case changes, chamber operations and recorded exports. Some CEF pages add no entry. Repeated refusals are sampled.
     link: /actions/audit-and-compliance
     linkText: Audit and compliance
   - title: Roles
