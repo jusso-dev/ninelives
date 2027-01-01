@@ -515,6 +515,28 @@ public sealed class ProductionHardeningTests : IClassFixture<ProductionHardening
     }
 
     [Fact]
+    public async Task AuditBacklog_IsIndependentOfCachedVerificationAndFlagsInvalidPositions()
+    {
+        await using var store = await CreateStoreAsync();
+        var cached = await store.GetRecentAuditVerificationAsync(TimeSpan.FromMinutes(1));
+        Assert.Equal(0, cached.TotalEntries);
+        await store.AppendAuditAsync("a", "r", "m", "ip", "x", "t", "id", "Success", "{}");
+        var pending = await store.GetAuditBacklogAsync();
+        Assert.NotNull(pending);
+        Assert.Equal((1L, null, 1L), (pending.Head, pending.Acknowledged, pending.Waiting));
+        Assert.NotNull(pending.OldestUtc);
+        await store.SetAuditShippingPositionAsync(1);
+        var accepted = await store.GetAuditBacklogAsync();
+        Assert.NotNull(accepted);
+        Assert.Equal((1L, 1L, 0L), (accepted.Head, accepted.Acknowledged, accepted.Waiting));
+        Assert.Null(accepted.OldestUtc);
+        await store.SetAuditShippingPositionAsync(0);
+        Assert.Equal(1, (await store.GetAuditBacklogAsync())!.Waiting);
+        await store.SetAuditShippingPositionAsync(2);
+        Assert.Null(await store.GetAuditBacklogAsync());
+    }
+
+    [Fact]
     public async Task RecentVerification_IsReusedWithinMaxAgeAndRefreshedAfterwards()
     {
         await using var store = await CreateStoreAsync();

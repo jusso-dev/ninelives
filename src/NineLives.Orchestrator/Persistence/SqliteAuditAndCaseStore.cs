@@ -1006,13 +1006,59 @@ public sealed class SqliteAuditAndCaseStore : IAuditAndCaseStore, ISessionRevoca
             UnassignedCases: reader.GetInt64(6));
     }
 
+    public async Task<AuditBacklog?> GetAuditBacklogAsync(CancellationToken ct = default)
+    {
+        await EnsureInitializedAsync(ct).ConfigureAwait(false);
+        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = connection.CreateCommand();
+        // The integrity check is cached. Read the cursor, head and oldest pending entry in one SQLite snapshot.
+        cmd.CommandText = """
+            WITH shipping AS (SELECT (SELECT last_sequence_id FROM audit_shipping WHERE id = 1) AS position)
+            SELECT position, COALESCE((SELECT MAX(sequence_id) FROM audit_ledger), 0),
+                   (SELECT COUNT(*) FROM audit_ledger WHERE sequence_id > COALESCE(position, 0)),
+                   (SELECT timestamp_utc FROM audit_ledger WHERE sequence_id > COALESCE(position, 0) ORDER BY sequence_id LIMIT 1)
+            FROM shipping;
+            """;
+        try
+        {
+            var measured = DateTimeOffset.UtcNow;
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            var position = reader.GetValue(0) as long?;
+            var head = reader.GetInt64(1);
+            var waiting = reader.GetInt64(2);
+            if ((!reader.IsDBNull(0) && position is null) || position < 0 || head - (position ?? 0) != waiting)
+            {
+                return null;
+            }
+
+            return new AuditBacklog(head, position, waiting, ReadTime(reader, 3), measured);
+        }
+        catch (Exception ex) when (ex is SqliteException or FormatException)
+        {
+            _logger.LogWarning(ex, "Cannot read the local audit shipping backlog.");
+            return null;
+        }
+    }
+
     public async Task<long> GetAuditShippingPositionAsync(CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT last_sequence_id FROM audit_shipping WHERE id = 1;";
-        return await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false) as long? ?? 0;
+        cmd.CommandText = """
+            SELECT last_sequence_id, COALESCE((SELECT MAX(sequence_id) FROM audit_ledger), 0)
+            FROM audit_shipping WHERE id = 1;
+            """;
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return 0;
+        }
+
+        // An unreadable cursor is not permission to replay the entire ledger.
+        return reader.GetValue(0) is long position && position >= 0 && position <= reader.GetInt64(1)
+            ? position : throw new InvalidDataException("The audit shipping cursor cannot be reconciled with the ledger.");
     }
 
     public async Task SetAuditShippingPositionAsync(long sequenceId, CancellationToken ct = default)

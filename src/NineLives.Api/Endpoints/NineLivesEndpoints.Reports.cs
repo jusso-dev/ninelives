@@ -8,6 +8,18 @@ namespace NineLives.Api.Endpoints;
 
 public static partial class NineLivesEndpoints
 {
+    internal static string? ReportLimitProblem(long selected, int read, long previous, int previousRead)
+    {
+        if (selected <= read && previous <= previousRead)
+        {
+            return null;
+        }
+
+        var interval = selected <= read ? "the preceding comparison period"
+            : previous <= previousRead ? "the selected period" : "each of the selected and comparison periods";
+        return $"More than {CaseQuery.MaxExport} cases came in during {interval}. Choose a shorter period.";
+    }
+
     private static void MapReportEndpoints(WebApplication app)
     {
         app.MapGet("/api/v1/reports/period", async (HttpContext http, string? from, string? before, IAuditAndCaseStore store, IOptions<StorageOptions> storage, CancellationToken ct) =>
@@ -30,9 +42,9 @@ public static partial class NineLivesEndpoints
             var isEarlierComplete = deletedAfter is not { } limit || start - length >= DateTimeOffset.UtcNow.AddDays(-limit);
             var earlier = isEarlierComplete ? await ReadAsync(start - length, start) : ([], 0L);
 
-            if (cases.Total > cases.Cases.Count || earlier.Total > earlier.Cases.Count)
+            if (ReportLimitProblem(cases.Total, cases.Cases.Count, earlier.Total, earlier.Cases.Count) is { } problem)
             {
-                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", $"More than {CaseQuery.MaxExport} cases came in during this period. Choose a shorter one."));
+                return Refuse(StatusCodes.Status400BadRequest, new ErrorResponse("ValidationError", problem));
             }
 
             var previous = PeriodReport.Of(earlier.Cases, start - length, start);

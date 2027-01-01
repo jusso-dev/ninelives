@@ -190,7 +190,7 @@ public sealed class SentinelIntegrationTests
         Assert.Contains("Link clicked: `ana@contoso.com`", comment);
         Assert.Contains("Not searched: 2 (shared platform), 1 (found harmless)", comment);
 
-        Assert.Contains("Nobody opened a link", Comment(received));
+        Assert.Contains("Defender recorded no contact beyond email receipt", Comment(received));
         Assert.Contains("No contact among the 20 results", Comment(received, isTruncated: true));
         Assert.Contains("- **1 device(s)** and **1 user(s)** had contact", Comment([.. received, Seen("Network connection", "PC-1", "ana@contoso.com", 2)], isTruncated: true));
         Assert.Contains("**at least 20 user(s)** only received", Comment(received, isTruncated: true));

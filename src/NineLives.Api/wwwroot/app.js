@@ -18,7 +18,9 @@
   };
   const classificationName = (classification) => CLASSIFICATION_LABELS[classification].replace(/ \(.*/, "").toLowerCase();
   /** The history has the exact name of a classification. */
-  const inWords = (summary) => summary.replace(/^Closed as (\w+)$/, (all, name) => (CLASSIFICATION_LABELS[name] ? `Closed as ${classificationName(name)}` : all));
+  const inWords = (summary) => summary
+    .replace(/^Finished automated triage: Unknown, risk 0\/100$/, "Finished automated triage: Unknown, risk unavailable")
+    .replace(/^Closed as (\w+)$/, (all, name) => (CLASSIFICATION_LABELS[name] ? `Closed as ${classificationName(name)}` : all));
   const el = (id) => document.getElementById(id);
 
   /** The workspaces, by the section that the menu and links from Sentinel name. */
@@ -530,10 +532,18 @@
   }
 
   /** Without a verdict, a zero would read as safe. */
-  function renderRiskScore(score, verdict) {
+  function riskAvailable(score, verdict, available) {
+    return typeof score === "number" && (available ?? (score > 0 || Boolean(verdict && verdict !== "Unknown")));
+  }
+
+  function historyRisk(entry) {
+    return riskAvailable(entry.riskScore, entry.verdict, entry.riskScoreAvailable) ? `risk ${entry.riskScore}/100` : "risk unavailable";
+  }
+
+  function renderRiskScore(score, verdict, available) {
     const span = document.createElement("span");
     span.className = "risk-score";
-    const isKnown = Number(score) > 0 || !["Unknown", undefined, null].includes(verdict);
+    const isKnown = riskAvailable(score, verdict, available);
     span.textContent = isKnown ? `${Math.max(0, Math.min(100, Number(score) || 0))}/100` : "–";
     if (!isKnown) span.setAttribute("aria-label", "Risk not known");
     return span;
@@ -610,6 +620,7 @@
     renderSummaryCard(containerId, {
       verdict: caseData.verdict,
       riskScore: caseData.riskScore,
+      riskScoreAvailable: caseData.riskScoreAvailable,
       iocCount: (caseData.extractedIocs || []).length,
       analysisId: caseData.cyberbroReport?.analysisId || null,
       caseId: caseData.caseId,
@@ -664,7 +675,7 @@
     summary.after(notice);
   }
 
-  function renderSummaryCard(containerId, { verdict, riskScore, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [], chambers = [] }) {
+  function renderSummaryCard(containerId, { verdict, riskScore, riskScoreAvailable, iocCount, analysisId, caseId, extraText, reasons = [], gaps = [], chambers = [] }) {
     const shownReasons = 3;
     const shownGaps = 2;
     const card = el(containerId);
@@ -676,7 +687,7 @@
     meta.appendChild(renderVerdictBadge(verdict));
 
     if (typeof riskScore === "number") {
-      meta.appendChild(renderRiskScore(riskScore, verdict));
+      meta.appendChild(renderRiskScore(riskScore, verdict, riskScoreAvailable));
     }
 
     if (typeof iocCount === "number") {
@@ -1314,7 +1325,7 @@
   function formatPriorResolutionLine(entry) {
     const label = CLASSIFICATION_LABELS[entry.classification]?.toLowerCase() || entry.classification;
     const verdictText = entry.verdict
-      ? ` (verdict ${entry.verdict}${typeof entry.riskScore === "number" ? `, risk ${entry.riskScore}/100` : ""})`
+      ? ` (verdict ${entry.verdict}, ${historyRisk(entry)})`
       : "";
     const note = entry.comment ? ` — ${entry.comment}` : "";
     return `Closed as ${label} by ${entry.closedBy} on ${formatUtcTimestamp(entry.closedAtUtc)}${verdictText}${note}`;
@@ -1418,7 +1429,7 @@
         section.append(...(named.length ? [heading, list] : [createParagraph(byChecks ? "The checks have found no malicious indicator, and nobody has named one." : "None of the indicators was named as malicious.", "cell-sub")]));
       }
       if (verdict && (verdict !== caseData.verdict || riskScore !== caseData.riskScore)) {
-        section.append(createParagraph(`The verdict was ${verdict} then, with a risk of ${riskScore}. Evidence has been added since.`, "response-notice response-notice-warn"));
+        section.append(createParagraph(`The verdict was ${verdict} then, ${historyRisk(caseData.resolution)}. Evidence has been added since.`, "response-notice response-notice-warn"));
       }
       if (prior.length === 1) {
         const heading = caseData.reopenCount > 0 ? "Earlier decision before reopening" : "Earlier decision";
@@ -1446,7 +1457,7 @@
         const first = prior[0];
         const label = CLASSIFICATION_LABELS[first.classification]?.toLowerCase() || first.classification;
         const verdictText = first.verdict
-          ? ` · verdict ${first.verdict}${typeof first.riskScore === "number" ? `, risk ${first.riskScore}/100` : ""}`
+          ? ` · verdict ${first.verdict}, ${historyRisk(first)}`
           : "";
         section.append(
           createParagraph(`First closed as ${label} before reopening`, "resolution"),
@@ -2715,7 +2726,7 @@
       if (contacts.length === 0) {
         summaryText = exposure.truncated
           ? `No contact among the ${sightings.length} results that were kept.`
-          : `Nobody opened a link, connected or has the file ${period}.`;
+          : `Defender recorded no contact beyond email receipt for the indicators searched ${period}.`;
       } else if (users.size + devices.size === 0) {
         summaryText = `Someone had contact with these indicators ${period}, but Defender names neither the device nor the user.`;
       } else {
@@ -2723,19 +2734,21 @@
       }
       if (received > 0) summaryText += ` ${exposure.truncated ? "At least " : ""}${pluralise(received, "user")} only received an email.`;
     } else if (!summaryText) {
-      summaryText = `No matches found in the last ${exposure.lookbackDays} days.`;
+      summaryText = `No Defender matches for the indicators searched in the last ${exposure.lookbackDays} days.`;
     }
 
+    const skipped = exposure.notSearched || [];
+    if (skipped.length) summaryText += ` Indicators not searched: ${skipped.length}.`;
+    if (exposure.truncated) summaryText += " Defender results were cut short.";
     const summary = createParagraph(
       summaryText,
-      `response-notice${exposure.errorMessage ? " response-notice-warn" : found ? " response-notice-danger" : ""}`
+      `response-notice${found ? " response-notice-danger" : exposure.errorMessage || skipped.length || exposure.truncated ? " response-notice-warn" : ""}`
     );
     summary.id = "exposureSummary";
     summary.tabIndex = -1;
     const nodes = [summary];
     if (found) nodes.push(buildSightingsTable(sightings));
 
-    const skipped = exposure.notSearched || [];
     if (skipped.length > 0) {
       const MAX_NAMED = 5;
       const reasons = [...new Set(skipped.map((s) => s.reason))].map((reason) => {
@@ -2876,7 +2889,7 @@
   function summariseEmailCopies(found) {
     const copies = found.copies || [];
     const period = `in the last ${found.lookbackDays} days`;
-    if (copies.length === 0) return `No copy was found ${period}.`;
+    if (copies.length === 0) return `No copy in Defender for the terms searched ${period}.`;
 
     const left = copies.filter(canBeRemoved);
     const certain = left.filter((copy) => copy.isCertain);
@@ -2884,8 +2897,8 @@
     const removed = copies.filter((copy) => isRemovedEmail(copy) && !copy.stillThereAtUtc).length;
     const sentences = [];
     if (certain.length > 0) sentences.push(`${found.truncated ? "At least " : ""}${pluralise(certain.length, "copy", "copies")} in ${countMailboxes(certain)} ${period}.`);
-    else if (removed > 0) sentences.push("No certain copy is left in a mailbox.");
-    else if (left.length > 0) sentences.push(`No certain copy ${period}.`);
+    else if (removed > 0) sentences.push("No remaining confirmed copies in these results.");
+    else if (left.length > 0) sentences.push(`No certain copy in these results ${period}.`);
     else sentences.push(`${copies.length === 1 ? "The only copy" : `All ${copies.length} copies`} ${period} ${copies.length === 1 ? "was" : "were"} stopped before a mailbox.`);
     if (open > 0) sentences.push(`${pluralise(open, "other email", "other emails")} ${open === 1 ? "looks" : "look"} similar and ${open === 1 ? "needs" : "need"} a check.`);
     if (removed > 0) sentences.push(`${pluralise(removed, "email was", "emails were")} removed.`);
@@ -2896,8 +2909,18 @@
 
   function buildEmailCopiesResult(caseData, found) {
     const copies = found.copies || [];
-    const tone = found.errorMessage ? " response-notice-warn" : copies.some(canBeRemoved) ? " response-notice-danger" : "";
-    const summary = createParagraph(found.errorMessage || summariseEmailCopies(found), `response-notice${tone}`);
+    const details = [found.errorMessage || summariseEmailCopies(found)];
+    if (found.errorMessage) {
+      if (copies.length) details.push("Listed copies are from an earlier search.");
+    } else {
+      if (found.unreadableRows) details.push(`Mailbox rows missing identifiers: ${found.unreadableRows}.`);
+      if (found.termsOmitted == null) details.push("Search term coverage was not recorded.");
+      else if (found.termsOmitted) details.push(`Search terms omitted at the limit: ${found.termsOmitted}.`);
+      if (found.notSearched?.length) details.push(`Search limitations: ${found.notSearched.length}.`);
+      if (found.truncated) details.push("Defender results were cut short.");
+    }
+    const tone = found.errorMessage ? " response-notice-warn" : copies.some(canBeRemoved) ? " response-notice-danger" : details.length > 1 ? " response-notice-warn" : "";
+    const summary = createParagraph(details.join(" "), `response-notice${tone}`);
     summary.id = "emailCopiesSummary";
     summary.tabIndex = -1;
     const nodes = [summary];
@@ -3535,7 +3558,7 @@
     const status = caseData.resolution ? `Closed as ${classificationName(caseData.resolution.classification)}` : STATUS_LABELS[caseData.status] || caseData.status;
     const facts = createFacts(`${caseData.severity || "Medium"} severity`, status, caseData.assignedTo || "Unassigned", caseData.createdAtUtc && `Created ${formatMinute(caseData.createdAtUtc)}`);
     facts.classList.add("drawer-facts");
-    el("caseDrawerVerdict")?.replaceChildren(renderVerdictBadge(caseData.verdict), renderRiskScore(caseData.riskScore, caseData.verdict), facts);
+    el("caseDrawerVerdict")?.replaceChildren(renderVerdictBadge(caseData.verdict), renderRiskScore(caseData.riskScore, caseData.verdict, caseData.riskScoreAvailable), facts);
   }
 
   function renderCaseDrawerContent(caseData) {
@@ -3953,7 +3976,8 @@
     drawnCaseTable = "";
     chamberRequest++;
     loadedAt = {};
-    for (const id of ["casesNotice", "uncheckedIcsNotice", "chambersNotice", "nekoFirewallNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
+    connectionChecks.clear();
+    for (const id of ["systemNotice", "sessionsNotice", "casesNotice", "uncheckedIcsNotice", "chambersNotice", "nekoFirewallNotice", "auditNotice", "reportNotice", "reportChartCard", "reportTables"]) setVisible(id, false);
     reportRequest++;
     drawnReport = null;
     el("reportsCard").removeAttribute("aria-busy");
@@ -4034,7 +4058,7 @@
     setText("chainPill", "Audit ledger: checking");
     setText("chamberPill", "Chambers: 0");
     for (const pill of ["chainPill", "chamberPill"]) el(pill)?.classList.remove("status-ok", "status-warn", "status-danger");
-    setText("navChambersCount", "0");
+    setText("navChambersCount", "–");
     setText("navCasesCount", "0");
     setText("auditPageInfo", "");
     setVisible("loadMoreAuditBtn", false);
@@ -4162,11 +4186,14 @@
       defenderEnabled = h.defenderEnabled === true;
       emailRemovalEnabled = h.emailRemovalEnabled === true;
       showWhetherIntelIsOn(h.cyberbroConfigured === true);
-      setText("chamberPill", `Chambers: ${h.activeChambers}`);
+      setText("navChambersCount", Number.isInteger(h.activeChambers) ? String(h.activeChambers) : "–");
+      setText("chamberPill", `Chambers: ${h.activeChambers ?? "–"}`);
       el("chamberPill")?.classList.remove("status-warn");
     } catch (err) {
+      setText("navChambersCount", "–");
       setText("chamberPill", err.status === 429 ? "Too many requests, wait a moment" : "NineLives does not answer");
       el("chamberPill")?.classList.add("status-warn");
+      return false;
     }
   }
 
@@ -4636,7 +4663,7 @@
     const shown = 5;
     const running = cachedChambers.filter((ch) => ["Provisioning", "Running", "Quarantined"].includes(ch.status)).sort((a, b) => isMine(b) - isMine(a));
     setVisible("runningCard", running.length > 0 && hasPerm("chambers:access"));
-    setText("runningCount", String(running.length));
+    setText("runningCount", `${running.length}${cachedChambers.length === CHAMBERS_SHOWN ? "+" : ""}`);
     fillOverviewList("runningList", running.slice(0, shown).map(({ chamberId, targetUrl, createdBy, status, expiresAtUtc }) => ({ chamberId, targetUrl, createdBy, status, expiresAtUtc })), createRunningRow, "");
     refreshCountdowns();
   }
@@ -4677,7 +4704,6 @@
       if (request !== chamberRequest) return true;
       cachedChambers = chambers;
       noteListLoaded("chambers");
-      setText("navChambersCount", String(chambers.filter((ch) => ch.status !== "Burned" && ch.status !== "Failed").length));
       renderChambersTable();
       renderRunningChambers();
       updateQuarantineControls();
@@ -5317,7 +5343,7 @@
 
       const riskTd = document.createElement("td");
       riskTd.className = "col-number";
-      riskTd.appendChild(renderRiskScore(c.riskScore, c.verdict));
+      riskTd.appendChild(renderRiskScore(c.riskScore, c.verdict, c.riskScoreAvailable));
 
       const statusTd = document.createElement("td");
       statusTd.appendChild(renderCaseStatusBadge(c.status));
@@ -5638,7 +5664,7 @@
       message.append(unverified(c));
       text.appendChild(message);
     }
-    button.append(text, renderVerdictBadge(c.verdict), renderRiskScore(c.riskScore, c.verdict));
+    button.append(text, renderVerdictBadge(c.verdict), renderRiskScore(c.riskScore, c.verdict, c.riskScoreAvailable));
     return button;
   }
 
@@ -6050,7 +6076,12 @@
     el(id).replaceChildren(head, body);
   }
 
-  function renderReportTables({ verdicts, rules, emails, sources, unverifiedReports, reopened, changedDecision }) {
+  function renderReportTables({ verdicts, rules, emails, sources, unverifiedReports, reopened, changedDecision, falseAlarmRulesOmitted, emailsOmitted, sourcesOmitted }) {
+    for (const [id, omitted] of [["reportRules", falseAlarmRulesOmitted], ["reportEmails", emailsOmitted], ["reportSources", sourcesOmitted]]) {
+      const heading = el(id + "Heading");
+      heading.dataset.title ??= heading.textContent;
+      heading.textContent = heading.dataset.title + (omitted > 0 ? ` · Top 10 (${omitted} omitted)` : "");
+    }
     const noThreat = (o) => o.benignPositive + o.falsePositive;
     fillReportTable("reportVerdicts", ["Verdict", "True positive", "Benign positive", "False positive", "Undetermined", "Open"],
       verdicts.map(({ name, outcomes: o }) => [name, o.truePositive, o.benignPositive, o.falsePositive, o.undetermined, o.open]));
@@ -6448,7 +6479,9 @@
     let sessions;
     try {
       sessions = await apiFetch("/api/v1/sessions");
-    } catch {
+      noteListLoaded("sessions");
+    } catch (err) {
+      if (currentPrincipal) noteListProblem("sessions", "Active sessions", err);
       return false;
     }
 
@@ -6462,7 +6495,7 @@
       const td = body.insertRow().insertCell();
       td.colSpan = 5;
       td.className = "muted";
-      td.textContent = "Nobody has signed in since the last upgrade.";
+      td.textContent = "No active sessions.";
     }
     return true;
   }
@@ -6529,11 +6562,13 @@
     let system;
     try {
       system = await apiFetch("/api/v1/system");
-    } catch {
+      noteListLoaded("system");
+    } catch (err) {
+      if (currentPrincipal) noteListProblem("system", "System status", err);
       return false;
     }
 
-    const failing = system.connections.filter((c) => c.isEnabled && c.problem);
+    const failing = system.connections.filter((c) => c.isEnabled && connectionEvidence(c).problem);
     const { problem, freeBytes, databaseBytes } = system.storage;
     const isLow = typeof freeBytes === "number" && freeBytes < 1024 ** 3;
     setText("storageNotice", problem ? `NineLives cannot save anything. ${problem}` : `The disk with the database has only ${formatBytes(freeBytes)} left. When it is full, nobody can sign in.`);
@@ -6574,24 +6609,37 @@
     return true;
   }
 
+  function connectionEvidence(connection) {
+    const check = connectionChecks.get(connection.name);
+    const success = Date.parse(connection.lastSuccessUtc) || 0;
+    const failure = Date.parse(connection.lastFailureUtc) || 0;
+    const now = Date.now();
+    const fresh = (at) => at > 0 && at <= now && now - at <= 60 * 60 * 1000;
+    const latestCheck = check && check.at >= Math.max(success, failure) && fresh(check.at) ? check : null;
+    const problem = connection.problem || latestCheck?.problem;
+    const passed = !connection.hasUnresolvedOutage && (latestCheck || (fresh(success) && success > failure));
+    return { problem, passed, latestCheck };
+  }
+
   function createConnectionRow(connection) {
     const tr = document.createElement("tr");
     const [name, state, last] = [1, 2, 3].map(() => document.createElement("td"));
     name.textContent = connection.name;
     last.textContent = connection.lastSuccessUtc ? formatMinute(connection.lastSuccessUtc).replace(" UTC", "") : "–";
-    const check = connectionChecks.get(connection.name);
-    const problem = connection.isEnabled ? connection.problem || check?.problem : null;
+    const { problem, passed, latestCheck } = connectionEvidence(connection);
     if (!connection.isEnabled) {
       state.textContent = "Off";
       state.className = "muted";
-    } else if (problem) {
-      const badge = document.createElement("span");
-      badge.className = connection.problem ? "badge pill-danger" : "badge pill-warn";
-      badge.textContent = connection.problem ? "Failing" : "Incomplete";
-      state.append(badge, createCellNote(problem));
     } else {
-      state.textContent = connection.lastSuccessUtc || check ? "Works" : "Not used since the start";
-      if (!connection.lastSuccessUtc && !check) state.className = "muted";
+      if (problem) {
+        const badge = Object.assign(document.createElement("span"), { className: "badge pill-danger", textContent: "Needs action" });
+        state.append(badge, createCellNote(problem));
+      } else {
+        state.textContent = passed ? (latestCheck ? "Last check passed" : "Last request succeeded") : "Unknown";
+      }
+      if (latestCheck) state.append(createCellNote(`Checked ${formatMinute(new Date(latestCheck.at).toISOString())}`));
+      if (!problem && connection.hasUnresolvedOutage) state.append(createCellNote("Recovery not confirmed for every host."));
+      if (connection.lastFailureUtc) state.append(createCellNote(`Last failure ${formatMinute(connection.lastFailureUtc)}`));
     }
     tr.append(name, state, last);
     return tr;
@@ -6618,14 +6666,16 @@
   async function checkConnections() {
     try {
       const checks = await apiFetch("/api/v1/system/check", { method: "POST" });
-      connectionChecks = new Map(checks.map((check) => [check.name, check]));
+      connectionChecks = new Map(checks.map((check) => [check.name, { ...check, at: Date.now() }]));
       const firewallCheck = checks.find((check) => check.name === "Neko chamber firewall");
       if (firewallCheck) setNekoFirewallWarning(firewallCheck.problem || "");
       await loadSystem();
       const problems = checks.filter((check) => check.problem).length;
       if (!checks.length) showToast("No service is switched on, so there is nothing to check.", "info");
-      else showToast(problems ? `${problems} of ${pluralise(checks.length, "connection")} ${problems === 1 ? "needs" : "need"} attention.` : `${checks.length === 1 ? "The connection works" : `All ${checks.length} connections work`}.`, problems ? "warn" : "ok");
+      else showToast(problems ? `${problems} of ${pluralise(checks.length, "connection")} ${problems === 1 ? "needs" : "need"} attention.` : `${pluralise(checks.length, "check")} passed.`, problems ? "warn" : "ok");
     } catch (err) {
+      connectionChecks.clear();
+      noteListProblem("system", "Live checks", err);
       showToast(`The connections could not be checked: ${err.message}`, "danger");
     }
   }
@@ -6922,7 +6972,7 @@
       lastAnalysisId = report.analysisId || null;
       const outcome = [`${report.maliciousEngineCount} malicious`, `${report.suspiciousEngineCount} suspicious`];
       if (report.unansweredEngines?.length) outcome.push(`no answer from ${report.unansweredEngines.map(engineLabel).join(", ")}`);
-      if (report.skippedIndicatorCount) outcome.push(`${report.skippedIndicatorCount} not looked up`);
+      if (report.skippedIndicatorCount) outcome.push(`${report.skippedIndicatorCount} omitted or unanswered`);
 
       renderSummaryCard("quickIntelSummary", {
         verdict: report.verdict,

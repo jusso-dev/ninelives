@@ -13,7 +13,6 @@ namespace NineLives.Orchestrator.Defender;
 internal static partial class EmailCopiesQuery
 {
     public const int MaxRows = 500;
-    private const int MaxTermsPerKind = 100;
     private const string IntraOrganisation = "Intra-org";
 
     /// <summary>Where Defender says an email is when no mailbox of the organisation has it.</summary>
@@ -68,21 +67,31 @@ internal static partial class EmailCopiesQuery
     }
 
     /// <summary>Returns null when the case has nothing that could find an email.</summary>
-    public static string? Build(InvestigationCase investigationCase, IReadOnlyList<Target> targets, IIndicatorPolicy indicatorPolicy)
+    public static string? Build(InvestigationCase investigationCase, IReadOnlyList<Target> targets, IIndicatorPolicy indicatorPolicy, out int termsOmitted)
     {
+        var omitted = 0;
+        List<T> Limit<T>(IEnumerable<T> terms)
+        {
+            var all = terms.ToList();
+            omitted += Math.Max(0, all.Count - DefenderHuntingQuery.MaxTermsPerKind);
+            return [.. all.Take(DefenderHuntingQuery.MaxTermsPerKind)];
+        }
+
         // A colleague who sends an email on has a message ID of their own
         var suspects = targets.Select(t => t.Email).Where(e => e is not { Forwarded: not null, IsFromColleague: true }).ToList();
-        var messageIds = suspects.Select(e => e.MessageId).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTermsPerKind).ToList();
-        var origins = suspects.Select(e => (Sender: e.SenderAddress, e.Subject, IsColleague: e.IsFromColleague is true))
+        var messageIds = Limit(suspects.Select(e => e.MessageId).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase));
+        var origins = Limit(suspects.Select(e => (Sender: e.SenderAddress, e.Subject, IsColleague: e.IsFromColleague is true))
             .Concat(targets.Select(t => t.Email.Forwarded).OfType<ForwardedEmail>().Select(f => (f.Sender, f.Subject, IsColleague: false)))
 
             // Whoever forges an address of the organisation picks a subject that many real emails have
             .Where(o => o.Sender is { Length: > 0 } && !string.IsNullOrWhiteSpace(o.Subject) && (o.IsColleague || !IsOurs(o.Sender, indicatorPolicy)))
-            .Take(MaxTermsPerKind).ToList();
+            .Distinct());
         var bad = DefenderHuntingQuery.BadValues(investigationCase);
-        var maliciousFiles = Hashes(investigationCase, file => IsMalicious(investigationCase, file));
-        var suspiciousFiles = Hashes(investigationCase, file => bad.Contains(file.Sha256) && HasBadContent(investigationCase, file)).Except(maliciousFiles, StringComparer.OrdinalIgnoreCase).ToList();
-        var webTerms = DefenderHuntingQuery.WebTerms([.. investigationCase.ExtractedIocs.Where(ioc => DefenderHuntingQuery.IsAmong(ioc, bad))], indicatorPolicy);
+        var allMalicious = Hashes(investigationCase, file => IsMalicious(investigationCase, file));
+        var maliciousFiles = Limit(allMalicious);
+        var suspiciousFiles = Limit(Hashes(investigationCase, file => bad.Contains(file.Sha256) && HasBadContent(investigationCase, file)).Except(allMalicious, StringComparer.OrdinalIgnoreCase));
+        var webTerms = Limit(DefenderHuntingQuery.AllWebTerms([.. investigationCase.ExtractedIocs.Where(ioc => DefenderHuntingQuery.IsAmong(ioc, bad))], indicatorPolicy));
+        termsOmitted = omitted;
 
         var legs = new List<string>();
         if (messageIds.Count > 0)
@@ -165,7 +174,7 @@ internal static partial class EmailCopiesQuery
         : one.EndsWith(other, StringComparison.OrdinalIgnoreCase) || other.EndsWith(one, StringComparison.OrdinalIgnoreCase);
 
     private static List<string> Hashes(InvestigationCase investigationCase, Func<StaticArtifactAnalysisResult, bool> isWanted) =>
-        [.. investigationCase.ArtifactAnalyses.Where(a => a.Email is null && a.Sha256.Length > 0 && isWanted(a)).Select(a => a.Sha256).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxTermsPerKind)];
+        [.. investigationCase.ArtifactAnalyses.Where(a => a.Email is null && a.Sha256.Length > 0 && isWanted(a)).Select(a => a.Sha256).Distinct(StringComparer.OrdinalIgnoreCase)];
 
     private static bool IsMalicious(InvestigationCase investigationCase, StaticArtifactAnalysisResult file) =>
         IsKnownBad(investigationCase, file) || (file.Verdict == ThreatVerdict.Malicious && HasBadContent(investigationCase, file));

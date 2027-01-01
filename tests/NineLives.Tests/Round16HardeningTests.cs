@@ -333,7 +333,7 @@ public sealed class Round16HardeningTests
 
         Assert.DoesNotContain("Ignore previous instructions", externalHtml, StringComparison.Ordinal);
         Assert.Contains("omitted from external reports", externalHtml, StringComparison.Ordinal);
-        Assert.Contains("request the complete report", externalHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("request a report with history", externalHtml, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("lead@corp.example", externalHtml, StringComparison.Ordinal);
         Assert.Contains("CASE-20261231-R16EXT01", externalHtml, StringComparison.Ordinal);
         Assert.Contains("audit ledger entry 42", externalHtml, StringComparison.OrdinalIgnoreCase);

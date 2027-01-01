@@ -315,7 +315,11 @@ public sealed record SystemStatusResponse(
     IReadOnlyList<SystemSetting> Settings,
     IReadOnlyList<CaseSource> Sources,
     IReadOnlyList<SystemSetting>? Jobs = null,
-    IReadOnlyList<SystemSetting>? Secrets = null);
+    IReadOnlyList<SystemSetting>? Secrets = null)
+{
+    public bool AuditShippingEnabled { get; init; }
+    public AuditBacklog? AuditBacklog { get; init; }
+}
 
 /// <summary>Something other than a person that can get in. No secrets.</summary>
 /// <param name="LimitedTo">The only permissions that it has of its roles, or the only address that it opens. Empty when nothing limits it.</param>

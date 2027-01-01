@@ -179,7 +179,7 @@
               <a class="rail-link" href="#chambersCard" data-nav-target="chambersCard">
                 <svg class="rail-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="15" height="11" rx="1.5"/><path d="M7 17.5h6M10 15v2.5"/></svg>
                 <span class="rail-label">Detonation chambers</span>
-                <span class="rail-count" id="navChambersCount">0</span>
+                <span class="rail-count" id="navChambersCount">–</span>
               </a>
             </li>
           </ul>
@@ -790,6 +790,7 @@
             <header class="deck-title-bar">
               <h3 id="sessionsHeading" tabindex="-1">Signed in</h3>
             </header>
+            <p class="response-notice response-notice-warn hidden" id="sessionsNotice" role="alert"></p>
             <div class="table-wrap" tabindex="0" role="region" aria-label="People who are signed in">
               <table class="sessions-table">
                 <thead>
@@ -867,13 +868,14 @@
                 <button class="btn btn-secondary btn-sm" id="checkConnectionsBtn" type="button">Check Connections</button>
               </div>
             </header>
+            <p class="response-notice response-notice-warn hidden" id="systemNotice" role="alert"></p>
             <div class="table-wrap" tabindex="0" role="region" aria-label="Connections to other services">
               <table class="connections-table">
                 <thead>
                   <tr>
                     <th scope="col">Service</th>
                     <th scope="col">State</th>
-                    <th scope="col">Last answer (UTC)</th>
+                    <th scope="col">Last success (UTC)</th>
                   </tr>
                 </thead>
                 <tbody id="connectionsBody" data-testid="connections-body"></tbody>

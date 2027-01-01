@@ -60,6 +60,15 @@ A selection stays as it is while new reports arrive, also when they push a case 
 
 **Download CSV** saves the cases that match the filters, up to 50,000: when each was created, first looked at and closed, by whom, as what, how many hours it took, and which rules matched. Titles, notes, and reporter messages are defanged and spreadsheet formulas are neutralized before export. The ledger records who has downloaded it. For the figures of a month, see [Reports](/actions/reports).
 
+### Read a score and check an export
+
+1. With `cases:read`, open **Cases**, select a case and compare **Overview** with earlier decisions. A dash or **risk unavailable** means there is no usable score. An **Unknown** verdict can still have positive risk evidence. A measured zero can appear beside **Benign**. Check the reasons and missing checks before closing.
+2. In **Download CSV**, filter **Risk score available** to `no` to find placeholder or missing scores. Those **Risk score** cells are blank. When upgrading, import by column name, allow blanks and keep them separate from zero. The API keeps the original numbers and adds [availability fields](/reference/api#result-coverage).
+3. For an HTML report with notes, check **Entries in the audit ledger**. With `audit:read`, the report selects up to the newest 50,000 matching entries, orders that selection oldest first and shows up to 500. It gives the matching, selected, displayed and omitted counts. A report without ledger permission says so. External reports (`notes=false`) explicitly leave out history by choice. The export reference remains in both versions.
+4. To investigate omissions, ask a colleague with `audit:export` to open **Audit ledger**, search the case ID and export CSV in adjacent UTC ranges below the 50,000-entry limit. Check the identifiers and sequence numbers. Free-text search can also find mentions in other cases. Keep the report’s own export reference for comparison.
+
+![Earlier decision with an Unknown verdict and unavailable score](/screenshots/29-unknown-risk.png)
+
 ## Is it dangerous?
 
 Choose a case to open it. The address of an open case, `/cases/…`, can be sent to everybody who can read cases. `Escape` closes it.

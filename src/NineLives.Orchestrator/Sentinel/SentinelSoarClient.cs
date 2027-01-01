@@ -159,7 +159,7 @@ public sealed partial class SentinelSoarClient : ISentinelSoarClient
                             Description =
                                 isNamed ? $"Named as malicious by {(investigationCase.Resolution!.IsByAPerson ? "an analyst" : "a script")} in NineLives case {investigationCase.CaseId}."
                                     : $"Automated SOAR indicator from NineLives case {investigationCase.CaseId} " +
-                                      $"(Verdict: {investigationCase.Verdict}, RiskScore: {investigationCase.RiskScore}/100).",
+                                      $"(Verdict: {investigationCase.Verdict}, RiskScore: {RiskScores.Display(investigationCase.RiskScore, investigationCase.Verdict)}).",
                             Pattern = stixPattern,
                             PatternType = PatternTypeOf(stixPattern),
                             PatternVersion = "2.1",
@@ -453,7 +453,7 @@ public sealed partial class SentinelSoarClient : ISentinelSoarClient
         sb.AppendLine();
         sb.AppendLine($"| Verdict | Risk Score | Severity | Extracted IoCs |");
         sb.AppendLine($"| :--- | :--- | :--- | :--- |");
-        sb.AppendLine($"| {verdictBadge} | **{investigationCase.RiskScore}/100** | `{SanitizeMarkdownCell(investigationCase.Severity)}` | {investigationCase.ExtractedIocs.Count} |");
+        sb.AppendLine($"| {verdictBadge} | **{RiskScores.Display(investigationCase.RiskScore, investigationCase.Verdict)}** | `{SanitizeMarkdownCell(investigationCase.Severity)}` | {investigationCase.ExtractedIocs.Count} |");
         sb.AppendLine();
 
         if (investigationCase.Resolution is { } resolution)
@@ -495,7 +495,7 @@ public sealed partial class SentinelSoarClient : ISentinelSoarClient
                 var findingSummary = SanitizeMarkdownCell(rawFindingSummary);
                 var urlPrefix = string.IsNullOrEmpty(safeOriginalUrl) ? string.Empty : $"`{safeOriginalUrl}` — ";
                 sb.AppendLine(
-                    $"- {urlPrefix}**{inspection.Verdict}** (Score {inspection.RiskScore}/100, HTTP {inspection.HttpStatusCode}, " +
+                    $"- {urlPrefix}**{inspection.Verdict}** (Score {RiskScores.Display(inspection.RiskScore, inspection.Verdict)}, HTTP {inspection.HttpStatusCode}, " +
                     $"Redirects: {inspection.RedirectChain.Count}, Punycode: {inspection.IsPunycode}) — {findingSummary}");
             }
 
@@ -515,7 +515,7 @@ public sealed partial class SentinelSoarClient : ISentinelSoarClient
                     : "None";
                 sb.AppendLine(
                     $"- **{safeFileName}** (`{safeFileType}`, {artifact.SizeBytes} bytes, Entropy: {artifact.ShannonEntropy:F2}) — " +
-                    $"SHA-256: `{artifact.Sha256}` | Verdict: **{artifact.Verdict}** ({artifact.RiskScore}/100) | YARA: {yaraList}");
+                    $"SHA-256: `{artifact.Sha256}` | Verdict: **{artifact.Verdict}** ({RiskScores.Display(artifact.RiskScore, artifact.Verdict)}) | YARA: {yaraList}");
                 if (artifact.Email is { } email)
                 {
                     // As code, because Sentinel would make a link of an address
@@ -541,7 +541,7 @@ public sealed partial class SentinelSoarClient : ISentinelSoarClient
                     $"| Total Engine Signals: {cyberbro.EngineResults.Count(e => e.Status != CyberbroAnalysisReport.NoAnswer)}");
                 if (cyberbro.SkippedIndicatorCount > 0)
                 {
-                    sb.AppendLine($"- Not looked up because of the limit per case: {cyberbro.SkippedIndicatorCount} indicators");
+                    sb.AppendLine($"- Indicators without a result (omitted or unanswered): {cyberbro.SkippedIndicatorCount}");
                 }
 
                 if (cyberbro.UnansweredEngines.Count > 0)
@@ -602,7 +602,7 @@ public sealed partial class SentinelSoarClient : ISentinelSoarClient
 
                 // Those with contact come first, so the list is complete as soon as it has someone else
                 var atLeast = exposure.Truncated && rows == exposure.Sightings.Count ? "at least " : string.Empty;
-                sb.AppendLine(rows == 0 ? exposure.Truncated ? $"- No contact among the {exposure.Sightings.Count} results that were kept." : "- Nobody opened a link, connected, or has the file, as far as Defender shows."
+                sb.AppendLine(rows == 0 ? exposure.Truncated ? $"- No contact among the {exposure.Sightings.Count} results that were kept." : "- Defender recorded no contact beyond email receipt for the indicators searched."
                     : devices + users == 0 ? "- Someone opened a link, connected, or has the file, but Defender names neither the device nor the user."
                     : $"- **{atLeast}{devices} device(s)** and **{atLeast}{users} user(s)** had contact: opened a link, connected, or have the file.");
                 if (onlyReceived > 0)
@@ -615,6 +615,11 @@ public sealed partial class SentinelSoarClient : ISentinelSoarClient
                     var subject = string.Join(" / ", new[] { sighting.Device, sighting.User }.Where(v => v is not null));
                     sb.AppendLine($"  - {sighting.Source}: `{SanitizeMarkdownCell(subject)}` ({sighting.Hits} event(s), last {sighting.LastSeenUtc:u})");
                 }
+            }
+
+            if (exposure.Truncated || exposure.Sightings.Count > 10)
+            {
+                sb.AppendLine($"- Showing {Math.Min(exposure.Sightings.Count, 10)} of {exposure.Sightings.Count} retained sightings.{(exposure.Truncated ? " Defender results were cut short." : string.Empty)}");
             }
 
             if (exposure.NotSearched is { Count: > 0 } notSearched)

@@ -30,7 +30,7 @@ NineLives refuses to start in production when the form for developers is switche
    - it gives the person [a role](/roles/#how-somebody-gets-a-role).
 3. NineLives sets an encrypted cookie that scripts cannot read. The session ends after 8 hours (`Security:SessionTtlMinutes`), whatever the identity provider says. For [PlatformAdmin](/roles/platform-admin) it can be shorter (`Security:AdminSessionTtlMinutes`).
 
-Each sign-in is in the audit ledger as `saml.acs.authenticated`, and each refusal as `saml.acs.rejected` with the reason. [Entra ID and SAML](/integrations/saml-entra-id) explains the setup and what to do when it does not work.
+Successful SAML sign-ins are recorded as `saml.acs.authenticated`. Assertion refusals use `saml.acs.rejected` with a reason. The first 20 per source network and action in an hour are recorded, then the 100th, 1,000th and subsequent powers of ten. Use proxy logs to count all requests. [Entra ID and SAML](/integrations/saml-entra-id) explains the setup and what to do when it does not work.
 
 ## See your own session
 

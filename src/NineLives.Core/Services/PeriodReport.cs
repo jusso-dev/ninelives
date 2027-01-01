@@ -20,6 +20,11 @@ public sealed record PeriodReport(
 {
     private const int MaxRows = 10;
 
+    public int SourcesOmitted { get; init; }
+    public int EmailsOmitted { get; init; }
+    public int RulesOmitted { get; init; }
+    public int FalseAlarmRulesOmitted { get; init; }
+
     /// <summary>Reports whose sender is not certain. They are cases like all others, but not in what is said about reporters and their emails.</summary>
     public int UnverifiedReports { get; init; }
 
@@ -40,7 +45,8 @@ public sealed record PeriodReport(
         // Anybody can send a report with any name and subject, so only those from a proven sender count here
         var reported = cases.Where(c => c.ReportedBy is not null && c.IsReporterConfirmed is not false).ToList();
         static int People(IEnumerable<CaseSummary> reports) => reports.Select(c => c.ReportedBy).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        var emails = reported.GroupBy(c => c.Title, StringComparer.Ordinal).Where(g => People(g) > 1);
+        var emails = reported.GroupBy(c => c.Title, StringComparer.Ordinal).Where(g => People(g) > 1).ToList();
+        var sources = cases.ToLookup(c => c.Source);
         var rules = cases.Where(c => c.Rules is not null && c.Classification is not null).SelectMany(c => c.Rules!.Split(',').Select(rule => (rule, c))).ToLookup(r => r.rule, r => r.c);
         return new PeriodReport(
             fromUtc, beforeUtc, cases.Count, OutcomeCounts.Of(cases),
@@ -48,13 +54,17 @@ public sealed record PeriodReport(
             People(reported),
             [.. Enumerable.Range(0, lastDay.DayNumber - firstDay.DayNumber + 1).Select(firstDay.AddDays).Select(day => new PeriodDay(
                 day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), byDay[day].Count(), byDay[day].Count(c => c.Classification == CaseClassification.TruePositive)))],
-            Rank(cases.GroupBy(c => c.Source)),
+            Rank(sources),
 
             // What the tool said before somebody decided. More evidence can have changed it since.
             [.. cases.GroupBy(c => c.VerdictWhenClosed ?? c.Verdict).OrderByDescending(g => g.Key).Select(g => OutcomesOf.From(g.Key.ToString(), g))],
             [.. rules.Select(g => OutcomesOf.From(g.Key, g)).OrderByDescending(r => r.Outcomes.FalsePositive).ThenByDescending(r => r.Received).ThenBy(r => r.Name, StringComparer.Ordinal).Take(MaxRows)],
             Rank(emails))
         {
+            SourcesOmitted = Math.Max(0, sources.Count - MaxRows),
+            EmailsOmitted = Math.Max(0, emails.Count - MaxRows),
+            RulesOmitted = Math.Max(0, rules.Count - MaxRows),
+            FalseAlarmRulesOmitted = Math.Max(0, rules.Count(g => g.Any(c => c.Classification == CaseClassification.FalsePositive)) - MaxRows),
             UnverifiedReports = cases.Count(c => c.ReportedBy is not null && c.IsReporterConfirmed is false),
             Reopened = cases.Count(c => (c.ReopenCount ?? 0) > 0),
             ChangedDecision = cases.Count(c => c.FirstClassification is not null && c.Classification is not null && c.FirstClassification != c.Classification)

@@ -488,7 +488,7 @@ public sealed partial class DetonationWorkflowService : IDetonationWorkflowServi
                     Exposure = exposure ?? c.Exposure,
                     Severity = string.IsNullOrWhiteSpace(payload.Severity) ? NormalizeSeverity(null, triaged.Verdict) : c.Severity,
                     TriagedAtUtc = DateTimeOffset.UtcNow
-                }).WithActivity(actor, $"Finished automated triage: {triaged.Verdict}, risk {triaged.RiskScore}/100");
+                }).WithActivity(actor, $"Finished automated triage: {triaged.Verdict}, risk {RiskScores.Display(triaged.RiskScore, triaged.Verdict)}");
             },
             triaged => new LedgerEntry(
                 AuditActor.From(principal, sourceIp), "sentinel.incident.ingest", "InvestigationCase", triaged.CaseId, "Success",

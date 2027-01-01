@@ -230,6 +230,48 @@ public sealed partial class MicrosoftResponseTests
             .FindEmailCopiesAsync(CaseWith(Email("<billing@sign-in.example.net>", "Your invoice")), "analyst@contoso.com");
 
         Assert.Equal(expected, Assert.Single(found.Copies).IsInMailbox);
+        Assert.Equal(1, found.UnreadableRows);
+        Assert.Contains("Mailbox rows missing identifiers: 1", found.Summarise());
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"results":null}""")]
+    [InlineData("""{"results":[null]}""")]
+    public async Task MissingDefenderResults_AreNotSuccessfulEmptySearches(string body)
+    {
+        var client = CreateClient(new FakeMicrosoft { HuntingResponse = body });
+        var hunt = await client.HuntAsync(NewCase(new ExtractedIoc(IocType.Domain, "garden-club.org", "")), "a");
+        var copies = await client.FindEmailCopiesAsync(CaseWith(Partner), "a");
+        Assert.Contains("unknown", hunt.ErrorMessage);
+        Assert.Contains("unknown", copies.ErrorMessage);
+        Assert.DoesNotContain("No certain copy", copies.Summarise());
+    }
+
+    [Fact]
+    public async Task UnidentifiableMailboxRow_DoesNotReplaceKnownCopiesWithZero()
+    {
+        var earlier = await SearchAsync(CaseWith(Partner), Row("message"));
+        var incomplete = await SearchAsync(CaseWith(Partner), "{}");
+        var merged = incomplete.After(earlier);
+        Assert.NotNull(merged.ErrorMessage);
+        Assert.Single(merged.Copies);
+        Assert.Contains("earlier search", merged.Summarise());
+    }
+
+    [Theory]
+    [InlineData(100, 0)]
+    [InlineData(101, 2)]
+    public async Task EmailSearch_CountsInputsIndependentlyOfReturnedRows(int count, int omitted)
+    {
+        var emails = Enumerable.Range(1, count).Select(i => Email("<billing@outside.example>", $"Invoice {i}", messageId: $"<{i}@outside.example>"));
+        var found = await SearchAsync(CaseWith([.. emails]));
+        Assert.Null(found.ErrorMessage);
+        Assert.Empty(found.Copies);
+        Assert.False(found.Truncated);
+        Assert.Equal(omitted, found.TermsOmitted);
+        Assert.Equal(omitted > 0, found.Summarise().Contains("Search terms omitted", StringComparison.Ordinal));
+        Assert.Contains("coverage was not recorded", (found with { TermsOmitted = null }).Summarise());
     }
 
     [Fact]
@@ -761,11 +803,11 @@ public sealed partial class MicrosoftResponseTests
         EmailCopies List(params EmailCopy[] copies) => new(now, "a", 30, false, copies);
         var removed = One("ana@contoso.com") with { RemovedAtUtc = now, RemovedBy = "r" };
 
-        Assert.Equal("2 copies in 2 mailboxes in the last 30 days.", List(One("ana@contoso.com"), One("bo@contoso.com")).Summarise());
+        Assert.Equal("2 copies in 2 mailboxes in the last 30 days. Search term coverage was not recorded.", List(One("ana@contoso.com"), One("bo@contoso.com")).Summarise());
         Assert.EndsWith("NineLives asked Defender to remove 1 email. Defender did not confirm 1 of them.", List(removed with { IsRemovalUnconfirmed = true }).Summarise());
         Assert.EndsWith("NineLives asked Defender to remove 1 email.", List(One("ana@contoso.com"), removed with { Recipient = "bo@contoso.com", IsCertain = false }).Summarise());
         var failed = (List() with { ErrorMessage = "Defender is throttling requests." }).After(List(removed, One("bo@contoso.com")));
-        Assert.Equal("The mailboxes could not be searched. Defender is throttling requests. NineLives asked Defender to remove 1 email.", failed.Summarise());
+        Assert.Equal("The mailboxes could not be searched. Defender is throttling requests. Listed copies are from an earlier search. NineLives asked Defender to remove 1 email.", failed.Summarise());
         Assert.Equal(2, failed.Copies.Count);
     }
 

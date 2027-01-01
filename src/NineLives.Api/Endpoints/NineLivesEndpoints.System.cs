@@ -27,8 +27,13 @@ public static partial class NineLivesEndpoints
                 ? [.. warnings.All, $"{uncheckedCalendarInvites.ToString(CultureInfo.InvariantCulture)} calendar invitation{(uncheckedCalendarInvites == 1 ? string.Empty : "s")} from before v1.2.4 {(uncheckedCalendarInvites == 1 ? "was" : "were")} judged Benign without opening {(uncheckedCalendarInvites == 1 ? "its" : "their")} links. Open Cases to review and re-check them."]
                 : warnings.All;
 
+            var backlog = shipper.CanShipAudit ? await store.GetAuditBacklogAsync(ct) : null;
             return Results.Ok(new SystemStatusResponse(
-                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor, warnings), allWarnings, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), await DescribeSettingsAsync(settings, shipper, store, ct), await SourcesOfAsync(settings, store, ct), DescribeJobs(settings, shipper), DescribeSecrets(settings)));
+                BuildInfo.Version, BuildInfo.Commit, StartedAtUtc, ConnectionsOf(settings, monitor, warnings), allWarnings, await store.GetStorageHealthAsync(TimeSpan.FromSeconds(10), ct), DescribeSettings(settings, shipper, backlog), await SourcesOfAsync(settings, store, ct), DescribeJobs(settings, shipper), DescribeSecrets(settings))
+            {
+                AuditShippingEnabled = shipper.CanShipAudit,
+                AuditBacklog = backlog
+            });
         }).RequirePermission(NineLivesPermissions.AdminSystem);
 
         // Asks each service once, and only reads (plus re-runs the Neko firewall probe in parallel when legacy Neko is active)
@@ -117,7 +122,7 @@ public static partial class NineLivesEndpoints
         return list;
     }
 
-    private static async Task<IReadOnlyList<SystemSetting>> DescribeSettingsAsync(SettingsInForce settings, ISentinelSoarClient shipper, IAuditAndCaseStore store, CancellationToken ct)
+    private static IReadOnlyList<SystemSetting> DescribeSettings(SettingsInForce settings, ISentinelSoarClient shipper, AuditBacklog? backlog)
     {
         var (security, saml, defender, kasm, neko, storage) = (settings.Security, settings.Saml, settings.Defender, settings.Kasm, settings.Neko, settings.Storage);
         static string Count(double number, string one) => $"{number.ToString("0.#", CultureInfo.InvariantCulture)} {one}{(number is 1 ? string.Empty : "s")}";
@@ -127,7 +132,11 @@ public static partial class NineLivesEndpoints
         var (ttl, longest, places, hold, isSimulated) = kasm.Enabled
             ? (kasm.DefaultTtlMinutes, kasm.MaxTtlMinutes, kasm.MaxConcurrentChambers, kasm.QuarantineHoldHours, kasm.DryRunMode)
             : (neko.DefaultTtlMinutes, neko.MaxTtlMinutes, neko.MaxConcurrentChambers, neko.QuarantineHoldHours, neko.DryRunMode);
-        var waiting = shipper.CanShipAudit ? Math.Max(0, (await store.GetRecentAuditVerificationAsync(ProbeVerificationMaxAge, ct)).TotalEntries - await store.GetAuditShippingPositionAsync(ct)) : 0;
+        var shipping = !shipper.CanShipAudit ? "Off" : backlog is null ? "Unknown. Check the ledger and shipping cursor."
+            : $"{backlog.Waiting} waiting at {backlog.MeasuredUtc:u}. Ledger head {backlog.Head}. " +
+              (backlog.Acknowledged is { } ack ? $"Last acknowledged sequence {ack}." : "No acknowledgement recorded.") +
+              (backlog.OldestUtc is { } oldest ? $" Oldest waiting since {oldest:u}." : string.Empty) +
+              " Verify ingestion in Sentinel separately.";
         var (proxyUri, proxyWarning) = OutboundProxy.InspectEnvironment();
         var outboundProxyValue = proxyUri is not null
             ? OutboundProxy.DisplayUrl(proxyUri)
@@ -146,7 +155,7 @@ public static partial class NineLivesEndpoints
             new("External report contact", !string.IsNullOrEmpty(externalContact) ? externalContact : "Exporter's own sign-in address"),
             new("Muted reporters", mutedReporters.Count > 0 ? $"{mutedReporters.Count.ToString(CultureInfo.InvariantCulture)} address{(mutedReporters.Count == 1 ? string.Empty : "es")} ({string.Join(", ", mutedReporters.Take(5))}{(mutedReporters.Count > 5 ? ", …" : string.Empty)})" : "None"),
             new("Closed cases", storage.DeleteClosedCasesAfterDays > 0 ? $"Deleted {Count(storage.DeleteClosedCasesAfterDays, "day")} after the last change" : "Kept for ever"),
-            new("Copy of the ledger in Sentinel", !shipper.CanShipAudit ? "Off" : waiting == 0 ? "Up to date" : $"{Count(waiting, "entry").Replace("entrys", "entries", StringComparison.Ordinal)} waiting"),
+            new("Copy of the ledger in Sentinel", shipping),
             new("Sessions", admins == everybody ? $"End after {Duration(everybody)}" : $"End after {Duration(everybody)}, those of administrators after {Duration(admins)}"),
             new("Certificate of the identity provider", !saml.Enabled ? "Single sign-on is off" : IdpCertificates.LastExpiryUtc(saml.IdpSigningCertificatesPem) is { } expiry ? $"Ends on {expiry.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : "None that can be read"),
             new("Removing emails", defender is { Enabled: true, AllowEmailRemoval: true } ? "Allowed for administrators" : "Off"),

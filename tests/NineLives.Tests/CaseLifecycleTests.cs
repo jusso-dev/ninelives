@@ -421,6 +421,59 @@ public sealed class CaseLifecycleTests : IDisposable
         Assert.Equal(expected.Length, queue.Total);
     }
 
+    [Theory]
+    [InlineData(ThreatVerdict.Unknown, 0, false)]
+    [InlineData(ThreatVerdict.Unknown, 15, true)]
+    [InlineData(ThreatVerdict.Benign, 0, true)]
+    public async Task RiskAvailability_RetainsTheApiNumberButLabelsPlaceholders(ThreatVerdict verdict, int score, bool available)
+    {
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        var item = NewCase("CASE-1", "Sample", verdict, "file.example", null) with
+        {
+            RiskScore = score,
+            Status = CaseStatus.Closed,
+            Resolution = new CaseResolution(CaseClassification.Undetermined, "Needs review", "ana@corp.local", DateTimeOffset.UtcNow)
+            {
+                Verdict = verdict,
+                RiskScore = score
+            }
+        };
+        await Store.SaveCaseAsync(item);
+        using var json = JsonDocument.Parse(await viewer.GetStringAsync("/api/v1/cases/CASE-1"));
+        var root = json.RootElement;
+        Assert.Equal(score, root.GetProperty("riskScore").GetInt32());
+        Assert.Equal(available, root.GetProperty("riskScoreAvailable").GetBoolean());
+        Assert.Equal(available, root.GetProperty("resolution").GetProperty("riskScoreAvailable").GetBoolean());
+        using var queue = JsonDocument.Parse(await viewer.GetStringAsync("/api/v1/cases/queue?status=all"));
+        Assert.Equal(available, queue.RootElement.GetProperty("cases")[0].GetProperty("riskScoreAvailable").GetBoolean());
+        var table = (await viewer.GetStringAsync("/api/v1/cases/export.csv?status=all")).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.EndsWith(",Risk score available", table[0]);
+        var row = table[1].Split(',');
+        Assert.Equal(available ? score.ToString(CultureInfo.InvariantCulture) : "", row[7]);
+        Assert.Equal(available ? "yes" : "no", row[^1]);
+        var report = await viewer.GetStringAsync("/api/v1/cases/CASE-1/export/report");
+        Assert.Contains(available ? $"risk {score} of 100" : "Unknown, risk unavailable", report);
+    }
+
+    [Fact]
+    public async Task QueueLimit_DoesNotReduceThePeriodOrCsv()
+    {
+        using var viewer = await SignInAsync("lead@corp.local", NineLivesRoles.SocViewer);
+        var start = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+        for (var i = 0; i < 201; i++)
+        {
+            await Store.SaveCaseAsync(NewCase($"CASE-{i}", "Sample", ThreatVerdict.Unknown, "file.example", null) with { CreatedAtUtc = start.AddMinutes(i) });
+        }
+
+        var queue = await GetQueueAsync(viewer, "limit=200&status=all");
+        Assert.Equal(201, queue.Total);
+        Assert.Equal(200, queue.Cases.Count);
+        var report = await viewer.GetFromJsonAsync("/api/v1/reports/period?from=2026-11-01&before=2026-11-02", NineLivesJsonContext.Default.PeriodReport);
+        Assert.Equal(201, report!.Received);
+        var csv = await viewer.GetStringAsync("/api/v1/cases/export.csv?status=all");
+        Assert.Equal(202, csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);
+    }
+
     [Fact]
     public async Task PeriodReport_CountsWhatCameInAndTheTimeBefore()
     {

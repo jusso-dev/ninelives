@@ -82,7 +82,7 @@ public sealed class DefenderClient : IDefenderClient
         }
 
         var (sightings, error) = await RunHuntingQueryAsync(investigationCase.CaseId, query, lookbackDays, ReadSighting, ct).ConfigureAwait(false);
-        return sightings.Count > DefenderHuntingQuery.MaxRows ? Result(sightings.GetRange(0, DefenderHuntingQuery.MaxRows), truncated: true) : Result(sightings, error: error);
+        return sightings.Count > DefenderHuntingQuery.MaxRows ? Result(sightings.GetRange(0, DefenderHuntingQuery.MaxRows), truncated: true, error: error) : Result(sightings, error: error);
     }
 
     public async Task<EmailCopies> FindEmailCopiesAsync(InvestigationCase investigationCase, string actor, CancellationToken ct = default)
@@ -90,17 +90,25 @@ public sealed class DefenderClient : IDefenderClient
         EnsureEnabled();
         var lookbackDays = Math.Clamp(_options.HuntLookbackDays, 1, 30);
         var (targets, skipped) = EmailCopiesQuery.Choose(investigationCase);
+        var query = EmailCopiesQuery.Build(investigationCase, targets, _indicatorPolicy, out var termsOmitted);
         EmailCopies Result(IReadOnlyList<EmailCopy> copies, bool truncated = false, string? error = null) =>
-            new(DateTimeOffset.UtcNow, actor, lookbackDays, truncated, copies, error, skipped.Count > 0 ? skipped : null);
+            new(DateTimeOffset.UtcNow, actor, lookbackDays, truncated, copies, error, skipped.Count > 0 ? skipped : null) { TermsOmitted = termsOmitted };
 
-        if (EmailCopiesQuery.Build(investigationCase, targets, _indicatorPolicy) is not { } query)
+        if (query is null)
         {
             return Result([], error: "This case has no email with a message ID or a sender, and no malicious file or link that an email could have brought.");
         }
 
         var (copies, error) = await RunHuntingQueryAsync(investigationCase.CaseId, query, lookbackDays, row => ReadEmailCopy(row, targets), ct).ConfigureAwait(false);
         var truncated = copies.Count > EmailCopiesQuery.MaxRows;
-        return Result([.. copies.Take(EmailCopiesQuery.MaxRows).OfType<EmailCopy>()], truncated, error);
+        var kept = copies.Take(EmailCopiesQuery.MaxRows).OfType<EmailCopy>().ToList();
+        var unreadable = Math.Min(copies.Count, EmailCopiesQuery.MaxRows) - kept.Count;
+        if (unreadable > 0 && kept.Count == 0)
+        {
+            error = "Defender returned no identifiable mailbox rows. The search outcome is unknown.";
+        }
+
+        return Result(kept, truncated, error) with { UnreadableRows = unreadable };
     }
 
     public async Task<EmailMoveResult> MoveEmailsAsync(InvestigationCase investigationCase, IReadOnlyList<EmailCopy> copies, bool back, string reason, string actor)
@@ -173,7 +181,24 @@ public sealed class DefenderClient : IDefenderClient
 
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
-            return (document.RootElement.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array ? [.. results.EnumerateArray().Select(read)] : [], null);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+            {
+                return ([], "Defender did not return a results list. The search outcome is unknown.");
+            }
+
+            var rows = new List<T>();
+            foreach (var row in results.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object)
+                {
+                    return ([], "Defender returned an incomplete result. The search outcome is unknown.");
+                }
+
+                rows.Add(read(row));
+            }
+
+            return (rows, null);
         }
         catch (Exception ex) when (IsUpstreamFailure(ex, ct))
         {
@@ -227,7 +252,7 @@ public sealed class DefenderClient : IDefenderClient
                     IndicatorType = indicatorType,
                     Action = action,
                     Title = $"NineLives {investigationCase.CaseId}",
-                    Description = $"{reason.Trim()} (requested by {actor}, verdict {investigationCase.Verdict}, risk {investigationCase.RiskScore}/100)",
+                    Description = $"{reason.Trim()} (requested by {actor}, verdict {investigationCase.Verdict}, risk {RiskScores.Display(investigationCase.RiskScore, investigationCase.Verdict)})",
                     Severity = investigationCase.Verdict == ThreatVerdict.Malicious ? "High" : "Medium",
                     ExpirationTime = expiresAt,
                     GenerateAlert = true

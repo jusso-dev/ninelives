@@ -10,7 +10,7 @@ The default is **Last 30 days**. Select **Refresh** to update the same period. F
 
 ![Reports with the end date cleared and the previous export hidden](/screenshots/26-report-dates.png)
 
-**Print** leaves out the menu and the buttons. In the print window of a browser, you can also save the page as a PDF. **Download CSV** has every case of the period with all its times (using inclusive `createdFrom` and exclusive `createdBefore`, matching **Reports**; note that filtering the **Cases** queue with **Status = Closed** uses **closed** dates instead, so cases opened on 31 December and closed on 1 January appear in December's **Reports** and its CSV, while a queue filter of `Closed` in December shows only cases closed in December). If you pull monthly or annual figures from your own script, use `createdFrom=<first-day>&createdBefore=<next-period-first-day>` rather than `createdAfter` (which is strictly exclusive for polling cursors and omits cases at exact `00:00:00Z`); see [Reading the queue with a script](/reference/api#reading-the-queue-with-a-script).
+**Print** leaves out the menu and the buttons. In the print window of a browser, you can also save the page as a PDF. **Download CSV** includes the cases still held for the period, up to 50,000, with their recorded times (using inclusive `createdFrom` and exclusive `createdBefore`, matching **Reports**; note that filtering the **Cases** queue with **Status = Closed** uses **closed** dates instead, so cases opened on 31 December and closed on 1 January appear in December's **Reports** and its CSV, while a queue filter of `Closed` in December shows only cases closed in December). If you pull monthly or annual figures from your own script, use `createdFrom=<first-day>&createdBefore=<next-period-first-day>` rather than `createdAfter` (which is strictly exclusive for polling cursors and omits cases at exact `00:00:00Z`); see [Reading the queue with a script](/reference/api#reading-the-queue-with-a-script).
 
 ## What is counted
 
@@ -32,6 +32,12 @@ Select a chart bar to see its cases in the queue. You can also select the count 
 - **Rules with the most false alarms** lists the [rules](/actions/artifact-analysis) that matched in at least one false positive. A benign positive is not a mistake of a rule: what it found was there.
 - **Emails that several people reported** shows the campaigns. A report whose sender is unverified does not count, because anybody can send one with any name and subject.
 - **Where the cases came from** separates Microsoft Sentinel, uploaded files and what was entered by hand.
+
+When more than ten groups qualify, the heading shows **Top 10** and the number omitted. This also appears on paper. The number counts groups, not cases. For example, **Top 10 (1 omitted)** under email subjects means eleven subjects qualified. The false alarm table counts only rules with a false positive. The figures above the tables use the entire retained period.
+
+![Ten reported subjects and one further subject omitted from the ranking](/screenshots/27-report-coverage.png)
+
+With `cases:read`, choose **Reports**, check **Counted at** and the dates, then choose **Print** or **Download CSV**. If the selected period or its equal-length predecessor exceeds 50,000 cases, the error identifies the affected period. Shorten the selection until both fit. For a complete case list, download adjacent date ranges and reconcile case IDs. Medians, distinct reporters and rankings cannot be added across exports. Use the CSV rows to recompute them where the data permits.
 
 ## Prepare a quarterly board page
 

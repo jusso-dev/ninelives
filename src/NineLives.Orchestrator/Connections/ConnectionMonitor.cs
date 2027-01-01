@@ -30,7 +30,10 @@ public sealed class ConnectionMonitor(TimeProvider clock)
         var now = clock.GetUtcNow();
         var hosts = _hosts.Where(h => h.Key.Name == name).Select(h => h.Value).ToList();
         var failing = hosts.Where(h => h.Problem is not null && !(h.IsOutage && now - h.LastFailureUtc > OutageCounts)).MaxBy(h => h.LastFailureUtc);
-        return new ConnectionState(name, hosts.Max(h => h.LastSuccessUtc), hosts.Max(h => h.LastFailureUtc), failing?.Problem);
+        return new ConnectionState(name, hosts.Max(h => h.LastSuccessUtc), hosts.Max(h => h.LastFailureUtc), failing?.Problem)
+        {
+            HasUnresolvedOutage = hosts.Any(h => h.IsOutage && h.Problem is not null)
+        };
     }
 
     public void Succeeded(string name, string host)

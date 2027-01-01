@@ -36,6 +36,8 @@ public sealed record CaseResolution(
 
     public int? RiskScore { get; init; }
 
+    public bool RiskScoreAvailable => RiskScores.Available(RiskScore, Verdict);
+
     /// <summary>
     /// The indicators that are published for a true positive, and no others: those that somebody has named when they closed the
     /// case, or those that the checks had found by then. Evidence that comes later must not get in under their decision.
@@ -228,6 +230,8 @@ public sealed record CaseSummary(
     public DateTimeOffset? ClosedAtUtc { get; init; }
 
     public string? ClosedBy { get; init; }
+
+    public bool RiskScoreAvailable => RiskScores.Available(RiskScore, Verdict);
 
     /// <summary>The verdict changes when somebody adds evidence to a closed case.</summary>
     public ThreatVerdict? VerdictWhenClosed { get; init; }

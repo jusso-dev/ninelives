@@ -1,5 +1,14 @@
 # Verification evidence
 
+## Result coverage checks
+
+On 1 January 2027 we used the local Release build, SQLite, signed test users, dry-run chambers and synthetic data. The browser scenarios used Chromium. Service responses and the 201-chamber health count were simulated. The [report](/actions/reports), [System](/getting-started/operations#check-current-evidence), [earlier decision](/actions/investigation-cases#read-a-score-and-check-an-export) and [mailbox](/integrations/defender#read-search-coverage) screenshots show those scenarios.
+
+- **Risk.** Compared an unknown zero, positive evidence with an unknown verdict and a measured benign zero across JSON, queue CSV and HTML. Checked that an earlier decision with no usable risk shows that fact in the drawer.
+- **Reports.** Counted 0, 1, 10 and 11 eligible groups. Checked omitted groups on screen and in print media. A 201-case period returned 200 queue rows and 201 CSV rows. The interval error tests supplied totals of 50,001 to the limit check. The HTML test supplied 50,000 selected entries out of 50,001 matching, with 500 printed. These are boundary tests, not throughput measurements.
+- **Search.** Used a Microsoft stand-in for no eligible terms, denied requests, missing result lists, explicit empty results, unreadable rows and searches at and over the input and output limits. No tenant or live provider was contacted.
+- **Operations.** Compared a cached integrity check with a fresh backlog after a write, acknowledgement, rewind and invalid cursor. Used a local receiver to check interruption and resumption. Tested aged successes and failures, a failed manual check, disabled connections, empty sessions and a failed refresh. Destination ingestion, actual workspace termination and human screen-reader testing remain unverified.
+
 ## Test Round 19
 
 On 31 December 2026 we used local Release builds from tags `v1.2.15` and `v1.2.17`, file-backed SQLite, signed test identities, synthetic email, a clipboard stand-in and dry-run chambers. The shared Colima socket refused connections. We used an isolated, disposable local Colima profile for the published API images. The [1.2.17 release job](https://github.com/jusso-dev/ninelives/actions/runs/52923029662) also passed the hardened image smoke test, publication and attestation.

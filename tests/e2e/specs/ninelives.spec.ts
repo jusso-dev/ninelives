@@ -1174,7 +1174,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(drawer.getByTestId('defender-exposure')).toContainText('hxxps://invoice-update[.]example/login');
     await expect(drawer.getByTestId('defender-exposure')).toContainText('login[.]microsoftonline[.]com (shared platform)');
     await expect(page.locator('#exposureSummary')).toBeFocused();
-    await expect(page.locator('#exposureSummary')).toHaveText('1 device and 2 users had contact with these indicators in the last 30 days. 1 user only received an email.');
+    await expect(page.locator('#exposureSummary')).toHaveText('1 device and 2 users had contact with these indicators in the last 30 days. 1 user only received an email. Indicators not searched: 8.');
     await expect(drawer).toContainText('logo4[.]example and 2 more (found harmless)');
     await expect(drawer.getByText('cara@contoso.com')).toBeHidden();
     await drawer.getByRole('button', { name: 'Show All 4 Rows' }).click();
@@ -1187,7 +1187,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
       location: 'Inbox/folder', matchedBy: ['message'], isCertain: true, isInMailbox: true, ...more
     });
     const emailCopies = {
-      searchedAtUtc: new Date().toISOString(), searchedBy: 'response.admin@contoso.com', lookbackDays: 30, truncated: false,
+      searchedAtUtc: new Date().toISOString(), searchedBy: 'response.admin@contoso.com', lookbackDays: 30, truncated: false, termsOmitted: 0,
       copies: [
         copy('quarantined@contoso.com', { location: 'Quarantine', isInMailbox: false }),
         copy('ceo@contoso.com', { networkMessageId: 'n-2', subject: 'Minutes of our meeting', matchedBy: ['link'], isCertain: false }),
@@ -1240,7 +1240,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(removal).toContainText('One of them only looks similar');
     expect(moves).toHaveLength(0);
     await removal.getByTestId('email-remove-btn').click();
-    await expect(copies.locator('#emailCopiesSummary')).toHaveText('No certain copy is left in a mailbox. 12 emails were removed.');
+    await expect(copies.locator('#emailCopiesSummary')).toHaveText('No remaining confirmed copies in these results. 12 emails were removed.');
     expect(moves[0].copies).toHaveLength(12);
     expect(moves[0].reason).toBe('Confirmed phishing');
 
@@ -1739,7 +1739,7 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await expect(card.getByTestId('seen-before')).toHaveText('The same file is in another case: Suspicious file: invoice.html');
   });
 
-  test('Journey 16 — The Console Works With a Keyboard and a Screen Reader', async ({ page }, testInfo) => {
+  test('Journey 16 — Keyboard Navigation, Automated axe Checks and Dark Theme Contrast', async ({ page }, testInfo) => {
     // It checks every workspace twice, and waits for a warning. A busy machine needs more than a minute for that.
     test.slow();
     await loginViaSamlPost(page, E2E_BASE_URL, {
@@ -2178,6 +2178,118 @@ test.describe('NineLives Cyber SOAR — Full Enterprise E2E Browser Journeys', (
     await page.locator('#reportTo').fill('2026-11-30');
     await expect(csv).toHaveAttribute('href', /createdFrom=2026-11-01&createdBefore=2026-12-01/);
     await expect(csv).toBeVisible();
+  });
+
+  test('Coverage of ranked groups in the console and on paper', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'lead@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_VIEWER]
+    });
+    const outcomes = { truePositive: 0, falsePositive: 22, benignPositive: 0, undetermined: 0, open: 0 };
+    const names = ['Payment advice', 'Shared folder', 'Delivery update', 'Travel expenses', 'Updated terms',
+      'Meeting reminder', 'Quarterly briefing', 'New supplier', 'Security training', 'Office move'];
+    const groups = names.map(name => ({ name, received: 2, outcomes: { ...outcomes, falsePositive: 2 } }));
+    await page.route('**/api/v1/reports/period?*', route => route.fulfill({ json: {
+      received: 22, outcomes, days: [{ day: '2026-12-31', received: 22, truePositive: 0 }],
+      verdicts: [{ name: 'Suspicious', received: 22, outcomes }],
+      sources: [{ name: 'SampleUpload', received: 22, outcomes }], sourcesOmitted: 0,
+      rules: groups.map((g, i) => ({ ...g, name: `NL-MAIL-${String(i + 1).padStart(3, '0')}` })),
+      rulesOmitted: 3, falseAlarmRulesOmitted: 1, emails: groups, emailsOmitted: 1
+    } }));
+    await page.goto('/#reportsCard?period=own&from=2026-12-31&to=2026-12-31');
+    await expect(page.locator('#reportEmailsHeading')).toContainText('Top 10 (1 omitted)');
+    await expect(page.locator('#reportRulesHeading')).toContainText('Top 10 (1 omitted)');
+    await expect(page.locator('#reportSourcesHeading')).not.toContainText('omitted');
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#reportEmailsHeading')).toBeVisible();
+    await expect(page.locator('#reportRulesHeading')).toBeVisible();
+  });
+
+  test('Coverage of old successes, failed checks and active sessions', async ({ page }) => {
+    const old = new Date(Date.now() - 3 * 3600_000).toISOString();
+    const failed = new Date(Date.now() - 2 * 3600_000).toISOString();
+    await page.route('**/api/v1/system', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), connections: [
+        { name: 'Microsoft Teams', isEnabled: true, lastSuccessUtc: old, lastFailureUtc: failed },
+        { name: 'Microsoft Sentinel', isEnabled: false, lastSuccessUtc: old },
+        { name: 'Microsoft Defender', isEnabled: true, lastSuccessUtc: old },
+        { name: 'Cyberbro', isEnabled: true, lastFailureUtc: failed, problem: 'The service refused the request.' }
+      ] } });
+    });
+    await page.route('**/api/v1/system/check', route => route.fulfill({ json: [
+      { name: 'Microsoft Defender', problem: 'No answer in time.' }
+    ] }));
+    await page.route('**/healthz', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), activeChambers: 201 } });
+    });
+    let stale = false;
+    await page.route('**/api/v1/sessions', route => route.fulfill(stale ? { status: 503, json: { message: 'Try again' } } : { json: [] }));
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'admin@office.example', entraGroupGuids: [ENTRA_GROUPS.PLATFORM_ADMIN]
+    });
+    await openWorkspace(page, 'systemCard');
+    await expect(page.locator('#navChambersCount')).toHaveText('201');
+    const rows = page.locator('#connectionsBody tr');
+    await expect(rows.nth(0)).toContainText('Unknown');
+    await expect(rows.nth(0)).toContainText('Last failure');
+    await expect(rows.nth(1)).toContainText('Off');
+    await expect(rows.nth(2)).toContainText('Unknown');
+    await page.click('#checkConnectionsBtn');
+    await expect(rows.nth(2)).toContainText('Needs action');
+    await expect(rows.nth(2)).toContainText('No answer in time.');
+    await expect(rows.nth(3)).toContainText('Needs action');
+    await openWorkspace(page, 'rbacCard');
+    await expect(page.locator('#sessionsBody')).toContainText('No active sessions.');
+    stale = true;
+    await page.click('#refreshAllBtn');
+    await expect(page.locator('#sessionsNotice')).toContainText('What you see is from');
+  });
+
+  test('Coverage of unknown risk and incomplete Defender searches in the drawer', async ({ page }) => {
+    await loginViaSamlPost(page, E2E_BASE_URL, {
+      email: 'reviewer@office.example', entraGroupGuids: [ENTRA_GROUPS.SOC_ANALYST]
+    });
+    const headers = { 'X-Requested-With': 'NineLives' };
+    const response = await page.request.post('/api/v1/artifacts/analyze', {
+      headers, data: { fileName: 'coverage.dat', contentBase64: Buffer.alloc(512, 1).toString('base64'),
+        runCyberbroHashLookup: false, runPhishingInspection: false }
+    });
+    expect(response.status()).toBe(200);
+    const uploaded = await response.json();
+    expect(uploaded).toMatchObject({ verdict: 'Unknown', riskScore: 0, riskScoreAvailable: false, caseRiskScoreAvailable: false });
+    const { caseId } = uploaded;
+    const url = `/api/v1/cases/${caseId}`;
+    const closed = await page.request.patch(url, { headers, data: {
+      status: 'Closed', classification: 'Undetermined', comment: 'Unknown file type. Awaiting the original.'
+    } });
+    expect(closed.ok()).toBe(true);
+    expect((await closed.json()).resolution).toMatchObject({ verdict: 'Unknown', riskScore: 0, riskScoreAvailable: false });
+    expect((await page.request.patch(url, { headers, data: { status: 'Open' } })).ok()).toBe(true);
+    const csv = await (await page.request.get(`/api/v1/cases/export.csv?status=all&q=${caseId}`)).text();
+    expect(csv).toContain(',Unknown,,');
+    expect(csv.trimEnd()).toMatch(/,no$/);
+    const html = await (await page.request.get(`${url}/export/report`)).text();
+    expect(html).toContain('Unknown, risk unavailable');
+    expect(html).not.toContain('Unknown 0/100');
+
+    // Only the tenant results are simulated. Keep the actual file, risk and decision history.
+    const time = new Date().toISOString();
+    await page.route(`**${url}`, async route => {
+      const stored = await (await route.fetch()).json();
+      await route.fulfill({ json: {
+        ...stored,
+        exposure: { huntedAtUtc: time, huntedBy: 'lead@office.example', lookbackDays: 30, sightings: [],
+          notSearched: [{ defangedValue: 'shared[.]example', reason: 'shared platform' }] },
+        emailCopies: { searchedAtUtc: time, searchedBy: 'lead@office.example', lookbackDays: 30, copies: [], termsOmitted: 2 }
+      } });
+    });
+    await page.goto(`/cases/${caseId}`);
+    await expect(page.locator('#caseDrawerVerdict .risk-score')).toHaveAttribute('aria-label', 'Risk not known');
+    await expect(page.getByTestId('case-earlier-resolution')).toContainText('Unknown, risk unavailable');
+    await page.getByTestId('drawer-tab-response').click();
+    await expect(page.locator('#exposureSummary')).toContainText('indicators searched in the last 30 days. Indicators not searched: 1.');
+    await expect(page.locator('#emailCopiesSummary')).toContainText('terms searched in the last 30 days. Search terms omitted at the limit: 2.');
   });
 
   test('Quarterly report keeps second precision and all four tables on a short A4 printout', async ({ page }) => {

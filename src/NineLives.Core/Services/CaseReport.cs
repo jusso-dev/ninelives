@@ -10,7 +10,11 @@ namespace NineLives.Core.Services;
 /// <param name="Entry">The entry of the ledger for this report, with which a reader can ask whether it is the original.</param>
 /// <param name="Ledger">What the ledger has about the case, the oldest first.</param>
 /// <param name="ExternalContact">Optional team contact address shown on external reports (<c>notes=false</c>) instead of the exporting analyst's personal work email.</param>
-public sealed record CaseReportOrigin(string ExportedBy, AuditEntry Entry, string Version, string PortalUrl, IReadOnlyList<AuditEntry> Ledger, string? ExternalContact = null);
+public sealed record CaseReportOrigin(string ExportedBy, AuditEntry Entry, string Version, string PortalUrl, IReadOnlyList<AuditEntry> Ledger, string? ExternalContact = null)
+{
+    public long? LedgerTotal { get; init; }
+    public bool LedgerWithheld { get; init; }
+}
 
 /// <summary>
 /// A case as a document for people without access: managers, lawyers, customers, or a ticket. It is one HTML file without
@@ -51,6 +55,16 @@ public static class CaseReport
 
         WriteEmails(page, investigationCase, withNotes);
         WriteExplanation(page, investigationCase.Verdict, CaseExplainer.Explain(investigationCase, origin.Entry.TimestampUtc));
+        if (investigationCase.Exposure is null)
+        {
+            Paragraph(page, "No Defender contact search is recorded for this case.");
+        }
+
+        if (investigationCase.EmailCopies is null && investigationCase.ArtifactAnalyses.Any(a => a.Email is not null))
+        {
+            Paragraph(page, "No mailbox search is recorded for this email.");
+        }
+
         WriteExposure(page, investigationCase.Exposure);
         WriteCopies(page, investigationCase.EmailCopies, otherCampaignReports, hideStaff);
         WriteMeasures(page, investigationCase, withNotes, hideStaff, origin.Entry.TimestampUtc);
@@ -58,7 +72,7 @@ public static class CaseReport
         if (withNotes)
         {
             WriteTimeline(page, investigationCase);
-            WriteLedger(page, origin.Ledger);
+            WriteLedger(page, origin);
         }
 
         WriteOrigin(page, investigationCase, origin, withNotes);
@@ -76,7 +90,7 @@ public static class CaseReport
         WriteFacts(page,
         [
             ("Case", c.CaseId),
-            ("Automated verdict", $"{c.Verdict}, risk {c.RiskScore} of 100"),
+            ("Automated verdict", c.RiskScoreAvailable ? $"{c.Verdict}, risk {c.RiskScore} of 100" : $"{c.Verdict}, risk unavailable"),
             ("Severity", c.Severity),
             ("Source", c.Source switch
             {
@@ -95,7 +109,7 @@ public static class CaseReport
 
     private static string DescribeVerdictAtClose(CaseResolution res) =>
         res.Verdict is { } v
-            ? res.RiskScore is { } s ? $", automated verdict {v} {s.ToString(CultureInfo.InvariantCulture)}/100" : $", automated verdict {v}"
+            ? res.RiskScoreAvailable && res.RiskScore is { } s ? $", automated verdict {v} {s.ToString(CultureInfo.InvariantCulture)}/100" : $", automated verdict {v}, risk unavailable"
             : string.Empty;
 
     private static string Describe(CaseClassification classification) => classification switch
@@ -146,7 +160,8 @@ public static class CaseReport
 
         if (resolution.Verdict is { } then && (then != c.Verdict || resolution.RiskScore != c.RiskScore))
         {
-            Paragraph(page, $"The automated verdict was {then} at that time, with a risk of {resolution.RiskScore}. Evidence has been added since.");
+            var risk = resolution.RiskScoreAvailable ? $"risk {resolution.RiskScore}/100" : "risk unavailable";
+            Paragraph(page, $"The automated verdict was {then} at that time, {risk}. Evidence has been added since.");
         }
     }
 
@@ -221,7 +236,7 @@ public static class CaseReport
         }
 
         Heading(page, "Not checked");
-        WriteList(page, explanation.NotChecked, "Everything that belongs to the case was checked.");
+        WriteList(page, explanation.NotChecked, "No gaps recorded in these checks. Disabled or unrequested checks may be absent.");
     }
 
     private static void WriteExposure(StringBuilder page, DefenderExposure? exposure)
@@ -233,8 +248,13 @@ public static class CaseReport
 
         Heading(page, "Who had contact");
         Paragraph(page, exposure.ErrorMessage is not null ? "Microsoft Defender could not be searched completely, so this can be incomplete."
-            : exposure.Sightings.Count == 0 ? $"Microsoft Defender knows of nobody in the {exposure.LookbackDays} days before {Time(exposure.HuntedAtUtc)}."
+            : exposure.Sightings.Count == 0 ? $"No Defender matches for the indicators searched in the {exposure.LookbackDays} days before {Time(exposure.HuntedAtUtc)}."
             : $"According to Microsoft Defender, in the {exposure.LookbackDays} days before {Time(exposure.HuntedAtUtc)}{(exposure.Truncated ? ". There are more than are listed here" : string.Empty)}:");
+        if (exposure.NotSearched is { Count: > 0 })
+        {
+            Paragraph(page, $"Indicators not searched: {exposure.NotSearched.Count}.");
+        }
+
         if (exposure.Sightings.Count > 0)
         {
             WriteTable(page, ["How", "Person", "Device", "Indicator", "Last seen"],
@@ -363,7 +383,7 @@ public static class CaseReport
         if (c.ExtractedIocs.Count > 0)
         {
             Heading(page, "Indicators");
-            Paragraph(page, "Everything that was extracted, also what is harmless.");
+            Paragraph(page, "Extracted indicators, including those considered harmless.");
             WriteTable(page, ["Type", "Value"], c.ExtractedIocs.Select(i => (IReadOnlyList<string?>)[CaseExplainer.TypeName(i.Type), CaseExplainer.Defang(i.Value)]).ToList(), "indicators");
         }
     }
@@ -380,6 +400,7 @@ public static class CaseReport
 
     private static string InWords(string summary) => summary switch
     {
+        "Finished automated triage: Unknown, risk 0/100" => "Finished automated triage: Unknown, risk unavailable",
         "Closed as TruePositive" => "Closed as true positive",
         "Closed as BenignPositive" => "Closed as benign positive",
         "Closed as FalsePositive" => "Closed as false positive",
@@ -387,17 +408,32 @@ public static class CaseReport
         _ => summary
     };
 
-    private static void WriteLedger(StringBuilder page, IReadOnlyList<AuditEntry> entries)
+    private static void WriteLedger(StringBuilder page, CaseReportOrigin origin)
     {
         const int shownHash = 16;
+        if (origin.LedgerWithheld)
+        {
+            Paragraph(page, "Ledger entries excluded. The exporter did not have audit read permission.");
+            return;
+        }
+
+        var entries = origin.Ledger;
         if (entries.Count == 0)
         {
             return;
         }
 
         Heading(page, "Entries in the audit ledger");
+        var matching = origin.LedgerTotal ?? entries.Count;
+        var printed = Math.Min(MaxRows, entries.Count);
+        Paragraph(page, $"{matching} matching entries. Selected the latest {entries.Count}. Showing the first {printed} of those, oldest first.");
+        if (matching > printed)
+        {
+            Paragraph(page, $"{matching - printed} omitted. In Audit ledger, search for the case ID and export CSV in shorter date ranges until all entries are covered.");
+        }
+
         Paragraph(page, "Each entry of the ledger has the hash of the one before it, so that a later change to one of them can be found. The entries say who did what and when, and not whether the rest of the case is right.");
-        WriteTable(page, ["Number", "Time", "Who", "What", "Hash (beginning)"], entries.Select(e => (IReadOnlyList<string?>)
+        WriteTable(page, ["Number", "Time", "Who", "What", "Hash (beginning)"], entries.Take(printed).Select(e => (IReadOnlyList<string?>)
         [
             e.SequenceId.ToString(CultureInfo.InvariantCulture), Time(e.TimestampUtc), e.Actor,
             $"{e.Action}{(e.Outcome == "Success" ? string.Empty : $" ({e.Outcome})")}{(DescribeChange(e) is { Length: > 0 } change ? $"\n{change}" : string.Empty)}",
@@ -427,7 +463,7 @@ public static class CaseReport
             : origin.ExportedBy;
         if (!withNotes)
         {
-            Paragraph(page, $"The history of the case and the notes of the analysts are left out. Any earlier decisions before reopening and raw hidden HTML text from emails are also left out. To request the complete report, contact {contact} or the security team and cite case {c.CaseId} and audit ledger entry {origin.Entry.SequenceId.ToString(CultureInfo.InvariantCulture)}.");
+            Paragraph(page, $"The history of the case and the notes of the analysts are left out. The exporter chose to exclude history, including ledger entries. Any earlier decisions before reopening and raw hidden HTML text from emails are also left out. To request a report with history, contact {contact} or the security team and cite case {c.CaseId} and audit ledger entry {origin.Entry.SequenceId.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         Paragraph(page, "All times are in UTC. Addresses are written so that nobody opens them by accident: “hxxp” stands for “http”, “mailto[:]” for “mailto:”, and “[.]” for a dot.");

@@ -18,6 +18,37 @@ public sealed class PeriodReportTests
         Rules = rules
     };
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(10)]
+    [InlineData(11)]
+    public void GroupLimits_KeepTotalsAndCountOnlyEligibleRows(int count)
+    {
+        var cases = Enumerable.Range(0, count).SelectMany(i => new[] { "ana", "bo" }.Select(person =>
+            Case(1, CaseClassification.FalsePositive, title: $"Mail {i}", reporter: person, rules: $"R{i}", source: $"Source {i}"))).ToList();
+        var report = PeriodReport.Of(cases, Start, Start.AddDays(1));
+        Assert.Equal(count * 2, report.Received);
+        Assert.All(new[] { report.Rules, report.Sources, report.Emails }, rows => Assert.Equal(Math.Min(10, count), rows.Count));
+        Assert.All(new[] { report.SourcesOmitted, report.RulesOmitted, report.EmailsOmitted, report.FalseAlarmRulesOmitted },
+            omitted => Assert.Equal(Math.Max(0, count - 10), omitted));
+
+        var mixed = PeriodReport.Of([.. cases, Case(1, CaseClassification.TruePositive, rules: "Other")], Start, Start.AddDays(1));
+        Assert.Equal(Math.Max(0, count - 9), mixed.RulesOmitted);
+        Assert.Equal(report.FalseAlarmRulesOmitted, mixed.FalseAlarmRulesOmitted);
+    }
+
+    [Fact]
+    public void OversizedPeriod_NamesTheIntervalThatDidNotFit()
+    {
+        static string? Problem(int selected, int previous) =>
+            Api.Endpoints.NineLivesEndpoints.ReportLimitProblem(selected, Math.Min(selected, CaseQuery.MaxExport), previous, Math.Min(previous, CaseQuery.MaxExport));
+        Assert.Null(Problem(50_000, 50_000));
+        Assert.Contains("preceding comparison period", Problem(1, 50_001));
+        Assert.Contains("the selected period", Problem(50_001, 1));
+        Assert.Contains("each of", Problem(50_001, 50_001));
+    }
+
     [Fact]
     public void FastClosures_KeepSecondPrecisionUntilDisplay()
     {

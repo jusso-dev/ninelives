@@ -147,11 +147,19 @@ public static partial class NineLivesEndpoints
             AppendGauge(sb, "ninelives_unassigned_cases", "Cases that are neither closed nor assigned.", statistics.UnassignedCases);
             if (sentinelClient.CanShipAudit)
             {
-                var position = await store.GetAuditShippingPositionAsync(ct);
-                AppendGauge(sb, "ninelives_audit_unshipped_entries", "Audit entries Sentinel has not accepted yet.", Math.Max(0, verification.TotalEntries - position));
-                var oldest = (await store.GetAuditEntriesAsync(1, position, ct)).FirstOrDefault();
-                AppendGauge(sb, "ninelives_audit_unshipped_seconds", "How long the oldest of them has been waiting.",
-                    oldest is null ? 0 : (long)Math.Max(0, (DateTimeOffset.UtcNow - oldest.TimestampUtc).TotalSeconds));
+                var backlog = await store.GetAuditBacklogAsync(ct);
+                AppendGauge(sb, "ninelives_audit_backlog_available", "1 if the local ledger and shipping cursor could be reconciled.", backlog is null ? 0 : 1);
+                if (backlog is not null)
+                {
+                    AppendGauge(sb, "ninelives_audit_unshipped_entries", "Local audit entries waiting for acknowledgement.", backlog.Waiting);
+                    AppendGauge(sb, "ninelives_audit_unshipped_seconds", "Age of the oldest entry waiting for acknowledgement.",
+                        backlog.OldestUtc is { } oldest ? (long)Math.Max(0, (backlog.MeasuredUtc - oldest).TotalSeconds) : 0);
+                    AppendGauge(sb, "ninelives_audit_ledger_head", "Latest local ledger sequence at the backlog measurement.", backlog.Head);
+                    if (backlog.Acknowledged is { } acknowledged)
+                    {
+                        AppendGauge(sb, "ninelives_audit_acknowledged_sequence", "Last sequence acknowledged locally, if recorded.", acknowledged);
+                    }
+                }
             }
 
             if (samlOptions.Value is { Enabled: true } saml && IdpCertificates.LastExpiryUtc(saml.IdpSigningCertificatesPem) is { } expiry)

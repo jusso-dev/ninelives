@@ -83,7 +83,7 @@ public static class StixBundleBuilder
             json.WriteString("name", $"{investigationCase.CaseId}: {investigationCase.Title}");
             json.WriteString(
                 "description",
-                $"Verdict {investigationCase.Verdict}, risk {investigationCase.RiskScore}/100, source {investigationCase.Source}.");
+                $"Verdict {investigationCase.Verdict}, risk {RiskScores.Display(investigationCase.RiskScore, investigationCase.Verdict)}, source {investigationCase.Source}.");
             json.WriteString("published", modified);
             WriteStrings(json, "report_types", ["threat-report"]);
             WriteStrings(json, "object_refs", references.Count > 0 ? references : [IdentityId]);

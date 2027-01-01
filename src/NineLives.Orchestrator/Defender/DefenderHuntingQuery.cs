@@ -16,7 +16,7 @@ internal static class DefenderHuntingQuery
     private const string OverTheLimit = "more than one search can take";
     private const string OwnSite = "belongs to your organisation";
     public const int MaxRows = 200;
-    private const int MaxTermsPerKind = 100;
+    internal const int MaxTermsPerKind = 100;
 
     /// <summary>
     /// The indicators in the order in which they matter, and those to leave out because they are harmless and everybody has
@@ -177,11 +177,12 @@ internal static class DefenderHuntingQuery
     private static bool IsUsedByAll(string host, IIndicatorPolicy indicatorPolicy) => WellKnownDomains.IsUsedByMany(host) || indicatorPolicy.IsProtectedHost(host);
 
     internal static List<string> WebTerms(IReadOnlyList<ExtractedIoc> iocs, IIndicatorPolicy indicatorPolicy) =>
+        [.. AllWebTerms(iocs, indicatorPolicy).Take(MaxTermsPerKind)];
+
+    internal static IEnumerable<string> AllWebTerms(IReadOnlyList<ExtractedIoc> iocs, IIndicatorPolicy indicatorPolicy) =>
         iocs.Where(ioc => ioc.Type is IocType.Domain or IocType.Url).Select(ioc => ioc.Value.Trim())
             .Select(value => value.Contains("://", StringComparison.Ordinal) ? WebTerm(value, indicatorPolicy) : value.Length == 0 || IsUsedByAll(value, indicatorPolicy) ? null : value).OfType<string>()
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(MaxTermsPerKind)
-            .ToList();
+            .Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The host of a URL, which also finds other pages of the same campaign. On a shared platform such as SharePoint, and on

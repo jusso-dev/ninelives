@@ -13,6 +13,20 @@ How to run NineLives in production: sizing, monitoring, backup, upgrades and rec
 - [ ] Prometheus scrapes `/metrics` and the alerts below reach someone.
 - [ ] **System** in the console shows no setting to correct that you cannot explain, and **Check Connections** finds no problem.
 
+## Check current evidence
+
+1. As `PlatformAdmin`, open **System → Connections** (`admin:system`). Compare **Last success (UTC)** and **Last failure**. **Off** means disabled. **Unknown** includes no evidence, a success over an hour old or an expired outage without recovery. A recent success describes the last request. Another host can still be down. The system API exposes `hasUnresolvedOutage` alongside the two timestamps.
+2. Use **Check Connections**. **Needs action** means the service or check reported a problem. Correct the reported cause and repeat the check. The manual result in this tab expires after an hour and is superseded by newer evidence. Teams uses **Send Test Message** separately. Verify receipt with the destination. If a refresh fails, read the warning and the last successful refresh time before relying on old rows.
+3. In **Access control → Signed in** (`admin:rbac_read`), **No active sessions** covers only unexpired, unrevoked sessions returned by the current read. For earlier sign-ins consult the ledger. The Chambers navigation count comes from the authenticated health response, including terminating sessions. A dash means the count could not be read. The overview marks a potentially capped running list with `+`.
+
+![System connections with dated evidence, disabled services and unsuccessful checks](/screenshots/28-connection-evidence.png)
+
+### Reconcile the local Sentinel backlog
+
+Open **System → Settings in force → Copy of the ledger in Sentinel**. Shipping is **Off** unless `SENTINEL_ENABLED=true` (default `false`), `SENTINEL_DCE_ENDPOINT` and `SENTINEL_DCR_IMMUTABLE_ID` are set (both empty by default), and `SENTINEL_AUDIT_STREAM_NAME` is set (default `Custom-NineLivesAudit_CL`).
+
+Read the UTC measurement time, ledger head, last acknowledged sequence, waiting count and oldest waiting time together. No recorded acknowledgement means all local rows are pending. A missing or inconsistent measurement is **Unknown**. Check storage, logs and ledger integrity before acting. An unreadable cursor or a position beyond the ledger head stops shipping and triggers retries. Compare the ledger with the destination before restoring a consistent backup. A restored or missing cursor can cause replay. Compare the last known sequence and hashes with the destination, check for duplicates and gaps and investigate missing entries. Zero waiting measures the local queue only. Confirm searchability and retention in Sentinel separately.
+
 ## Sizing and limits
 
 - **Run one instance.** Sessions in progress, replay protection and the SQLite database belong to one process. Two instances on one database are not supported. For a standby, [restore a backup on a second host](#on-another-host).
@@ -126,7 +140,9 @@ An API key with `audit:read` works too, but it can also read every case and the 
 | `ninelives_storage_free_bytes` | `< 2e9` | The disk with the database will soon be full. `ninelives_database_bytes` says how much of it is the database. |
 | `ninelives_connection_failing` | `== 1` for 15 minutes | The last request to the service in the label `connection` failed. **System** in the console says why, for example that a client secret has expired. |
 | `ninelives_newest_case_timestamp_seconds` | `time() -` it is more than 3 days, or what is unusual for you | The playbook or script in the label `source` brings nothing of this `kind` in any more, which is `SampleUpload` for reported emails and `MicrosoftSentinel` for incidents, for example because somebody has switched the Logic App off or its API key is wrong. Without this, it looks like a quiet week. **System** says it, too. A source has this metric from its first case on, so ask with `absent()` as well, and write the rule once for each `kind` that you expect. |
-| `ninelives_audit_unshipped_seconds` | `> 3600` | Sentinel has accepted no audit entry for an hour. The log says why, for example that the secret of the app registration has expired. Present only when shipping is configured, and `ninelives_audit_unshipped_entries` counts what is waiting. |
+| `ninelives_audit_backlog_available` | `== 0` | The local head and cursor could not be reconciled. Pending count and age are omitted. When shipping is off, backlog gauges are absent. |
+| `ninelives_audit_ledger_head` | Compare with `ninelives_audit_acknowledged_sequence` | The latter is absent until a cursor is recorded. Check `ninelives_audit_unshipped_entries` alongside the age. |
+| `ninelives_audit_unshipped_seconds` | `> 3600` | The oldest entry awaiting acknowledgement is over an hour old. The log says why, for example that the secret of the app registration has expired. Present only when shipping is configured, and `ninelives_audit_unshipped_entries` counts what is waiting. |
 | `ninelives_saml_certificate_days_left` | `< 30` | The identity provider will soon sign with another certificate. [Add it](/integrations/saml-entra-id#_4-zero-downtime-signing-certificate-rotation) before that, or nobody can sign in. |
 | `ninelives_terminating_chambers` | `> 0` for 10 minutes | A browser session could not be confirmed destroyed. Check the Kasm host. |
 | `ninelives_unassigned_cases` | Above your team's normal level | Cases are waiting for an owner. |

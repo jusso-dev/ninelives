@@ -27,7 +27,7 @@ public sealed class CaseReportTests
             [
                 "A picture could not be read, so a link may have been missed. (2 times)",
                 "Threat intelligence: no answer from AbuseIPDB.",
-                "Threat intelligence: 1 indicator not looked up.",
+                "Threat intelligence: 1 indicator omitted or unanswered.",
                 "1 of 3 links were not opened.",
                 "1 link did not answer, so the page itself was not seen.",
                 "hxxps://a[.]example/: It leads to another page. This was not followed.",
@@ -90,7 +90,7 @@ public sealed class CaseReportTests
 
         Assert.All(
             [
-                "True positive: the threat was real.", "Two people reset their password.", "The automated verdict was Unknown at that time, with a risk of 0.",
+                "True positive: the threat was real.", "Two people reset their password.", "The automated verdict was Unknown at that time, risk unavailable.",
                 "ana@contoso.com", "PC-7", "garden-club[.]example is blocked in Microsoft Defender from 2026-12-01 08:00 until 2026-12-31 08:00, by root@contoso.com.",
                 "Called Ana.", new string('a', 64), "2026-12-01 09:00", "4711, abcdef", "https://soar.example.com/cases/CASE-20261201-0000ABCD"
             ],
@@ -289,7 +289,7 @@ public sealed class CaseReportTests
 
         Assert.All(
             [
-                "3 copies in 3 mailboxes in the last 30 days. NineLives asked Defender to remove 1 email. Searched on 2026-12-01 11:00", "Removed on 2026-12-01 09:00 by root@contoso.com",
+                "3 copies in 3 mailboxes in the last 30 days. Search term coverage was not recorded. NineLives asked Defender to remove 1 email. Searched on 2026-12-01 11:00", "Removed on 2026-12-01 09:00 by root@contoso.com",
                 "Put back on 2026-12-01 10:00 by eve@contoso.com", "Your &lt;b&gt;invoice", "Defender was asked to take 1 email out of the mailboxes, last on 2026-12-01 09:00. It can be restored."
             ],
             text => Assert.Contains(text, report, StringComparison.Ordinal));
@@ -383,6 +383,30 @@ public sealed class CaseReportTests
         investigationCase, new CaseReportOrigin("ana@contoso.com", Exported, "1.1.0", "https://soar.example.com", ledger), withNotes));
 
     /// <summary>The entries are the only part that a reader can check against something.</summary>
+    [Fact]
+    public void Report_SeparatesSelectionPrintingAndPermissions()
+    {
+        var origin = new CaseReportOrigin("ana@example.org", Exported, "test", "", Enumerable.Repeat(Exported, 50_000).ToArray()) { LedgerTotal = 50_001 };
+        var item = NewCase() with
+        {
+            Exposure = new DefenderExposure(Created, "ana", 30, 0, 0, false, [], NotSearched: [new("shared", "shared platform")]),
+            Activity = [new CaseActivity(Created, "ana", "Finished automated triage: Unknown, risk 0/100")]
+        };
+        var text = Encoding.UTF8.GetString(CaseReport.Write(item, origin));
+        Assert.Contains("50001 matching entries. Selected the latest 50000. Showing the first 500", text);
+        Assert.Contains("49501 omitted", text);
+        Assert.Contains("No Defender matches for the indicators searched", text);
+        Assert.Contains("Indicators not searched: 1", text);
+        Assert.Contains("Finished automated triage: Unknown, risk unavailable", text);
+        Assert.DoesNotContain("Unknown, risk 0/100", text);
+        var withheld = Encoding.UTF8.GetString(CaseReport.Write(item, origin with { LedgerWithheld = true }));
+        Assert.Contains("did not have audit read permission", withheld);
+        Assert.DoesNotContain("50001 matching", withheld);
+        var external = Encoding.UTF8.GetString(CaseReport.Write(item, origin, withNotes: false));
+        Assert.Contains("chose to exclude history", external);
+        Assert.DoesNotContain("50001 matching", external);
+    }
+
     [Fact]
     public void Report_ListsWhatTheLedgerHasAboutTheCase()
     {

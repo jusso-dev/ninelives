@@ -245,16 +245,16 @@ public static partial class NineLivesEndpoints
             [
                 "Case", "Title", "Source", "Sentinel incident", "Severity", "Status", "Verdict", "Risk score", "Classification", "Assigned to", "Created by",
                 "Created (UTC)", "Last change (UTC)", "Closed (UTC)", "Closed by", "Verdict when closed", "Hours until closed", "Last note", "Reported by", "Message of the reporter",
-                "First look (UTC)", "Hours until first look", "First closed (UTC)", "First closed by", "First classification", "Times reopened", "Rules"
+                "First look (UTC)", "Hours until first look", "First closed (UTC)", "First closed by", "First classification", "Times reopened", "Rules", "Risk score available"
             ];
             static string? Defang(string? value) => string.IsNullOrEmpty(value) ? value : CaseExplainer.DefangText(value);
             return Results.File(
                 CsvTable.Write(found.Cases.Select(c => (IReadOnlyList<string?>)
                 [
                     c.CaseId, Defang(c.Title), c.Source, c.SentinelIncidentNumber?.ToString(CultureInfo.InvariantCulture), c.Severity, c.Status.ToString(), c.Verdict.ToString(),
-                    c.RiskScore.ToString(CultureInfo.InvariantCulture), c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy, c.VerdictWhenClosed?.ToString(),
+                    c.RiskScoreAvailable ? c.RiskScore.ToString(CultureInfo.InvariantCulture) : null, c.Classification?.ToString(), c.AssignedTo, c.CreatedBy, Time(c.CreatedAtUtc), Time(c.UpdatedAtUtc), Time(c.ClosedAtUtc), c.ClosedBy, c.VerdictWhenClosed?.ToString(),
                     Hours(c.CreatedAtUtc, c.FirstClosedAtUtc), Defang(c.LastNote), c.IsReporterConfirmed is false ? $"{Defang(c.ReportedBy)}{StaticArtifactAnalyzer.NotConfirmed}" : Defang(c.ReportedBy), Defang(c.ReporterMessage),
-                    Time(c.FirstLookUtc), Hours(c.CreatedAtUtc, c.FirstLookUtc), Time(c.FirstClosedAtUtc), c.FirstClosedBy, c.FirstClassification?.ToString(), c.ReopenCount?.ToString(CultureInfo.InvariantCulture), c.Rules
+                    Time(c.FirstLookUtc), Hours(c.CreatedAtUtc, c.FirstLookUtc), Time(c.FirstClosedAtUtc), c.FirstClosedBy, c.FirstClassification?.ToString(), c.ReopenCount?.ToString(CultureInfo.InvariantCulture), c.Rules, c.RiskScoreAvailable ? "yes" : "no"
                 ]).Prepend(headings)),
                 "text/csv; charset=utf-8",
                 $"ninelives-cases-{DateTimeOffset.UtcNow:yyyyMMdd-HHmm}.csv");
@@ -612,13 +612,20 @@ public static partial class NineLivesEndpoints
             var entry = await store.AppendAuditAsync(new LedgerEntry(
                 AuditActor.From(principal!, http.GetClientIp()), "case.export.report", "InvestigationCase", caseId, "Success",
                 new() { ["verdict"] = found.Verdict.ToString(), ["status"] = found.Status.ToString(), ["activityCount"] = (found.Activity?.Count ?? 0).ToString(CultureInfo.InvariantCulture), ["notes"] = notes is false ? "left out" : "included" }));
-            var ledger = notes is not false && principal!.HasPermission(NineLivesPermissions.AuditRead) ? (await store.SearchAuditAsync(new AuditQuery(CaseId: caseId, IsExport: true), ct)).Entries.Reverse().ToList() : [];
+            var mayReadLedger = principal!.HasPermission(NineLivesPermissions.AuditRead);
+            var (ledger, matching) = notes is not false && mayReadLedger
+                ? await store.SearchAuditAsync(new AuditQuery(CaseId: caseId, IsExport: true), ct)
+                : (Array.Empty<AuditEntry>(), 0L);
             var otherCampaignReports = !string.IsNullOrWhiteSpace(found.CampaignKey)
                 ? await store.CountCampaignSiblingsAsync(found.CampaignKey, found.CaseId, ct)
                 : 0;
             http.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
             return Results.File(
-                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl, ledger, securityOptions.Value.ExternalReportContact), withNotes: notes is not false, otherCampaignReports: otherCampaignReports),
+                CaseReport.Write(found, new CaseReportOrigin(principal!.Email, entry, BuildInfo.Version, sentinelOptions.Value.PublicPortalBaseUrl, ledger.Reverse().ToList(), securityOptions.Value.ExternalReportContact)
+                {
+                    LedgerTotal = matching,
+                    LedgerWithheld = !mayReadLedger
+                }, withNotes: notes is not false, otherCampaignReports: otherCampaignReports),
                 "text/html; charset=utf-8",
                 $"{found.CaseId}-report.html");
         }).RequirePermission(NineLivesPermissions.CasesRead);

@@ -64,11 +64,20 @@ Open a case, choose **Response**, then **Search Defender** (`defender:hunt`). Ni
 
 Incidents ingested from Sentinel are searched automatically, and the incident comment states how many devices and users had contact, because they opened a link, connected or have the file, and how many only received an email.
 
-::: warning "No matches found" is not proof of safety
-Only the Defender products your tenant is licensed for can be searched. Your own domains and shared platforms such as `sharepoint.com` are searched by full URL, never by domain, because every user would match. As soon as a case has something suspicious, pages found harmless on these sites are left out, and so are harmless pictures, because signatures have both. Everything else is searched, also what looks harmless, because a phishing page can show something else to a scanner. The result lists anything that was not searched.
+::: warning A search with zero results does not establish safety
+Only the Defender products your tenant is licensed for can be searched. Your own domains and shared platforms such as `sharepoint.com` are searched by full URL, never by domain, because every user would match. As soon as a case has something suspicious, pages found harmless on these sites are left out, and so are harmless pictures, because signatures have both. Check the skipped indicators and reasons in **Response**. A match count applies only to the terms searched and the data available in that time window.
 :::
 
-## 4. Find every copy of an email
+### Read search coverage
+
+1. In **Response**, use **Search Defender** for contacts or **Search Mailboxes** for email copies. Both require `defender:hunt`. Defender is off by default (`DEFENDER_ENABLED=false`). The lookback defaults to 30 days (`DEFENDER_HUNT_LOOKBACK_DAYS`, limited to 1–30).
+2. Check the time and scope next to the result. A missing search, refusal or absent result list gives no reliable answer. Mailbox rows missing identifiers are counted separately. Usable rows remain visible. If none are usable, the search outcome is unknown. Only an explicit empty result list counts as a successful zero. Check licensing, permissions and service status before retrying. A failed mailbox refresh may still list earlier copies. Review the warning before acting.
+3. Check the input limits. Each search uses up to 100 terms per kind. The mailbox query counts extra message IDs, sender and subject pairs, malicious hashes, suspicious hashes and web terms separately from missing or incomplete identifiers. Older mailbox searches have no saved term count. Run a new search to measure it.
+4. Check the row limits separately. The hunt retains 200 sightings and the mailbox search retains 500 results. An earlier removal may remain visible for recovery. If a limit was reached, investigate omitted terms or narrower time ranges in Defender before drawing a conclusion. Repeating the same query does not raise a limit.
+
+![Mailbox search with no returned copies and two omitted search terms](/screenshots/30-search-coverage.png)
+
+## 4. Find copies of an email
 
 One person reports a phishing email, and others have it in their mailbox, too. **Search Mailboxes** (`defender:hunt`) finds them through the advanced hunting tables of Defender for Office 365, `EmailEvents`, `EmailAttachmentInfo` and `EmailUrlInfo`. They need Plan 2, which is a part of Microsoft 365 E5. The search only reads and needs no other permission than the one for hunting.
 

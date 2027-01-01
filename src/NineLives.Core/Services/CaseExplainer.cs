@@ -111,7 +111,7 @@ public static partial class CaseExplainer
 
                 if (report.SkippedIndicatorCount > 0)
                 {
-                    gaps.Add($"Threat intelligence: {Count(report.SkippedIndicatorCount, "indicator")} not looked up.");
+                    gaps.Add($"Threat intelligence: {Count(report.SkippedIndicatorCount, "indicator")} omitted or unanswered.");
                 }
 
                 break;

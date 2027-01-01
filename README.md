@@ -13,14 +13,14 @@
 [![.NET 11 Native AOT](https://img.shields.io/badge/.NET_11-Native_AOT-101F38)](https://dotnet.microsoft.com/)
 [![Licence: MIT](https://img.shields.io/badge/Licence-MIT-101F38)](./LICENSE)
 
-Somebody reports a suspicious email. NineLives reads it, its attachments and its links, says whether it is malicious and why, and names what it could not check. A page that nobody should open on their own computer opens in a disposable browser, which is destroyed after use.
+When someone reports a suspicious email, NineLives inspects the message, supported attachments and selected links. Analysts see a verdict, the evidence behind it and recorded gaps. They can open a page in a separate browser and request that the session be destroyed after use.
 
 | | |
 | :--- | :--- |
 | **Triage** | Reported emails, files, links and text become cases, with a verdict, the reasons for it, and the MITRE ATT&CK techniques behind it. Incidents from Sentinel arrive on their own. |
-| **Isolation** | Firefox, Chromium or Tor Browser in [Kasm Workspaces](https://www.kasmweb.com/), with a time limit, one-click destruction, and a quarantine that keeps a session for an investigation. |
-| **Response** | Findings go back to the Sentinel incident. Defender shows who already met an indicator or got the same email, and blocks it on the devices that it manages. |
-| **Evidence** | Every sign-in, change and chamber, and every report or table that somebody saves, is in a hash-chained ledger that can be checked without NineLives. Each case can be exported as a report, as STIX 2.1 or as JSON. |
+| **Isolation** | Firefox, Chromium or Tor Browser in [Kasm Workspaces](https://www.kasmweb.com/), with a time limit and quarantine. NineLives requests teardown and retries known failures with a workspace ID. Confirm uncertain outcomes on the Kasm host. |
+| **Response** | Configured integrations can send findings to Sentinel, search licensed Defender data for selected indicators and email copies, and request blocks on managed devices. Check the search limits and the response from Microsoft. |
+| **Evidence** | A verifiable hash chain records successful sign-ins, case changes, chamber operations and server-side export requests. Repeated refusals are sampled. Case reads, local printing and receipt of a download are outside that record. Cases can be exported as HTML, STIX 2.1 or JSON. |
 
 **What it is not:** NineLives reads files and never runs them, so it does not replace a sandbox that shows what a program does. A chamber is a browser for links. There is one server with one database, and no cluster. For a company, the browsers need a [paid licence of Kasm](#status-and-help).
 
@@ -55,18 +55,18 @@ One program with a SQLite database, Caddy in front, Cyberbro for threat intellig
 | | |
 | :--- | :--- |
 | **Emails and files** | Reads them without running anything: attachments in archives and disk images, Office, PDF, OneNote, shortcuts, scripts, QR codes, and the original of a forwarded or reported email. Each verdict has its reasons, and a list of what could not be checked. |
-| **Links** | Opened from the server, with every redirect, the certificate and the page. Private addresses are refused. |
+| **Links** | The server checks eligible links and follows permitted redirects. It refuses private addresses. Review skipped links, early stops and any missing page or certificate evidence. |
 | **Threat intelligence** | [Cyberbro](https://github.com/stanfrbd/cyberbro) asks VirusTotal, AbuseIPDB, ThreatFox, Google Safe Browsing and others, with your keys |
-| **Disposable browsers** | Firefox, Chromium or Tor Browser in Kasm, with a time limit, a quarantine, and a record of who has opened what |
+| **Disposable browsers** | Kasm sessions record the initial target and who was issued access. Later browsing and destinations are outside the NineLives ledger. |
 | **Teamwork** | A queue with owners, grouped identical campaign reports, shared handover notes, conflicts that nobody overlooks, reports of the same email closed together with individual drafted answers per reporter, and figures for a month |
 | **Microsoft Sentinel** | Three playbooks for incidents, alerts and [emails that people report in Outlook](./docs-site/integrations/sentinel-soar.md). Comments, indicators and a copy of the ledger go back. |
 | **Microsoft Defender** | Who has met an indicator or got the same email, blocks on devices that Defender for Endpoint manages, and removing emails. [Each needs a permission of its own.](./docs-site/integrations/defender.md) |
 | **Microsoft Teams** | [A message](./docs-site/integrations/teams.md) about a dangerous case that nobody has yet |
 | **Sign-in** | SAML 2.0 with Entra ID or another provider, and five roles |
-| **Audit ledger** | Every sign-in, change, export and chamber, each entry with the hash of the one before. It can be checked without NineLives. |
+| **Audit ledger** | Each entry includes the previous hash. See [which operations are recorded and sampled](./SECURITY.md#what-protects-what) before using it as evidence. |
 | **Exports** | A case as a report, STIX 2.1 or JSON, the queue as CSV, the ledger as CSV or CEF |
 
-The console works with a keyboard and a screen reader (checked against WCAG 2.2 AA in CI), from a phone on, in light and dark, and loads nothing from other servers.
+CI exercises keyboard navigation and automated axe checks on the overview, case drawer, queue and other console views. The dark theme gets a contrast check. Human screen-reader testing and a complete WCAG 2.2 AA assessment are still outstanding.
 
 ## Status and help
 

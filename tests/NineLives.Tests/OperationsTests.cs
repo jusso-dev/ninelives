@@ -106,6 +106,18 @@ public sealed class OperationsTests : IDisposable
     }
 
     [Fact]
+    public async Task AuditBacklog_MissingCursorStartsAtZeroButAnUnreadableCursorDoesNotReplay()
+    {
+        using var database = new SharedMemoryDatabase();
+        using var store = OpenStore(database.Name);
+        await AppendAsync(store, 2);
+        Assert.Equal(0, await store.GetAuditShippingPositionAsync());
+        Execute(database.Name, "INSERT INTO audit_shipping(id, last_sequence_id) VALUES(1, 'unavailable');");
+        Assert.Null(await store.GetAuditBacklogAsync());
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.GetAuditShippingPositionAsync());
+    }
+
+    [Fact]
     public async Task Shipping_SendsEveryEntryOnceAndResumesAfterAnOutage()
     {
         var azure = new FakeAzure();
@@ -1009,6 +1021,13 @@ public sealed class OperationsTests : IDisposable
         Assert.Contains("ninelives_active_cases 2\n", metrics.ReplaceLineEndings("\n"));
         Assert.Contains("ninelives_unassigned_cases 1\n", metrics.ReplaceLineEndings("\n"));
         Assert.Contains("ninelives_terminating_chambers 0\n", metrics.ReplaceLineEndings("\n"));
+        Assert.Contains("ninelives_audit_backlog_available 1", metrics);
+        var system = await client.GetFromJsonAsync("/api/v1/system", NineLivesJsonContext.Default.SystemStatusResponse);
+        Assert.True(system!.AuditShippingEnabled);
+        Assert.NotNull(system.AuditBacklog);
+        Assert.True(system.AuditBacklog.Waiting > 0);
+        Assert.Equal(system.AuditBacklog.Head, system.AuditBacklog.Waiting);
+        Assert.Null(system.AuditBacklog.Acknowledged);
         Assert.Matches(@"ninelives_audit_unshipped_entries [1-9]", metrics);
         Assert.Matches(@"(?m)^ninelives_audit_unshipped_seconds [0-9]+\r?$", metrics);
         Assert.Contains("ninelives_saml_certificate_days_left 89\n", metrics.ReplaceLineEndings("\n"));

@@ -94,6 +94,10 @@ public sealed class ConnectionTests
         // An outage that nobody has met again does not count for ever, but a permission does not come back by itself
         clock.Now += TimeSpan.FromHours(2);
         Assert.Equal(("refused", null), (monitor.Get(ConnectionMonitor.Defender).Problem, monitor.Get(ConnectionMonitor.Cyberbro).Problem));
+        monitor.Succeeded(ConnectionMonitor.Cyberbro, "other");
+        Assert.True(monitor.Get(ConnectionMonitor.Cyberbro).HasUnresolvedOutage);
+        monitor.Succeeded(ConnectionMonitor.Cyberbro, "cyberbro");
+        Assert.False(monitor.Get(ConnectionMonitor.Cyberbro).HasUnresolvedOutage);
         monitor.Succeeded(ConnectionMonitor.Defender, "api.test");
         Assert.Null(monitor.Get(ConnectionMonitor.Defender).Problem);
     }

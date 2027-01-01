@@ -127,6 +127,9 @@ public interface IAuditAndCaseStore
     /// </summary>
     Task<StorageHealth> GetStorageHealthAsync(TimeSpan maxAge, CancellationToken ct = default);
 
+    /// <summary>Null if the local ledger and cursor cannot be reconciled.</summary>
+    Task<AuditBacklog?> GetAuditBacklogAsync(CancellationToken ct = default);
+
     /// <summary>The last audit entry that Sentinel has accepted, or zero.</summary>
     Task<long> GetAuditShippingPositionAsync(CancellationToken ct = default);
     Task SetAuditShippingPositionAsync(long sequenceId, CancellationToken ct = default);

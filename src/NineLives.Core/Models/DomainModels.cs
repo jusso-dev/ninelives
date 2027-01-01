@@ -229,6 +229,16 @@ public static class NineLivesRbacPolicy
     public static IReadOnlyList<RbacRoleDefinition> GetRoleDefinitions() => RoleDefinitions;
 }
 
+public static class RiskScores
+{
+    public static string Display(int score, ThreatVerdict verdict) =>
+        Available(score, verdict) ? $"{score}/100" : "unavailable";
+
+    // Older cases use zero as a placeholder when no verdict could be reached.
+    public static bool Available(int? score, ThreatVerdict? verdict) =>
+        score is > 0 || (score is 0 && verdict is not null and not ThreatVerdict.Unknown);
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<ThreatVerdict>))]
 public enum ThreatVerdict
 {
@@ -302,7 +312,10 @@ public sealed record PhishingInspectionResult(
     ThreatVerdict Verdict,
     DateTimeOffset InspectedAtUtc,
     string? BlockedReason = null,
-    StaticArtifactAnalysisResult? Download = null);
+    StaticArtifactAnalysisResult? Download = null)
+{
+    public bool RiskScoreAvailable => RiskScores.Available(RiskScore, Verdict);
+}
 
 public sealed record YaraRuleMatch(
     string RuleId,
@@ -332,6 +345,8 @@ public sealed record StaticArtifactAnalysisResult(
     string? CaseId = null,
     IReadOnlyList<RiskReason>? Reasons = null)
 {
+    public bool RiskScoreAvailable => RiskScores.Available(RiskScore, Verdict);
+
     /// <summary>What the QR codes in a picture, a page or a PDF file say.</summary>
     public IReadOnlyList<string>? QrCodes { get; init; }
 
@@ -339,6 +354,8 @@ public sealed record StaticArtifactAnalysisResult(
     public ThreatVerdict? CaseVerdict { get; init; }
 
     public int? CaseRiskScore { get; init; }
+
+    public bool CaseRiskScoreAvailable => RiskScores.Available(CaseRiskScore, CaseVerdict);
 
     /// <summary>What speaks against the whole case and what nobody has checked, in plain words. Only in the answer to an upload.</summary>
     public CaseExplanation? Explanation { get; init; }
@@ -577,6 +594,8 @@ public sealed record InvestigationCase(
     IReadOnlyList<CaseActivity>? Activity = null,
     DateTimeOffset? TriagedAtUtc = null)
 {
+    public bool RiskScoreAvailable => RiskScores.Available(RiskScore, Verdict);
+
     /// <summary>Who has sent the email in as a report. Null for a case that came in another way.</summary>
     public CaseReporter? Reporter { get; init; }
 
@@ -957,6 +976,12 @@ public sealed record EmailCopies(
     string? ErrorMessage = null,
     IReadOnlyList<DefenderSkippedIndicator>? NotSearched = null)
 {
+    /// <summary>Search terms beyond the per-kind limit. Older searches did not record this count.</summary>
+    public int? TermsOmitted { get; init; }
+
+    /// <summary>Rows within the result limit missing a message ID or recipient.</summary>
+    public int UnreadableRows { get; init; }
+
     /// <summary>The page of the Defender portal that shows what became of the last request to remove or return emails.</summary>
     public string? TrackingUrl { get; init; }
 
@@ -975,12 +1000,43 @@ public sealed record EmailCopies(
         }
         else if (delivered.Count == 0)
         {
-            sentences.Add($"No certain copy was found in a mailbox in the last {LookbackDays} days.");
+            sentences.Add($"No certain copy in the Defender results for the terms searched over {LookbackDays} days.");
         }
         else
         {
             var mailboxes = delivered.Select(c => c.Recipient).Distinct(StringComparer.OrdinalIgnoreCase).Count();
             sentences.Add($"{(Truncated ? "At least " : string.Empty)}{Count(delivered.Count, "copy", "copies")} in {Count(mailboxes, "mailbox", "mailboxes")} in the last {LookbackDays} days.");
+        }
+
+        if (ErrorMessage is not null && Copies.Count > 0)
+        {
+            sentences.Add("Listed copies are from an earlier search.");
+        }
+        else if (ErrorMessage is null)
+        {
+            if (UnreadableRows > 0)
+            {
+                sentences.Add($"Mailbox rows missing identifiers: {UnreadableRows}.");
+            }
+
+            if (TermsOmitted is null)
+            {
+                sentences.Add("Search term coverage was not recorded.");
+            }
+            else if (TermsOmitted > 0)
+            {
+                sentences.Add($"Search terms omitted at the limit: {TermsOmitted}.");
+            }
+
+            if (NotSearched is { Count: > 0 })
+            {
+                sentences.Add($"Search limitations: {NotSearched.Count}.");
+            }
+
+            if (Truncated)
+            {
+                sentences.Add("Defender results were cut short.");
+            }
         }
 
         var removed = Copies.Where(c => c.IsRemoved).ToList();
@@ -1099,6 +1155,8 @@ public sealed record StoreStatistics(
 /// <param name="Problem">Why the last request failed. Null after one that was answered.</param>
 public sealed record ConnectionState(string Name, DateTimeOffset? LastSuccessUtc, DateTimeOffset? LastFailureUtc, string? Problem)
 {
+    public bool HasUnresolvedOutage { get; init; }
+
     /// <summary>False when the settings leave it out.</summary>
     public bool IsEnabled { get; init; } = true;
 }
@@ -1170,6 +1228,9 @@ public sealed record AuditEntry(
 
 /// <summary>The last entry of a chain that has already been verified, from which verification can continue.</summary>
 public sealed record AuditChainPosition(long SequenceId, string EntryHash);
+
+/// <summary>One read of the local ledger and shipping cursor. Null means no acknowledgement is recorded.</summary>
+public sealed record AuditBacklog(long Head, long? Acknowledged, long Waiting, DateTimeOffset? OldestUtc, DateTimeOffset MeasuredUtc);
 
 /// <param name="Shipped">Entries accepted by this run, which can be more than zero even when a later batch failed.</param>
 public sealed record AuditShippingResult(bool Succeeded, long Shipped);
