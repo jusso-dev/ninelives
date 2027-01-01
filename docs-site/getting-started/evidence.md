@@ -4,7 +4,7 @@
 
 On 2 January 2027 AEDT we reproduced the [failed queue check](https://github.com/jusso-dev/ninelives/actions/runs/53194313032) locally. Searching for incident number `4242` also found a closed case whose random ID contained those digits. Both matches were correct. The test now sets seven distinct IDs that exclude the incident number and still checks for exactly one match by number and by full ID.
 
-We also changed the synthetic employee identifier in the redaction test to `EMP-44912`. The prefix keeps the search and JSON checks independent of unrelated numbers in IDs and timestamps. Both focused tests passed. Queue search and redaction behaviour are unchanged. No operator action is needed.
+The synthetic email contains `EMP-ZQ44912`. We search for `ZQ44912` before redaction and check that it disappears from both the case JSON and queue search afterwards. This catches a leftover identifier even if the prefix disappears. The letters `ZQ` cannot occur in hexadecimal case IDs or timestamps. Both focused tests passed. Queue search and redaction behaviour are unchanged. No operator action is needed.
 
 ## Changing accounts in another tab
 
