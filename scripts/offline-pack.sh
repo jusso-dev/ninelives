@@ -2,10 +2,12 @@
 # Connected-side preparation script for a NineLives disconnected / offline installation bundle.
 #
 # Re-verifies the published GHCR image attestation by exact OCI index digest, pulls the pinned
-# platform manifest, saves the Docker archive, scans the exact saved image with Syft (CycloneDX
-# JSON), reconstructs the NuGet dependency inventory from the release git tag (explicitly marked
-# as a local-SDK reconstruction), copies versioned non-secret configuration and target scripts,
-# writes an unsigned build record, and generates SHA256SUMS plus an out-of-band approval sheet.
+# platform manifest, saves the Docker archive, verifies the portable OCI image config digest
+# and rootfs layer DiffIDs (identical across classic graphdriver and containerd image stores),
+# scans the exact saved image with Syft (CycloneDX JSON), reconstructs the NuGet dependency
+# inventory from the release git tag (explicitly marked as a local-SDK reconstruction), copies
+# versioned non-secret configuration and target scripts, writes an unsigned build record, and
+# generates SHA256SUMS plus an out-of-band approval sheet.
 #
 # Usage:
 #   scripts/offline-pack.sh --version 1.2.18 --index-digest sha256:<64-hex> --out /path/to/bundle
@@ -132,7 +134,7 @@ gh attestation verify "oci://${IMAGE_BASE}@${INDEX_DIGEST}" \
   --signer-workflow "${REPO}/.github/workflows/release.yml" \
   --format json > "$ATTEST_OUT"
 
-python3 - "$ATTEST_OUT" "$TAG_COMMIT" "$TAG" "$INDEX_DIGEST" <<'PY'
+python3 -I - "$ATTEST_OUT" "$TAG_COMMIT" "$TAG" "$INDEX_DIGEST" <<'PY'
 import json, sys
 attest_path, expected_commit, expected_tag, expected_digest = sys.argv[1:5]
 with open(attest_path, "r", encoding="utf-8") as fh:
@@ -157,10 +159,10 @@ if not matched:
 print(f"ok   attestation verified for refs/tags/{expected_tag} ({expected_commit[:12]})")
 PY
 
-echo "==> 2. Inspecting OCI index and extracting child manifest digest and .NET base digests"
+echo "==> 2. Inspecting OCI index, child manifest, config digest, and .NET base digests"
 RAW_MANIFEST="$WORK_TMP/raw-index.json"
 docker buildx imagetools inspect "${IMAGE_BASE}@${INDEX_DIGEST}" --raw > "$RAW_MANIFEST"
-CHILD_DIGEST="$(python3 - "$RAW_MANIFEST" "$PLATFORM" <<'PY'
+CHILD_DIGEST="$(python3 -I - "$RAW_MANIFEST" "$PLATFORM" <<'PY'
 import json, sys
 raw_path, platform = sys.argv[1:3]
 os_name, arch_name = platform.split("/", 1)
@@ -175,12 +177,26 @@ raise SystemExit(f"ERROR: Platform {platform} not found in OCI index manifest.")
 PY
 )"
 [[ "$CHILD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Could not extract valid child digest for $PLATFORM."
-echo "ok   child manifest ($PLATFORM): $CHILD_DIGEST"
+
+CHILD_RAW="$WORK_TMP/raw-child.json"
+docker buildx imagetools inspect "${IMAGE_BASE}@${CHILD_DIGEST}" --raw > "$CHILD_RAW"
+IMAGE_CONFIG_DIGEST="$(python3 -I - "$CHILD_RAW" <<'PY'
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    doc = json.load(fh)
+digest = doc.get("config", {}).get("digest", "")
+if not isinstance(digest, str) or not digest.startswith("sha256:"):
+    raise SystemExit(f"ERROR: Could not read OCI config.digest from child manifest: {digest!r}")
+print(digest)
+PY
+)"
+[[ "$IMAGE_CONFIG_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Could not extract valid OCI image config digest."
+echo "ok   child manifest ($PLATFORM): $CHILD_DIGEST (config $IMAGE_CONFIG_DIGEST)"
 
 PROV_JSON="$WORK_TMP/provenance.json"
 docker buildx imagetools inspect "${IMAGE_BASE}@${INDEX_DIGEST}" --format '{{json .Provenance}}' > "$PROV_JSON" 2>/dev/null || echo "{}" > "$PROV_JSON"
 BASE_INPUTS_JSON="$WORK_TMP/base-inputs.json"
-python3 - "$PROV_JSON" "$PLATFORM" > "$BASE_INPUTS_JSON" <<'PY'
+python3 -I - "$PROV_JSON" "$PLATFORM" > "$BASE_INPUTS_JSON" <<'PY'
 import json, sys
 prov_path, platform = sys.argv[1:3]
 try:
@@ -215,8 +231,8 @@ PY
 echo "==> 3. Pulling exact ${PLATFORM} image by digest and saving Docker archive"
 PULLED_REF="${IMAGE_BASE}@${CHILD_DIGEST}"
 docker pull --platform "$PLATFORM" "$PULLED_REF" >/dev/null
-IMAGE_ID="$(docker image inspect "$PULLED_REF" --format '{{.Id}}')"
-[[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Unexpected Docker image ID: '$IMAGE_ID'."
+PACK_DOCKER_IMAGE_ID="$(docker image inspect "$PULLED_REF" --format '{{.Id}}')"
+[[ "$PACK_DOCKER_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Unexpected Docker image ID: '$PACK_DOCKER_IMAGE_ID'."
 PULLED_PLATFORM="$(docker image inspect "$PULLED_REF" --format '{{.Os}}/{{.Architecture}}')"
 [ "$PULLED_PLATFORM" = "$PLATFORM" ] || die "Pulled image platform '$PULLED_PLATFORM' does not match requested '$PLATFORM'."
 LOCAL_TAG="ninelives-offline:${VERSION}"
@@ -225,7 +241,43 @@ docker tag "$PULLED_REF" "$LOCAL_TAG"
 TAR_REL="images/ninelives-${VERSION}-${ARCH_SLUG}.tar"
 TAR_ABS="$OUT_ABS/$TAR_REL"
 docker save -o "$TAR_ABS" "$LOCAL_TAG"
-echo "ok   saved $TAR_REL (image ID $IMAGE_ID, platform $PULLED_PLATFORM)"
+
+# Verify the saved tar archive's config blob hashes to IMAGE_CONFIG_DIGEST and extract rootfs DiffIDs.
+LAYERS_JSON="$WORK_TMP/rootfs-layers.json"
+INSPECT_LAYERS="$(docker image inspect "$LOCAL_TAG" --format '{{json .RootFS.Layers}}')"
+python3 -I - "$TAR_ABS" "$IMAGE_CONFIG_DIGEST" "$LOCAL_TAG" "$INSPECT_LAYERS" "$LAYERS_JSON" <<'PY'
+import hashlib, json, sys, tarfile
+
+tar_path, expected_cfg_digest, expected_tag, inspect_layers_raw, out_layers_path = sys.argv[1:6]
+inspect_layers = json.loads(inspect_layers_raw)
+with tarfile.open(tar_path, "r:*") as tf:
+    manifest_bytes = tf.extractfile("manifest.json").read()
+    entries = json.loads(manifest_bytes)
+    if not isinstance(entries, list) or len(entries) != 1:
+        raise SystemExit(f"ERROR: Saved archive manifest.json expected 1 image entry, found {len(entries) if isinstance(entries, list) else 'invalid'}.")
+    entry = entries[0]
+    repo_tags = entry.get("RepoTags") or []
+    if repo_tags != [expected_tag]:
+        raise SystemExit(f"ERROR: Saved archive RepoTags {repo_tags!r} did not match {[expected_tag]!r}.")
+    cfg_name = entry.get("Config", "")
+    if not cfg_name:
+        raise SystemExit("ERROR: Saved archive manifest.json missing Config path.")
+    cfg_bytes = tf.extractfile(cfg_name).read()
+
+actual_cfg_digest = "sha256:" + hashlib.sha256(cfg_bytes).hexdigest()
+if actual_cfg_digest != expected_cfg_digest:
+    raise SystemExit(f"ERROR: Saved archive config blob digest {actual_cfg_digest} != OCI manifest config digest {expected_cfg_digest}.")
+
+cfg_doc = json.loads(cfg_bytes)
+diff_ids = cfg_doc.get("rootfs", {}).get("diff_ids") or []
+if not diff_ids or diff_ids != inspect_layers:
+    raise SystemExit(f"ERROR: Saved archive rootfs.diff_ids {diff_ids!r} != docker inspect RootFS.Layers {inspect_layers!r}.")
+
+with open(out_layers_path, "w", encoding="utf-8") as fh:
+    json.dump(diff_ids, fh)
+print(f"ok   verified saved tar config digest {actual_cfg_digest} ({len(diff_ids)} rootfs layers)")
+PY
+echo "ok   saved $TAR_REL (config digest $IMAGE_CONFIG_DIGEST, platform $PULLED_PLATFORM)"
 
 echo "==> 4. Scanning exact saved image with Syft (CycloneDX JSON)"
 IMG_SBOM_REL="sbom/image-${VERSION}-${ARCH_SLUG}.cdx.json"
@@ -273,26 +325,29 @@ copy_from_tag_or_kit "CHANGELOG.md" "$OUT_ABS/config/CHANGELOG.md"
 echo "==> 7. Writing unsigned build-record.json, manifest.json, SHA256SUMS, and APPROVAL.template.md"
 PACKED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 DOCKER_VER="$(docker version --format '{{.Client.Version}}' 2>/dev/null || echo unknown)"
+DOCKER_DRIVER="$(docker info --format '{{.Driver}}' 2>/dev/null || echo unknown)"
 SYFT_VER="$(SYFT_CHECK_FOR_APP_UPDATE=false syft version 2>/dev/null | awk '/^Version:/ { print $2; exit }' || echo unknown)"
 GH_VER="$(gh --version | awk 'NR==1 { print $3 }')"
 DOTNET_VER="$(if command -v dotnet >/dev/null 2>&1; then dotnet --version; else echo not-installed; fi)"
-PY_VER="$(python3 --version | awk '{ print $2 }')"
+PY_VER="$(python3 -I --version | awk '{ print $2 }')"
 
-python3 - "$OUT_ABS" "$BASE_INPUTS_JSON" "$VERSION" "$TAG" "$TAG_COMMIT" "$HEAD_COMMIT" "$KIT_FROM_TAG" "$KIT_DIRTY" "$REPO" "$PLATFORM" \
-  "$INDEX_DIGEST" "$CHILD_DIGEST" "$IMAGE_ID" "$LOCAL_TAG" "$TAR_REL" \
+python3 -I - "$OUT_ABS" "$BASE_INPUTS_JSON" "$LAYERS_JSON" "$VERSION" "$TAG" "$TAG_COMMIT" "$HEAD_COMMIT" "$KIT_FROM_TAG" "$KIT_DIRTY" "$REPO" "$PLATFORM" \
+  "$INDEX_DIGEST" "$CHILD_DIGEST" "$IMAGE_CONFIG_DIGEST" "$PACK_DOCKER_IMAGE_ID" "$DOCKER_DRIVER" "$LOCAL_TAG" "$TAR_REL" \
   "$IMG_SBOM_REL" "$IMG_PKG_COUNT" "$NUGET_SBOM_REL" "$NUGET_PKG_COUNT" "$NUGET_BASIS" \
   "$PACKED_AT" "$DOCKER_VER" "$SYFT_VER" "$GH_VER" "$DOTNET_VER" "$PY_VER" <<'PY'
 import hashlib, json, os, sys
 
 (
-    out_abs, base_inputs_path, version, tag, commit, head_commit, kit_from_tag, kit_dirty, repo, platform,
-    index_digest, child_digest, image_id, local_tag, tar_rel,
+    out_abs, base_inputs_path, layers_path, version, tag, commit, head_commit, kit_from_tag, kit_dirty, repo, platform,
+    index_digest, child_digest, image_config_digest, pack_docker_id, docker_driver, local_tag, tar_rel,
     img_sbom_rel, img_pkg_count, nuget_sbom_rel, nuget_pkg_count, nuget_basis,
     packed_at, docker_ver, syft_ver, gh_ver, dotnet_ver, py_ver
-) = sys.argv[1:27]
+) = sys.argv[1:30]
 
 with open(base_inputs_path, "r", encoding="utf-8") as fh:
     base_inputs = json.load(fh)
+with open(layers_path, "r", encoding="utf-8") as fh:
+    rootfs_layers = json.load(fh)
 
 excluded = [
     {"component": "tls-termination", "reason": "Site reverse proxy and TLS certificates run outside the offline API Compose boundary."},
@@ -305,9 +360,9 @@ excluded = [
 ]
 
 build_record = {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "signed": False,
-    "signatureNote": "This build record is unsigned. Independently verify the GitHub SLSA provenance in attestation/gh-attestation-verify.json and record out-of-band approval of manifest.json SHA-256 and tools/offline-install.sh SHA-256 before import.",
+    "signatureNote": "This build record is unsigned. Independently verify the GitHub SLSA provenance in attestation/gh-attestation-verify.json and record out-of-band approval of tools/offline-install.sh SHA-256 and manifest.json SHA-256 before import.",
     "packedAtUtc": packed_at,
     "release": {
         "repository": repo,
@@ -325,7 +380,10 @@ build_record = {
         "platform": platform,
         "indexDigest": index_digest,
         "childManifestDigest": child_digest,
-        "imageId": image_id,
+        "imageConfigDigest": image_config_digest,
+        "imageRootFsLayers": rootfs_layers,
+        "packHostImageId": pack_docker_id,
+        "packHostStorageDriver": docker_driver,
         "loadedTag": local_tag,
         "archivePath": tar_rel,
     },
@@ -383,7 +441,7 @@ payload_files.sort()
 file_hashes = {rel: sha256_file(os.path.join(out_abs, rel)) for rel in payload_files}
 
 manifest = {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "product": "NineLives",
     "version": version,
     "tag": tag,
@@ -391,7 +449,8 @@ manifest = {
     "platform": platform,
     "indexDigest": index_digest,
     "childManifestDigest": child_digest,
-    "imageId": image_id,
+    "imageConfigDigest": image_config_digest,
+    "imageRootFsLayers": rootfs_layers,
     "loadedTag": local_tag,
     "imageArchive": tar_rel,
     "composeFile": "config/docker-compose.offline.yml",
@@ -425,17 +484,18 @@ sums_sha = sha256_file(sums_path)
 approval_md = f"""# Independent Offline Transfer Approval Record — NineLives {version}
 
 > Do not treat `SHA256SUMS` on the same transfer media as approval. A second custodian must
-> independently verify the release attestation and convey the SHA-256 digests below
-> through an out-of-band channel to the disconnected target operator.
-> Before running `tools/offline-install.sh` from transfer media, verify its SHA-256 locally
-> against the approved value below (or use a previously verified local copy).
+> independently verify the release attestation and convey BOTH `tools/offline-install.sh` SHA-256
+> and `manifest.json` SHA-256 (plus `SHA256SUMS` SHA-256) through an out-of-band channel to the
+> disconnected target operator.
+> Copy `tools/offline-install.sh` to a local root-owned file and verify that local copy against the
+> approved digest below before executing it.
 
 - **Product & version:** NineLives `{version}` (tag `{tag}`, commit `{commit}`)
 - **Platform:** `{platform}`
 - **Verified OCI index digest:** `{index_digest}`
 - **Child platform manifest digest:** `{child_digest}`
-- **Saved Docker image ID:** `{image_id}`
-- **`tools/offline-install.sh` SHA-256 (verify before running from media):** `{installer_sha}`
+- **Portable OCI image config digest:** `{image_config_digest}`
+- **`tools/offline-install.sh` SHA-256 (verify local copy before running):** `{installer_sha}`
 - **`manifest.json` SHA-256 (pass to `--expected-manifest-sha256`):** `{manifest_sha}`
 - **`SHA256SUMS` SHA-256:** `{sums_sha}`
 - **Build record signed?** No (`build-record.json` is unsigned; release provenance is verified via `attestation/gh-attestation-verify.json`).
